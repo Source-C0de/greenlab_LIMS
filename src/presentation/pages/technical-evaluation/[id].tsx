@@ -67,6 +67,20 @@ export default function TechnicalEvaluationDetail() {
   const [wo, setWo] = useState<WorkOrder | null>(null);
   const [loading, setLoading] = useState(true);
 
+  // TestRowEditor dialog state
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingRow, setEditingRow] = useState<WorkOrderTestRow | undefined>(
+    undefined,
+  );
+
+  // Catalog search panel state (lab_manager / admin in any TE stage).
+  const [catalogPanelOpen, setCatalogPanelOpen] = useState(false);
+  const [catalogQuery, setCatalogQuery] = useState("");
+
+  // Reject dialog
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [reason, setReason] = useState("");
+
   const reload = useCallback(async (): Promise<void> => {
     setLoading(true);
     try {
@@ -102,16 +116,6 @@ export default function TechnicalEvaluationDetail() {
   // Per spec: lab_manager + admin can edit rows in ANY TE stage
   // (te_pending, te_approved, te_rejected). Header fields stay read-only.
   const canEditRows = APPROVER_ROLES.has(currentRole);
-
-  // TestRowEditor dialog state
-  const [editorOpen, setEditorOpen] = useState(false);
-  const [editingRow, setEditingRow] = useState<WorkOrderTestRow | undefined>(
-    undefined,
-  );
-
-  // Catalog search panel state (lab_manager / admin in any TE stage).
-  const [catalogPanelOpen, setCatalogPanelOpen] = useState(false);
-  const [catalogQuery, setCatalogQuery] = useState("");
 
   const openAddRow = () => {
     setEditingRow(undefined);
@@ -187,9 +191,6 @@ export default function TechnicalEvaluationDetail() {
   };
 
   // Reject dialog
-  const [rejectOpen, setRejectOpen] = useState(false);
-  const [reason, setReason] = useState("");
-
   const handleApprove = async () => {
     const result = await advance({
       workOrderId: wo.id,

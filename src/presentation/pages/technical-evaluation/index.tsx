@@ -69,17 +69,13 @@ export default function TechnicalEvaluationList() {
     void reload(query);
   }, [reload, query]);
 
-  if (!ALLOWED_ROLES.has(currentRole)) {
-    return (
-      <div className="p-6 text-sm text-muted-foreground">
-        {isRtl ? "غير مصرح" : "Not authorized."}
-      </div>
-    );
-  }
-
   // The page shows the three TE stages only. The server's `stage` param
   // filters to exactly one stage, so the TE-stage restriction is applied to
   // the returned page.
+  //
+  // `useMemo` must sit ABOVE the role guard below: a hook after an early
+  // return changes the hook count between renders (the role can change at
+  // runtime), and React then unmounts the whole tree — a white page.
   const filtered = useMemo(() => {
     const teStages: WorkOrderStage[] = [
       "te_pending",
@@ -91,6 +87,14 @@ export default function TechnicalEvaluationList() {
       .filter((w) => (stageFilter === "all" ? true : w.stage === stageFilter))
       .sort((a, b) => (a.requestedAt < b.requestedAt ? 1 : -1));
   }, [rows, stageFilter]);
+
+  if (!ALLOWED_ROLES.has(currentRole)) {
+    return (
+      <div className="p-6 text-sm text-muted-foreground">
+        {isRtl ? "غير مصرح" : "Not authorized."}
+      </div>
+    );
+  }
 
   const submittedAt = (w: WorkOrder) => {
     const e = [...w.stageHistory]

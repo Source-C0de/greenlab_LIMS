@@ -44,9 +44,13 @@ function ApiStatusBadge() {
   const isRtl = language === "ar";
   const t = (en: string, ar: string) => (isRtl ? ar : en);
 
-  if (!isApiEnabled()) return null;
-
+  // `useHealth` must be called unconditionally — a hook after an early
+  // return changes the hook count between renders and React unmounts the
+  // whole tree ("Rendered more hooks than during the previous render").
+  // `useHealth` is itself a no-op when the API is disabled.
   const { isLoading, isError, error, data } = useHealth();
+
+  if (!isApiEnabled()) return null;
 
   const labelEn = "API";
   const labelAr = "API";
