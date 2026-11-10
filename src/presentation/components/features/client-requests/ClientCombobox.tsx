@@ -12,6 +12,11 @@
 // directory yet. A manually typed client is NOT added to the client list —
 // only the name travels with the request.
 //
+// THE CLIENT LIST IS A PROP, NOT AN IMPORT. It used to read `mockClients`
+// directly, which pinned the component to the mock data and made it
+// impossible to use against the real backend. The owning page now loads the
+// list through the `ClientRepository` port and passes it down.
+//
 // The value is a discriminated union because a manual client has no id:
 //   { kind: "existing"; clientId: string } | { kind: "manual"; name: string }
 
@@ -31,7 +36,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/shared/ui/popover";
-import { mockClients } from "@/infrastructure/mock/data/clients";
+import type { Client } from "@/domain/client/model";
 
 /** The selected client — either a directory entry or a manually typed name. */
 export type ClientSelection =
@@ -43,12 +48,15 @@ interface ClientComboboxProps {
   value: ClientSelection | null;
   onChange: (selection: ClientSelection) => void;
   isRtl: boolean;
+  /** The directory clients to choose from. */
+  clients: readonly Client[];
 }
 
 export function ClientCombobox({
   value,
   onChange,
   isRtl,
+  clients,
 }: ClientComboboxProps) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
@@ -66,13 +74,13 @@ export function ClientCombobox({
   // Arabic name so either script can be typed.
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return mockClients;
-    return mockClients.filter((c) =>
-      `${c.id} ${c.nameEn} ${c.nameAr} ${c.type} ${c.contactPerson}`
+    if (!q) return clients;
+    return clients.filter((c) =>
+      `${c.id} ${c.nameEn} ${c.nameAr} ${c.sector} ${c.contactPerson ?? ""}`
         .toLowerCase()
         .includes(q),
     );
-  }, [query]);
+  }, [query, clients]);
 
   // A manually typed name is offered only when it doesn't match an existing
   // client (case-insensitively, on either name).
@@ -80,20 +88,20 @@ export function ClientCombobox({
   const hasExactMatch = useMemo(() => {
     const q = manualName.toLowerCase();
     if (!q) return false;
-    return mockClients.some(
+    return clients.some(
       (c) => c.nameEn.toLowerCase() === q || c.nameAr.toLowerCase() === q,
     );
-  }, [manualName]);
+  }, [manualName, clients]);
   const showManualOption = manualName.length > 0 && !hasExactMatch;
 
   // Label shown on the trigger.
   const selectedLabel = useMemo(() => {
     if (!value) return null;
     if (value.kind === "manual") return value.name;
-    const c = mockClients.find((x) => x.id === value.clientId);
+    const c = clients.find((x) => x.id === value.clientId);
     if (!c) return null;
     return isRtl ? c.nameAr : c.nameEn;
-  }, [value, isRtl]);
+  }, [value, isRtl, clients]);
 
   const isSelected = (clientId: string) =>
     value?.kind === "existing" && value.clientId === clientId;
@@ -150,7 +158,7 @@ export function ClientCombobox({
                         {isRtl ? c.nameAr : c.nameEn}
                       </div>
                       <div className="truncate text-xs text-muted-foreground">
-                        {isRtl ? c.nameEn : c.nameAr} • {c.type}
+                        {isRtl ? c.nameEn : c.nameAr} • {c.sector}
                       </div>
                     </div>
                   </CommandItem>

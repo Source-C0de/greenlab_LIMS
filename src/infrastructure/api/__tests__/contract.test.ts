@@ -14,6 +14,23 @@ import {
 } from "@/infrastructure/api/clients/testParametersApi";
 import { listTestList } from "@/infrastructure/api/clients/testListApi";
 import { getMyMenus } from "@/infrastructure/api/clients/myMenusApi";
+import {
+  listClientRequests,
+  getClientRequest,
+  createClientRequest,
+  updateClientRequest,
+  transitionClientRequest,
+  listClientRequestHistory,
+  listClientRequestTestRows,
+  createClientRequestTestRow,
+  updateClientRequestTestRow,
+  deleteClientRequestTestRow,
+  listClientRequestAttachments,
+  downloadClientRequestAttachment,
+  uploadClientRequestAttachments,
+  deleteClientRequestAttachment,
+  listClientRequestStages,
+} from "@/infrastructure/api/clients/clientRequestsApi";
 
 /**
  * Contract test — asserts that **every endpoint path the frontend calls
@@ -103,6 +120,33 @@ const TEST_CATALOGUE_ROUTES = [
 ] as const;
 
 /**
+ * `app/domains/client_requests/router.py` — the pre-sample pipeline.
+ *
+ * These fourteen routes were **absent** when the client-request feature was
+ * built: the frontend shipped a complete, working UI backed entirely by mock
+ * data, with no backend counterpart at all. The domain was built to close
+ * that gap, and this table is the tripwire that would catch a future drift
+ * in either direction.
+ */
+const CLIENT_REQUEST_ROUTES = [
+  "GET /api/v1/client-request-stages",
+  "GET /api/v1/client-requests",
+  "POST /api/v1/client-requests",
+  "GET /api/v1/client-requests/{work_order_id}",
+  "PATCH /api/v1/client-requests/{work_order_id}",
+  "POST /api/v1/client-requests/{work_order_id}/transitions",
+  "GET /api/v1/client-requests/{work_order_id}/history",
+  "GET /api/v1/client-requests/{work_order_id}/test-rows",
+  "POST /api/v1/client-requests/{work_order_id}/test-rows",
+  "PATCH /api/v1/client-requests/{work_order_id}/test-rows/{test_row_id}",
+  "DELETE /api/v1/client-requests/{work_order_id}/test-rows/{test_row_id}",
+  "GET /api/v1/client-requests/{work_order_id}/attachments",
+  "POST /api/v1/client-requests/{work_order_id}/attachments",
+  "GET /api/v1/client-requests/{work_order_id}/attachments/{attachment_id}/content",
+  "DELETE /api/v1/client-requests/{work_order_id}/attachments/{attachment_id}",
+] as const;
+
+/**
  * Every route the backend actually exposes.
  *
  * The two API surfaces are **siblings**: the tenant API is mounted at
@@ -115,6 +159,7 @@ const BACKEND_ROUTES: readonly string[] = [
   ...ADMIN_USER_ROUTES,
   ...ADMIN_ROLE_ROUTES,
   ...TEST_CATALOGUE_ROUTES,
+  ...CLIENT_REQUEST_ROUTES,
 ];
 
 /**
@@ -250,5 +295,188 @@ describe("the auth client targets real backend routes", () => {
     expect(url).toBe("/api/v1/auth/otp/resend");
     expect(BACKEND_ROUTES).not.toContain(`POST ${url}`);
     expect(FRONTEND_ROUTES_WITH_NO_BACKEND).toContain(`POST ${url}`);
+  });
+});
+
+describe("the client-requests client targets real backend routes", () => {
+  /**
+   * The client-request domain was built into the backend specifically so this
+   * surface could exist. Before it did, the whole feature was mock-only and
+   * every one of these calls would have 404'd. These assertions are the
+   * tripwire against that drifting back.
+   */
+  async function requestedUrl(fn: () => Promise<unknown>): Promise<string> {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        calls.push(String(url));
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => "application/json" },
+          json: async () => ({
+            data: [],
+            meta: { pagination: { limit: 50, offset: 0, total: 0 } },
+          }),
+          text: async () => "",
+        } as unknown as Response;
+      }),
+    );
+    try {
+      await fn().catch(() => undefined);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(calls.length).toBeGreaterThan(0);
+    return calls[0].split("?")[0];
+  }
+
+  it("listClientRequests hits GET /api/v1/client-requests", async () => {
+    const url = await requestedUrl(() => listClientRequests());
+    expect(url).toBe("/api/v1/client-requests");
+    expect(BACKEND_ROUTES).toContain(`GET ${url}`);
+  });
+
+  it("getClientRequest hits GET /api/v1/client-requests/{id}", async () => {
+    const url = await requestedUrl(() => getClientRequest("WO-2026-0001"));
+    expect(url).toBe("/api/v1/client-requests/WO-2026-0001");
+    expect(BACKEND_ROUTES).toContain(
+      "GET /api/v1/client-requests/{work_order_id}",
+    );
+  });
+
+  it("createClientRequest hits POST /api/v1/client-requests", async () => {
+    const url = await requestedUrl(() =>
+      createClientRequest({ client_name: "Acme" }),
+    );
+    expect(url).toBe("/api/v1/client-requests");
+    expect(BACKEND_ROUTES).toContain(`POST ${url}`);
+  });
+
+  it("updateClientRequest hits PATCH /api/v1/client-requests/{id}", async () => {
+    const url = await requestedUrl(() =>
+      updateClientRequest("WO-2026-0001", { client_name: "Acme" }),
+    );
+    expect(url).toBe("/api/v1/client-requests/WO-2026-0001");
+    expect(BACKEND_ROUTES).toContain(
+      "PATCH /api/v1/client-requests/{work_order_id}",
+    );
+  });
+
+  it("transitionClientRequest hits POST /api/v1/client-requests/{id}/transitions", async () => {
+    const url = await requestedUrl(() =>
+      transitionClientRequest("WO-2026-0001", { to_stage: "csr_drafting" }),
+    );
+    expect(url).toBe("/api/v1/client-requests/WO-2026-0001/transitions");
+    expect(BACKEND_ROUTES).toContain(
+      "POST /api/v1/client-requests/{work_order_id}/transitions",
+    );
+  });
+
+  it("listClientRequestHistory hits GET /api/v1/client-requests/{id}/history", async () => {
+    const url = await requestedUrl(() => listClientRequestHistory("WO-2026-0001"));
+    expect(url).toBe("/api/v1/client-requests/WO-2026-0001/history");
+    expect(BACKEND_ROUTES).toContain(
+      "GET /api/v1/client-requests/{work_order_id}/history",
+    );
+  });
+
+  it("listClientRequestTestRows hits GET /api/v1/client-requests/{id}/test-rows", async () => {
+    const url = await requestedUrl(() => listClientRequestTestRows("WO-2026-0001"));
+    expect(url).toBe("/api/v1/client-requests/WO-2026-0001/test-rows");
+    expect(BACKEND_ROUTES).toContain(
+      "GET /api/v1/client-requests/{work_order_id}/test-rows",
+    );
+  });
+
+  it("createClientRequestTestRow hits POST /api/v1/client-requests/{id}/test-rows", async () => {
+    const url = await requestedUrl(() =>
+      createClientRequestTestRow("WO-2026-0001", { test_required: "pH" }),
+    );
+    expect(url).toBe("/api/v1/client-requests/WO-2026-0001/test-rows");
+    expect(BACKEND_ROUTES).toContain(
+      "POST /api/v1/client-requests/{work_order_id}/test-rows",
+    );
+  });
+
+  it("updateClientRequestTestRow hits PATCH /api/v1/client-requests/{id}/test-rows/{row}", async () => {
+    const url = await requestedUrl(() =>
+      updateClientRequestTestRow("WO-2026-0001", "row-1", { test_required: "pH" }),
+    );
+    expect(url).toBe("/api/v1/client-requests/WO-2026-0001/test-rows/row-1");
+    expect(BACKEND_ROUTES).toContain(
+      "PATCH /api/v1/client-requests/{work_order_id}/test-rows/{test_row_id}",
+    );
+  });
+
+  it("deleteClientRequestTestRow hits DELETE /api/v1/client-requests/{id}/test-rows/{row}", async () => {
+    const url = await requestedUrl(() =>
+      deleteClientRequestTestRow("WO-2026-0001", "row-1"),
+    );
+    expect(url).toBe("/api/v1/client-requests/WO-2026-0001/test-rows/row-1");
+    expect(BACKEND_ROUTES).toContain(
+      "DELETE /api/v1/client-requests/{work_order_id}/test-rows/{test_row_id}",
+    );
+  });
+
+  it("listClientRequestAttachments hits GET /api/v1/client-requests/{id}/attachments", async () => {
+    const url = await requestedUrl(() =>
+      listClientRequestAttachments("WO-2026-0001"),
+    );
+    expect(url).toBe("/api/v1/client-requests/WO-2026-0001/attachments");
+    expect(BACKEND_ROUTES).toContain(
+      "GET /api/v1/client-requests/{work_order_id}/attachments",
+    );
+  });
+
+  it("uploadClientRequestAttachments hits POST /api/v1/client-requests/{id}/attachments", async () => {
+    const url = await requestedUrl(() =>
+      uploadClientRequestAttachments("WO-2026-0001", [
+        new File(["a"], "form.pdf", { type: "application/pdf" }),
+      ]),
+    );
+    expect(url).toBe("/api/v1/client-requests/WO-2026-0001/attachments");
+    expect(BACKEND_ROUTES).toContain(
+      "POST /api/v1/client-requests/{work_order_id}/attachments",
+    );
+  });
+
+  it("downloadClientRequestAttachment hits GET /api/v1/client-requests/{id}/attachments/{att}/content", async () => {
+    const url = await requestedUrl(() =>
+      downloadClientRequestAttachment("WO-2026-0001", "att-1"),
+    );
+    expect(url).toBe(
+      "/api/v1/client-requests/WO-2026-0001/attachments/att-1/content",
+    );
+    expect(BACKEND_ROUTES).toContain(
+      "GET /api/v1/client-requests/{work_order_id}/attachments/{attachment_id}/content",
+    );
+  });
+
+  it("deleteClientRequestAttachment hits DELETE /api/v1/client-requests/{id}/attachments/{att}", async () => {
+    const url = await requestedUrl(() =>
+      deleteClientRequestAttachment("WO-2026-0001", "att-1"),
+    );
+    expect(url).toBe("/api/v1/client-requests/WO-2026-0001/attachments/att-1");
+    expect(BACKEND_ROUTES).toContain(
+      "DELETE /api/v1/client-requests/{work_order_id}/attachments/{attachment_id}",
+    );
+  });
+
+  it("listClientRequestStages hits GET /api/v1/client-request-stages", async () => {
+    const url = await requestedUrl(() => listClientRequestStages());
+    expect(url).toBe("/api/v1/client-request-stages");
+    expect(BACKEND_ROUTES).toContain(`GET ${url}`);
+  });
+
+  it("does not confuse client-request-stages with the samples workflow-stages route", async () => {
+    // `/client-request-stages` (nine work-order stages) and
+    // `/workflow-stages` (the samples domain) are different resources with a
+    // confusingly similar shape. Mixing them up would render the wrong
+    // pipeline.
+    const url = await requestedUrl(() => listClientRequestStages());
+    expect(url).not.toBe("/api/v1/workflow-stages");
+    expect(BACKEND_ROUTES).toContain(`GET ${url}`);
   });
 });

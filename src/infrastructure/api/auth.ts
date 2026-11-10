@@ -328,6 +328,8 @@ export const refresh = (body: { refresh_token: string }): Promise<LoginResponse>
     method: "POST",
     body,
     skipAuth: true,
+    // A failed refresh must not trigger another refresh — that would recurse.
+    skipAuthRetry: true,
   });
 
 /**

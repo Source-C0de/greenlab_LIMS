@@ -3,14 +3,13 @@
 // =========================================================================
 // Shows work orders in the early pipeline stages (client_requested, csr_drafting,
 // te_pending, te_rejected). Role-gated: admin, lab_manager, receptionist.
+//
+// The list is SERVER-paginated in API mode and paginated in memory in mock
+// mode — both go through the `WorkOrderRepository` port, so this page does
+// not know which one it is talking to.
 
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link } from "wouter";
-import {
-  workOrdersStore,
-  subscribeWorkOrders,
-  getWorkOrdersSnapshot,
-} from "@/infrastructure/mock/data/workOrderStore";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import { StatusBadge } from "@/presentation/components/shared/StatusBadge";
 import { Button } from "@/shared/ui/button";
@@ -32,99 +31,105 @@ import {
 } from "@/shared/ui/table";
 import { Plus, Search, ClipboardList, Eye } from "lucide-react";
 import { toast } from "sonner";
-import type { WorkOrder, WorkOrderStage } from "@/infrastructure/mock/data/workOrders";
+import { container } from "@/infrastructure/di/container";
+import type { WorkOrder, WorkOrderStage } from "@/domain/workOrder/model";
+import { EARLY_WORK_ORDER_STAGES } from "@/domain/workOrder/model";
+import { clientRequestsLabelsByLanguage } from "@/shared/i18n/domains/client-requests";
 import { useAdvanceWorkOrder } from "@/presentation/hooks/work-orders/useAdvanceWorkOrder";
 
 const ALLOWED_ROLES = new Set(["admin", "lab_manager", "receptionist"]);
 
-const STAGE_LABEL_EN: Record<WorkOrderStage, string> = {
-  client_requested: "Client Requested",
-  csr_drafting: "CSR Drafting TE",
-  te_pending: "TE Pending",
-  te_approved: "TE Approved",
-  te_rejected: "TE Rejected",
-  quotation_drafting: "Quotation Drafting",
-  sales_order_pending: "Sales Order Pending",
-  sales_order_confirmed: "Sales Order Confirmed",
-  ready_for_receiving: "Ready for Receiving",
-};
-
-const STAGE_LABEL_AR: Record<WorkOrderStage, string> = {
-  client_requested: "طلب العميل",
-  csr_drafting: "مسودة فنية من خدمة العملاء",
-  te_pending: "بانتظار الموافقة الفنية",
-  te_approved: "اعتمدت التقييم الفني",
-  te_rejected: "رفض التقييم الفني",
-  quotation_drafting: "مسودة عرض السعر",
-  sales_order_pending: "بانتظار أمر البيع",
-  sales_order_confirmed: "تأكيد أمر البيع",
-  ready_for_receiving: "جاهز للاستلام",
-};
-
 export default function ClientRequestsList() {
   const { currentRole, language } = useAppContext();
   const isRtl = language === "ar";
-
-  useSyncExternalStore(
-    subscribeWorkOrders,
-    getWorkOrdersSnapshot,
-    getWorkOrdersSnapshot,
-  );
+  const labels = clientRequestsLabelsByLanguage[isRtl ? "ar" : "en"];
 
   const { advance } = useAdvanceWorkOrder();
   const [search, setSearch] = useState("");
   const [stageFilter, setStageFilter] = useState<"all" | WorkOrderStage>("all");
 
+  // The stage filter stays client-side: the page shows the four EARLY stages
+  // only, and the server's `stage` param filters to exactly one stage. The
+  // port's `list` therefore gets a stage filter only when one is selected,
+  // and the early-stage restriction is applied to the returned page.
+  const [page, setPage] = useState<{
+    items: WorkOrder[];
+    total: number;
+  } | null>(null);
+
+  const [loading, setLoading] = useState(false);
+  const [query, setQuery] = useState<{ search: string; stage?: string }>({
+    search: "",
+  });
+
+  const reload = useCallback(
+    async (next: { search: string; stage?: string }): Promise<void> => {
+      setLoading(true);
+      try {
+        const result = await container.workOrders.list({
+          search: next.search,
+          stage: next.stage,
+          limit: 200,
+          offset: 0,
+        });
+        if (result.ok) {
+          setPage({
+            items: result.value.items.filter((wo) =>
+              EARLY_WORK_ORDER_STAGES.includes(wo.stage),
+            ),
+            total: result.value.total,
+          });
+        }
+      } finally {
+        setLoading(false);
+      }
+    },
+    [],
+  );
+
+  // Load on mount and whenever the filters change.
+  useEffect(() => {
+    void reload(query);
+  }, [reload, query]);
+
   if (!ALLOWED_ROLES.has(currentRole)) {
     return (
       <div className="p-6 text-sm text-muted-foreground">
-        {isRtl ? "غير مصرح بالوصول" : "Not authorized to view this page."}
+        {labels.notAuthorizedToView}
       </div>
     );
   }
 
-  const filtered = useMemo(() => {
-    const early: WorkOrderStage[] = [
-      "client_requested",
-      "csr_drafting",
-      "te_pending",
-      "te_rejected",
-    ];
-    return workOrdersStore
-      .filter((w) => early.includes(w.stage))
-      .filter((w) =>
-        stageFilter === "all" ? true : w.stage === stageFilter,
-      )
-      .filter((w) => {
-        if (!search.trim()) return true;
-        const q = search.toLowerCase();
-        return (
-          w.id.toLowerCase().includes(q) ||
-          w.clientName.toLowerCase().includes(q) ||
-          w.sampleName.toLowerCase().includes(q) ||
-          w.aofNumber.toLowerCase().includes(q)
-        );
-      })
-      .sort((a, b) => (a.requestedAt < b.requestedAt ? 1 : -1));
-  }, [search, stageFilter]);
+  const stageLabel = (s: WorkOrderStage) => labels.stages[s];
 
-  const stageLabel = (s: WorkOrderStage) =>
-    isRtl ? STAGE_LABEL_AR[s] : STAGE_LABEL_EN[s];
-
-  const handleAdvanceToCsrDrafting = (wo: WorkOrder) => {
-    const result = advance({
+  const handleAdvanceToCsrDrafting = async (wo: WorkOrder) => {
+    const result = await advance({
       workOrderId: wo.id,
       toStage: "csr_drafting",
       note: isRtl ? "بدء المسودة الفنية" : "Started TE draft",
     });
     if (result) {
       toast.success(
-        isRtl
-          ? `بدأت المسودة الفنية لـ ${wo.id}`
-          : `TE draft started for ${wo.id}`,
+        labels.teDraftStarted.replace("{{id}}", wo.id),
       );
+      void reload(query);
     }
   };
+
+  const handleSearch = (value: string) => {
+    setSearch(value);
+    setQuery((q) => ({ ...q, search: value }));
+  };
+
+  const handleStageFilter = (value: "all" | WorkOrderStage) => {
+    setStageFilter(value);
+    setQuery((q) => ({
+      ...q,
+      stage: value === "all" ? undefined : value,
+    }));
+  };
+
+  const rows = page?.items ?? [];
 
   return (
     <div className="space-y-4 p-4 md:p-6">
@@ -132,18 +137,14 @@ export default function ClientRequestsList() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight flex items-center gap-2">
             <ClipboardList className="h-6 w-6 text-primary" />
-            {isRtl ? "طلبات العملاء" : "Client Requests"}
+            {labels.title}
           </h1>
-          <p className="text-sm text-muted-foreground">
-            {isRtl
-              ? "إدارة طلبات العملاء قبل وصول العينة"
-              : "Pre-sample client request pipeline."}
-          </p>
+          <p className="text-sm text-muted-foreground">{labels.subtitle}</p>
         </div>
         <Button asChild>
           <Link to="/client-requests/new">
             <Plus className="h-4 w-4 me-1" />
-            {isRtl ? "طلب جديد" : "New Client Request"}
+            {labels.newRequest}
           </Link>
         </Button>
       </div>
@@ -153,34 +154,21 @@ export default function ClientRequestsList() {
           <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder={
-              isRtl
-                ? "ابحث بالمعرّف أو العميل أو رقم AOF"
-                : "Search by ID, client, AOF no."
-            }
+            onChange={(e) => handleSearch(e.target.value)}
+            placeholder={labels.searchPlaceholder}
             className="ps-9"
           />
         </div>
         <Select
           value={stageFilter}
-          onValueChange={(v) => setStageFilter(v as "all" | WorkOrderStage)}
+          onValueChange={(v) => handleStageFilter(v as "all" | WorkOrderStage)}
         >
           <SelectTrigger className="w-full sm:w-56">
-            <SelectValue placeholder={isRtl ? "كل المراحل" : "All stages"} />
+            <SelectValue placeholder={labels.allStages} />
           </SelectTrigger>
           <SelectContent>
-            <SelectItem value="all">
-              {isRtl ? "كل المراحل" : "All stages"}
-            </SelectItem>
-            {(
-              [
-                "client_requested",
-                "csr_drafting",
-                "te_pending",
-                "te_rejected",
-              ] as WorkOrderStage[]
-            ).map((s) => (
+            <SelectItem value="all">{labels.allStages}</SelectItem>
+            {EARLY_WORK_ORDER_STAGES.map((s) => (
               <SelectItem key={s} value={s}>
                 {stageLabel(s)}
               </SelectItem>
@@ -193,29 +181,27 @@ export default function ClientRequestsList() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>{isRtl ? "المعرّف" : "ID"}</TableHead>
-              <TableHead>{isRtl ? "العميل" : "Client"}</TableHead>
-              <TableHead>{isRtl ? "العينة" : "Sample"}</TableHead>
-              <TableHead>{isRtl ? "AOF" : "AOF No."}</TableHead>
-              <TableHead>{isRtl ? "المرحلة" : "Stage"}</TableHead>
-              <TableHead>{isRtl ? "تاريخ الطلب" : "Requested"}</TableHead>
-              <TableHead className="text-end">
-                {isRtl ? "إجراءات" : "Actions"}
-              </TableHead>
+              <TableHead>{labels.columnId}</TableHead>
+              <TableHead>{labels.columnClient}</TableHead>
+              <TableHead>{labels.columnSample}</TableHead>
+              <TableHead>{labels.columnAof}</TableHead>
+              <TableHead>{labels.columnStage}</TableHead>
+              <TableHead>{labels.columnRequested}</TableHead>
+              <TableHead className="text-end">{labels.columnActions}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {filtered.length === 0 ? (
+            {rows.length === 0 ? (
               <TableRow>
                 <TableCell
                   colSpan={7}
                   className="text-center text-sm text-muted-foreground py-6"
                 >
-                  {isRtl ? "لا توجد طلبات" : "No client requests."}
+                  {loading ? "…" : labels.noRequests}
                 </TableCell>
               </TableRow>
             ) : (
-              filtered.map((wo) => (
+              rows.map((wo) => (
                 <TableRow key={wo.id}>
                   <TableCell className="font-mono font-medium text-primary whitespace-nowrap">
                     <Link to={`/client-requests/${wo.id}`}>{wo.id}</Link>
@@ -244,7 +230,7 @@ export default function ClientRequestsList() {
                           size="sm"
                           onClick={() => handleAdvanceToCsrDrafting(wo)}
                         >
-                          {isRtl ? "بدء المسودة" : "Start TE draft"}
+                          {labels.startTeDraft}
                         </Button>
                       )}
                     </div>

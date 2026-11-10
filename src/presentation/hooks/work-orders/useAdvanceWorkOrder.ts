@@ -1,25 +1,27 @@
 // =========================================================================
 // useAdvanceWorkOrder — move a work order to its next pipeline stage.
 // =========================================================================
+// Backed by the `WorkOrderRepository` port, so the same hook drives the mock
+// store and the real backend.
+//
+// THE SERVER IS AUTHORITATIVE. The client-side role guard below is UX only:
+// it hides a button the server would reject. A request that slips past the
+// guard is still rejected server-side with 403 (an unauthorised
+// technical-evaluation decision) or 400 (an illegal transition), and the
+// adapter surfaces both as an error result.
 
 import { useCallback, useRef, useState } from "react";
 import { useAppContext } from "@/presentation/providers/AppContext";
-import {
-  workOrdersStore,
-  notifyWorkOrdersChanged,
-  findWorkOrder,
-} from "@/infrastructure/mock/data/workOrderStore";
-import type {
-  WorkOrder,
-  WorkOrderStage,
-} from "@/infrastructure/mock/data/workOrders";
+import { container } from "@/infrastructure/di/container";
+import type { WorkOrder, WorkOrderStage } from "@/domain/workOrder/model";
+import { TE_DECISION_STAGES } from "@/domain/workOrder/model";
 import type { AdvanceWorkOrderInput, WorkOrderActor } from "./types";
 
 /** Roles allowed to advance a work order at any stage. */
 const ALLOWED_ROLES = new Set(["receptionist", "lab_manager", "admin"]);
 
 /** Stages that ONLY lab_manager / admin can transition into. */
-const TE_STAGES = new Set<WorkOrderStage>(["te_approved", "te_rejected"]);
+const TE_STAGES = new Set<string>(TE_DECISION_STAGES);
 
 export function useAdvanceWorkOrder() {
   const { currentRole, language } = useAppContext();
@@ -28,10 +30,10 @@ export function useAdvanceWorkOrder() {
   const inFlight = useRef(false);
 
   const advance = useCallback(
-    (
+    async (
       input: AdvanceWorkOrderInput,
       actor?: WorkOrderActor,
-    ): WorkOrder | null => {
+    ): Promise<WorkOrder | null> => {
       setError(null);
 
       if (!ALLOWED_ROLES.has(currentRole)) {
@@ -45,47 +47,26 @@ export function useAdvanceWorkOrder() {
       }
       if (inFlight.current) return null;
 
-      const wo = findWorkOrder(input.workOrderId);
-      if (!wo) {
-        setError(isRtl ? "أمر العمل غير موجود" : "Work order not found");
-        return null;
-      }
-
       inFlight.current = true;
       try {
-        const now = new Date().toISOString();
-        const actorUserId = actor?.userId ?? "R-001";
-        const actorUserName = actor?.userName ?? "Actor";
-        const actorRole =
-          actor?.role ?? (currentRole as WorkOrder["stageHistory"][number]["byUserRole"]);
-
-        // Locate the work order reference inside the store array (findWorkOrder
-        // returned the same object, so this is just to satisfy TS).
-        const idx = workOrdersStore.findIndex((w) => w.id === input.workOrderId);
-        if (idx === -1) return null;
-        const target = workOrdersStore[idx];
-
-        target.stage = input.toStage;
-        target.stageHistory = [
-          ...target.stageHistory,
-          {
-            stage: input.toStage,
-            byUserId: actorUserId,
-            byUserName: actorUserName,
-            byUserRole: actorRole,
-            at: now,
-            note: input.note,
-          },
-        ];
-        if (input.toStage === "te_rejected" && input.rejectionReason) {
-          target.rejectionReason = input.rejectionReason;
-        }
-        if (input.toStage === "te_approved") {
-          target.rejectionReason = undefined;
+        const result = await container.workOrders.transition(input.workOrderId, {
+          toStage: input.toStage,
+          note: input.note,
+          rejectionReason: input.rejectionReason,
+        });
+        if (!result.ok) {
+          setError(result.error.message);
+          return null;
         }
 
-        notifyWorkOrdersChanged();
-        return target;
+        // Read the work order back so the caller sees the new stage and the
+        // freshly appended history entry.
+        const updated = await container.workOrders.get(input.workOrderId);
+        if (!updated.ok) {
+          setError(updated.error.message);
+          return null;
+        }
+        return updated.value;
       } finally {
         inFlight.current = false;
       }

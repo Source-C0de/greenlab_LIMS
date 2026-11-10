@@ -1,9 +1,9 @@
 // =========================================================================
 // AttachmentsPicker — attach files (PDF / docs / images) to a request.
 // =========================================================================
-// The app is mock-only with no backend, so a file's *contents* are never
-// read, uploaded or stored. We keep just the metadata we need to render a
-// faithful attachment list: name, MIME type, byte size and a timestamp.
+// The picked files are held in memory until the request is saved; the save
+// then uploads every one of them in a SINGLE multipart request, and the
+// backend stores the bytes in MinIO (or on local disk).
 //
 // Drop a file onto the zone or click it to open the file browser. Files are
 // validated on type and size before being accepted, and duplicates (same
@@ -11,6 +11,7 @@
 
 import { useRef, useState } from "react";
 import {
+  Download,
   File as FileIcon,
   FileImage,
   FileText,
@@ -21,10 +22,8 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/shared/lib/utils";
 import { Button } from "@/shared/ui/button";
-import type { WorkOrderAttachment } from "@/infrastructure/mock/data/workOrders";
-
-/** A file the user has staged but not yet saved. */
-export type AttachmentDraft = Omit<WorkOrderAttachment, "id" | "addedAt">;
+import { container } from "@/infrastructure/di/container";
+import type { AttachmentDraft, WorkOrderAttachment } from "@/domain/workOrder/model";
 
 /** Max size of a single attachment, in bytes (10 MB). */
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -75,42 +74,26 @@ function iconForFile(name: string) {
 interface AttachmentsPickerProps {
   files: AttachmentDraft[];
   onChange: (next: AttachmentDraft[]) => void;
-  isRtl: boolean;
+  labels: {
+    dropHere: string;
+    formats: string;
+    browse: string;
+    remove: string;
+    count: string;
+    empty: string;
+    tooLarge: string;
+    badType: string;
+    duplicate: string;
+  };
 }
 
 export function AttachmentsPicker({
   files,
   onChange,
-  isRtl,
+  labels,
 }: AttachmentsPickerProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [isDragging, setIsDragging] = useState(false);
-
-  const labels = {
-    dropHere: isRtl
-      ? "اسحب الملفات هنا أو انقر للاختيار"
-      : "Drop files here or click to browse",
-    formats: isRtl
-      ? "PDF, DOC, DOCX, XLS, XLSX, TXT, CSV, JPG, PNG"
-      : "PDF, DOC, DOCX, XLS, XLSX, TXT, CSV, JPG, PNG",
-    browse: isRtl ? "اختر ملفات" : "Browse files",
-    remove: isRtl ? "إزالة" : "Remove",
-    count: isRtl
-      ? `${files.length} ملف مرفق`
-      : `${files.length} file${files.length === 1 ? "" : "s"} attached`,
-    empty: isRtl
-      ? "لم يتم إرفاق أي ملفات"
-      : "No files attached yet.",
-    tooLarge: isRtl
-      ? "حجم الملف يتجاوز 10 ميجابايت"
-      : "File size exceeds the 10 MB limit",
-    badType: isRtl
-      ? "نوع الملف غير مدعوم"
-      : "Unsupported file type",
-    duplicate: isRtl
-      ? "هذا الملف مضاف بالفعل"
-      : "This file has already been added",
-  };
 
   const acceptFiles = (incoming: FileList | File[]) => {
     const accepted: AttachmentDraft[] = [];
@@ -132,9 +115,14 @@ export function AttachmentsPicker({
         toast.error(`${labels.duplicate}: ${file.name}`);
         continue;
       }
+      // The `File` itself is kept — the bytes have to survive until the
+      // request is saved, because the upload is one multipart request
+      // carrying every picked file.
       accepted.push({
         name: file.name,
         size: file.size,
+        contentType: file.type || null,
+        file,
       });
     }
 
@@ -259,27 +247,66 @@ export function AttachmentsPicker({
 }
 
 interface AttachmentsListProps {
+  workOrderId: string;
   attachments: WorkOrderAttachment[];
-  isRtl: boolean;
-  className?: string;
+  labels: {
+    empty: string;
+    download: string;
+    downloadFailed: string;
+  };
 }
 
-/** Read-only rendering of saved attachments (used on the request detail page). */
+/**
+ * Read-only rendering of saved attachments (used on the request detail page).
+ *
+ * The download button goes through the repository port rather than a plain
+ * `<a href>`: the content endpoint is Bearer-authenticated, so a bare link
+ * would arrive without the `Authorization` header and come back 401.
+ */
 export function AttachmentsList({
+  workOrderId,
   attachments,
-  isRtl,
-  className,
+  labels,
 }: AttachmentsListProps) {
-  const empty = isRtl ? "لا توجد مرفقات" : "No attachments";
+  const [downloadingId, setDownloadingId] = useState<string | null>(null);
+
+  const handleDownload = async (attachment: WorkOrderAttachment) => {
+    // One download per attachment at a time — clicking the same row twice
+    // would fire two requests for the same bytes.
+    if (downloadingId === attachment.id) return;
+    setDownloadingId(attachment.id);
+    try {
+      const result = await container.workOrders.downloadAttachment(
+        workOrderId,
+        attachment.id,
+      );
+      if (!result.ok) {
+        toast.error(labels.downloadFailed);
+        return;
+      }
+      const url = result.value;
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = attachment.name;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      // The object URL is revoked on the next tick — revoking it synchronously
+      // cancels the download in some browsers.
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch {
+      toast.error(labels.downloadFailed);
+    } finally {
+      setDownloadingId(null);
+    }
+  };
 
   if (attachments.length === 0) {
-    return (
-      <p className={cn("text-sm text-muted-foreground", className)}>{empty}</p>
-    );
+    return <p className="text-sm text-muted-foreground">{labels.empty}</p>;
   }
 
   return (
-    <ul className={cn("divide-y rounded-md border bg-card", className)}>
+    <ul className="divide-y rounded-md border bg-card">
       {attachments.map((a) => {
         const Icon = iconForFile(a.name);
         return (
@@ -288,10 +315,19 @@ export function AttachmentsList({
             <div className="min-w-0 flex-1">
               <div className="truncate text-sm font-medium">{a.name}</div>
               <div className="text-xs text-muted-foreground">
-                {formatFileSize(a.size)} •{" "}
-                {a.addedAt.split("T")[0]}
+                {formatFileSize(a.size)} • {a.addedAt.split("T")[0]}
               </div>
             </div>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={downloadingId === a.id}
+              onClick={() => void handleDownload(a)}
+            >
+              <Download className="h-3.5 w-3.5 me-1" />
+              {labels.download}
+            </Button>
           </li>
         );
       })}

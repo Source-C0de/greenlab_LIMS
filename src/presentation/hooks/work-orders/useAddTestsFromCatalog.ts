@@ -11,31 +11,21 @@
 
 import { useCallback, useState } from "react";
 import { useAppContext } from "@/presentation/providers/AppContext";
-import {
-  workOrdersStore,
-  findWorkOrder,
-  notifyWorkOrdersChanged,
-} from "@/infrastructure/mock/data/workOrderStore";
-import type { WorkOrderTestRow } from "@/infrastructure/mock/data/workOrders";
+import { container } from "@/infrastructure/di/container";
+import type { WorkOrderRowDraft } from "@/domain/workOrder/model";
 import type { TestMaster } from "@/infrastructure/mock/data/specifications";
 
 const ALLOWED_ROLES = new Set(["receptionist", "lab_manager", "admin"]);
 
-let rowCounter = 400;
-function nextRowId(): string {
-  return `WOTR-${String(rowCounter++).padStart(3, "0")}`;
-}
-
-/** Convert one TestMaster into one WorkOrderTestRow. */
-export function testMasterToRow(m: TestMaster): WorkOrderTestRow {
+/** Convert one TestMaster into one work-order test-row draft. */
+export function testMasterToRow(m: TestMaster): WorkOrderRowDraft {
   return {
-    id: nextRowId(),
     testRequired: m.testName,
     techniqueInstrument: m.methodType,
-    status: "Applicable",
+    status: "applicable",
     reference: m.methodReference,
     numberOfSamples: "Not specified",
-    column: "Not needed",
+    columnName: "Not needed",
     std: "Not needed",
     chemicalReagent: m.warehouseItems ?? "Not needed",
     timeFrame: "1 days",
@@ -56,62 +46,52 @@ export function useAddTestsFromCatalog() {
   const [error, setError] = useState<string | null>(null);
 
   const addFromCatalog = useCallback(
-    (workOrderId: string, picked: TestMaster[]): AddFromCatalogResult => {
+    async (
+      workOrderId: string,
+      picked: TestMaster[],
+    ): Promise<AddFromCatalogResult> => {
       setError(null);
+      const failure: AddFromCatalogResult = {
+        ok: false,
+        addedCount: 0,
+        skippedCount: 0,
+        addedIds: [],
+        skippedNames: [],
+      };
       if (!ALLOWED_ROLES.has(currentRole)) {
         setError(isRtl ? "غير مصرح" : "Not authorized");
-        return {
-          ok: false,
-          addedCount: 0,
-          skippedCount: 0,
-          addedIds: [],
-          skippedNames: [],
-        };
+        return failure;
       }
 
-      const idx = workOrdersStore.findIndex((w) => w.id === workOrderId);
-      if (idx === -1) {
-        setError(isRtl ? "أمر العمل غير موجود" : "Work order not found");
-        return {
-          ok: false,
-          addedCount: 0,
-          skippedCount: 0,
-          addedIds: [],
-          skippedNames: [],
-        };
+      const existing = await container.workOrders.listTestRows(workOrderId);
+      if (!existing.ok) {
+        setError(existing.error.message);
+        return failure;
       }
 
-      const wo = findWorkOrder(workOrderId);
-      if (!wo) {
-        setError(isRtl ? "أمر العمل غير موجود" : "Work order not found");
-        return {
-          ok: false,
-          addedCount: 0,
-          skippedCount: 0,
-          addedIds: [],
-          skippedNames: [],
-        };
-      }
-
-      const existingNames = new Set(wo.testRows.map((r) => r.testRequired));
+      const existingNames = new Set(
+        existing.value.map((r) => r.testRequired),
+      );
       const addedIds: string[] = [];
       const skippedNames: string[] = [];
-      const newRows = [];
+      const newRows: WorkOrderRowDraft[] = [];
 
       for (const m of picked) {
         if (existingNames.has(m.testName)) {
           skippedNames.push(m.testName);
           continue;
         }
-        const row = testMasterToRow(m);
-        newRows.push(row);
-        addedIds.push(row.id);
+        newRows.push(testMasterToRow(m));
         existingNames.add(m.testName); // guard against dupes inside the same batch
       }
 
-      if (newRows.length > 0) {
-        workOrdersStore[idx].testRows = [...wo.testRows, ...newRows];
-        notifyWorkOrdersChanged();
+      for (const row of newRows) {
+        const created = await container.workOrders.addTestRow(workOrderId, row);
+        if (!created.ok) {
+          setError(created.error.message);
+          return failure;
+        }
+        addedIds.push(created.value.id);
       }
 
       return {

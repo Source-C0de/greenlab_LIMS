@@ -1,32 +1,39 @@
 // =========================================================================
 // Work-order pipeline hook types
 // =========================================================================
+// The domain types live in `@/domain/workOrder/model` — infrastructure and
+// presentation both depend on the domain, never the reverse. This file only
+// declares the *input* shapes the presentation hooks take.
 
 import type {
+  AttachmentDraft,
   WorkOrder,
+  WorkOrderAttachment,
+  WorkOrderReceivedVia,
+  WorkOrderRole,
+  WorkOrderRowDraft,
   WorkOrderStage,
   WorkOrderTestRow,
-  WorkOrderRole,
-  WorkOrderAttachment,
-} from "@/infrastructure/mock/data/workOrders";
+} from "@/domain/workOrder/model";
 
 export interface CreateWorkOrderInput {
-  clientId: string;
-  /** Optional display name; `useCreateWorkOrder` falls back to `clientId`. */
+  /** The linked client, or `null` for a manually entered client. */
+  clientId: string | null;
+  /** Display name; the backend requires this so a request is never anonymous. */
   clientName?: string;
   sampleType: string;
   sampleName: string;
   description: string;
   requestedBy: string;
   aofNumber: string;
-  receivedVia: "Email" | "Phone" | "In-Person" | "Portal";
+  receivedVia: WorkOrderReceivedVia;
   requestedAt: string;
-  testRows: Omit<WorkOrderTestRow, "id">[];
+  testRows: WorkOrderRowDraft[];
   /**
-   * Files attached to the request. Metadata only — the mock app never reads
-   * or stores file contents. `id` and `addedAt` are assigned on save.
+   * Files attached to the request. The draft carries the `File` itself —
+   * the bytes are uploaded to storage on save.
    */
-  attachments?: Omit<WorkOrderAttachment, "id" | "addedAt">[];
+  attachments?: AttachmentDraft[];
   preparedByName: string;
   preparedByPosition: string;
   checkedByName: string;
@@ -38,18 +45,6 @@ export interface AdvanceWorkOrderInput {
   toStage: WorkOrderStage;
   note?: string;
   rejectionReason?: string;
-}
-
-export interface WorkOrderRowDraft {
-  testRequired: string;
-  techniqueInstrument: string;
-  status: WorkOrderTestRow["status"];
-  reference: string;
-  numberOfSamples: string;
-  column: string;
-  std: string;
-  chemicalReagent: string;
-  timeFrame: string;
 }
 
 export interface AddTestRowInput {
@@ -74,4 +69,12 @@ export interface WorkOrderActor {
   role: WorkOrderRole;
 }
 
-export type { WorkOrder, WorkOrderStage, WorkOrderTestRow, WorkOrderRole };
+export type {
+  WorkOrder,
+  WorkOrderAttachment,
+  WorkOrderReceivedVia,
+  WorkOrderRole,
+  WorkOrderRowDraft,
+  WorkOrderStage,
+  WorkOrderTestRow,
+};

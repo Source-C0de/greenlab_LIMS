@@ -45,18 +45,13 @@ import {
 } from "@/infrastructure/domain-support/quotation-utils";
 import { loadDraft, saveDraft, deleteDraft } from "@/infrastructure/domain-support/quotation-storage";
 import {
-  mockClients,
   mockQuotations,
   mockSpecifications,
   type Quotation,
   type QuotationLineItem,
 } from "@/infrastructure/mock/data";
-import { workOrdersStore } from "@/infrastructure/mock/data/workOrderStore";
+import { container } from "@/infrastructure/di/container";
 import { lookupSpecPrice } from "@/infrastructure/domain-support/quotation-utils";
-
-// Mutable local copy of mockClients so inline-added clients persist within
-// the session (consistent with how other pages treat mock-data as mutable).
-const sessionClients: ClientLike[] = [...mockClients];
 
 const STEPS = [
   { key: "client",  en: "Client",  ar: "العميل" },
@@ -139,6 +134,21 @@ export default function NewQuotation() {
   const [q, setQ] = useState<Quotation>(() => blankQuotation(createdBy));
   const [issued, setIssued] = useState(false);
 
+  // The client list comes through the `ClientRepository` port, so the wizard
+  // works the same in mock mode and API mode. Inline-added clients are held
+  // in session state on top of the loaded list.
+  const [clients, setClients] = useState<ClientLike[]>([]);
+  const [sessionClients, setSessionClients] = useState<ClientLike[]>([]);
+
+  useEffect(() => {
+    void (async () => {
+      const result = await container.clients.list({ limit: 200, offset: 0 });
+      if (result.ok) {
+        setClients(result.value.items as unknown as ClientLike[]);
+      }
+    })();
+  }, []);
+
   // Resume from ?draft=<id>, or seed from ?fromTe=<woId>, if present.
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -154,15 +164,25 @@ export default function NewQuotation() {
 
     // Seed from an approved Technical Evaluation.
     const fromTe = params.get("fromTe");
-    if (fromTe) {
-      const wo = workOrdersStore.find((w) => w.id === fromTe);
-      if (!wo) {
+    if (!fromTe) return;
+
+    // The work order is fetched through the `WorkOrderRepository` port — in
+    // API mode it is a real record, not a mock-store entry.
+    void (async () => {
+      const woResult = await container.workOrders.get(fromTe);
+      if (!woResult.ok) {
         toast.error(
           isRtl ? "التقييم الفني غير موجود" : "Source TE not found.",
         );
         return;
       }
-      const client = mockClients.find((c) => c.id === wo.clientId);
+      const wo = woResult.value;
+      const clientResult = wo.clientId
+        ? await container.clients.get(wo.clientId)
+        : null;
+      const client = clientResult?.ok
+        ? (clientResult.value as unknown as ClientLike)
+        : undefined;
       const lineItems: QuotationLineItem[] = wo.testRows
         .map((r) => (r.testRequired ?? "").trim())
         .filter(Boolean)
@@ -195,7 +215,7 @@ export default function NewQuotation() {
           ? `تم تحميل ${lineItems.length} اختبار من ${wo.id}`
           : `Loaded ${lineItems.length} test${lineItems.length === 1 ? "" : "s"} from ${wo.id}`,
       );
-    }
+    })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -247,9 +267,9 @@ export default function NewQuotation() {
   };
 
   const createClient = (client: ClientLike) => {
-    if (!sessionClients.find((c) => c.id === client.id)) {
-      sessionClients.push(client);
-    }
+    setSessionClients((prev) =>
+      prev.some((c) => c.id === client.id) ? prev : [...prev, client],
+    );
   };
 
   const handleIssue = () => {
@@ -357,7 +377,7 @@ export default function NewQuotation() {
           <Card>
             <CardContent className="p-6">
               <ClientPicker
-                clients={sessionClients}
+                clients={[...clients, ...sessionClients]}
                 selectedId={q.clientId || null}
                 onSelect={pickClient}
                 onCreateClient={createClient}

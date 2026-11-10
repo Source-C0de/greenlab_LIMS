@@ -28,23 +28,30 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/shared/ui/select";
-import type { WorkOrderTestRow } from "@/infrastructure/mock/data/workOrders";
+import type {
+  WorkOrderTestRow,
+  WorkOrderTestStatus,
+} from "@/domain/workOrder/model";
+import { WORK_ORDER_TEST_STATUSES } from "@/domain/workOrder/model";
+import { clientRequestsLabelsByLanguage } from "@/shared/i18n/domains/client-requests";
 import type { WorkOrderRowDraft } from "@/presentation/hooks/work-orders/types";
 
-const STATUS_OPTIONS: WorkOrderTestRow["status"][] = [
-  "Applicable",
-  "Not Applicable",
-  "Applicable (need samples)",
-  "Outsource",
+const STATUS_OPTIONS: readonly WorkOrderTestStatus[] = [
+  "applicable",
+  "not_applicable",
+  "applicable_need_samples",
+  "applicable_two_samples_per_day",
+  "applicable_need_requirements",
+  "outsource",
 ];
 
 const EMPTY_DRAFT: WorkOrderRowDraft = {
   testRequired: "",
   techniqueInstrument: "",
-  status: "Applicable",
+  status: "applicable",
   reference: "",
   numberOfSamples: "",
-  column: "Not needed",
+  columnName: "Not needed",
   std: "Not needed",
   chemicalReagent: "Not needed",
   timeFrame: "1 days",
@@ -73,6 +80,8 @@ export function TestRowEditor({
 }: TestRowEditorProps) {
   const [draft, setDraft] = useState<WorkOrderRowDraft>(EMPTY_DRAFT);
 
+  const labels = clientRequestsLabelsByLanguage[isRtl ? "ar" : "en"];
+
   // Sync draft whenever the dialog opens or the target row changes.
   useEffect(() => {
     if (!open) return;
@@ -83,7 +92,7 @@ export function TestRowEditor({
         status: row.status,
         reference: row.reference,
         numberOfSamples: row.numberOfSamples,
-        column: row.column,
+        columnName: row.columnName,
         std: row.std,
         chemicalReagent: row.chemicalReagent,
         timeFrame: row.timeFrame,
@@ -156,7 +165,7 @@ export function TestRowEditor({
               <SelectContent>
                 {STATUS_OPTIONS.map((s) => (
                   <SelectItem key={s} value={s}>
-                    {s}
+                    {labels.testStatus[s]}
                   </SelectItem>
                 ))}
               </SelectContent>
@@ -188,9 +197,9 @@ export function TestRowEditor({
           <div className="space-y-1">
             <Label>{isRtl ? "العمود" : "Column"}</Label>
             <Input
-              value={draft.column}
+              value={draft.columnName}
               onChange={(e) =>
-                setDraft({ ...draft, column: e.target.value })
+                setDraft({ ...draft, columnName: e.target.value })
               }
               placeholder={isRtl ? "مثال: غير مطلوب" : "e.g. Not needed"}
             />

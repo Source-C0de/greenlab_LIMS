@@ -58,7 +58,7 @@ import {
   superadminRefresh as superadminRefreshRequest,
   type LoginResponse,
 } from "@/infrastructure/api/auth";
-import { ApiError } from "@/infrastructure/api/api";
+import { ApiError, setTokenRefresher } from "@/infrastructure/api/api";
 
 // ---------------------------------------------------------------------------
 // Monotonic generation — the race guard
@@ -432,6 +432,28 @@ export const httpAuthSession: AuthSession = {
 
 /** Exposed for the login form's OTP path, which already holds a response. */
 export { getRefreshToken };
+
+// ---------------------------------------------------------------------------
+// Reactive 401 recovery
+// ---------------------------------------------------------------------------
+//
+// `apiFetch` cannot import this module (it would be a cycle — this module
+// builds on `apiFetch`), so the refresher is registered from the other side.
+//
+// Why this matters: the backend issues 15-minute access tokens. Without a
+// reactive refresh, a tab left open past that boundary starts failing EVERY
+// request with 401 until the user reloads the page — the symptom the client
+// reported on "Save & start TE draft". With it, `apiFetch` renews the token
+// on the first 401 and replays the request once.
+//
+// `refreshSession()` already handles the whole renewal (call the endpoint,
+// persist both tokens, publish the new session). It returns `null` when the
+// refresh token is dead, in which case `apiFetch` lets the 401 stand.
+
+setTokenRefresher(async () => {
+  const renewed = await refreshSession();
+  return renewed?.token ?? null;
+});
 
 // ---------------------------------------------------------------------------
 // Superadmin session adapter

@@ -4,14 +4,10 @@
 // Shows work orders in TE stages (te_pending, te_approved, te_rejected).
 // Role-gated: admin, lab_manager.
 
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useLocation } from "wouter";
 import { toast } from "sonner";
-import {
-  workOrdersStore,
-  subscribeWorkOrders,
-  getWorkOrdersSnapshot,
-} from "@/infrastructure/mock/data/workOrderStore";
+import { container } from "@/infrastructure/di/container";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import { useDuplicateWorkOrder } from "@/presentation/hooks/technical-evaluation/useDuplicateWorkOrder";
 import { StatusBadge } from "@/presentation/components/shared/StatusBadge";
@@ -33,7 +29,7 @@ import {
   TableRow,
 } from "@/shared/ui/table";
 import { ClipboardCheck, Search, Eye, Copy } from "lucide-react";
-import type { WorkOrder, WorkOrderStage } from "@/infrastructure/mock/data/workOrders";
+import type { WorkOrder, WorkOrderStage } from "@/domain/workOrder/model";
 
 const ALLOWED_ROLES = new Set(["admin", "lab_manager"]);
 
@@ -43,14 +39,35 @@ export default function TechnicalEvaluationList() {
   const [, setLocation] = useLocation();
   const { duplicate } = useDuplicateWorkOrder();
 
-  useSyncExternalStore(
-    subscribeWorkOrders,
-    getWorkOrdersSnapshot,
-    getWorkOrdersSnapshot,
-  );
-
   const [search, setSearch] = useState("");
   const [stageFilter, setStageFilter] = useState<"all" | WorkOrderStage>("all");
+
+  // The list is SERVER-paginated in API mode and paginated in memory in mock
+  // mode — both go through the `WorkOrderRepository` port, so this page does
+  // not know which one it is talking to.
+  const [rows, setRows] = useState<readonly WorkOrder[]>([]);
+  const [query, setQuery] = useState<{ search: string; stage?: string }>({
+    search: "",
+  });
+
+  const reload = useCallback(
+    async (next: { search: string; stage?: string }): Promise<void> => {
+      const result = await container.workOrders.list({
+        search: next.search,
+        stage: next.stage,
+        limit: 200,
+        offset: 0,
+      });
+      if (result.ok) {
+        setRows(result.value.items);
+      }
+    },
+    [],
+  );
+
+  useEffect(() => {
+    void reload(query);
+  }, [reload, query]);
 
   if (!ALLOWED_ROLES.has(currentRole)) {
     return (
@@ -60,27 +77,20 @@ export default function TechnicalEvaluationList() {
     );
   }
 
+  // The page shows the three TE stages only. The server's `stage` param
+  // filters to exactly one stage, so the TE-stage restriction is applied to
+  // the returned page.
   const filtered = useMemo(() => {
     const teStages: WorkOrderStage[] = [
       "te_pending",
       "te_approved",
       "te_rejected",
     ];
-    return workOrdersStore
+    return rows
       .filter((w) => teStages.includes(w.stage))
       .filter((w) => (stageFilter === "all" ? true : w.stage === stageFilter))
-      .filter((w) => {
-        if (!search.trim()) return true;
-        const q = search.toLowerCase();
-        return (
-          w.id.toLowerCase().includes(q) ||
-          w.clientName.toLowerCase().includes(q) ||
-          w.sampleName.toLowerCase().includes(q) ||
-          w.aofNumber.toLowerCase().includes(q)
-        );
-      })
       .sort((a, b) => (a.requestedAt < b.requestedAt ? 1 : -1));
-  }, [search, stageFilter]);
+  }, [rows, stageFilter]);
 
   const submittedAt = (w: WorkOrder) => {
     const e = [...w.stageHistory]
@@ -108,7 +118,10 @@ export default function TechnicalEvaluationList() {
           <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
           <Input
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setQuery((q) => ({ ...q, search: e.target.value }));
+            }}
             placeholder={
               isRtl
                 ? "ابحث بالمعرّف أو العميل أو رقم AOF"
@@ -119,7 +132,11 @@ export default function TechnicalEvaluationList() {
         </div>
         <Select
           value={stageFilter}
-          onValueChange={(v) => setStageFilter(v as "all" | WorkOrderStage)}
+          onValueChange={(v) => {
+            const next = v as "all" | WorkOrderStage;
+            setStageFilter(next);
+            setQuery((q) => ({ ...q, stage: next === "all" ? undefined : next }));
+          }}
         >
           <SelectTrigger className="w-full sm:w-56">
             <SelectValue placeholder={isRtl ? "كل المراحل" : "All stages"} />
@@ -198,21 +215,24 @@ export default function TechnicalEvaluationList() {
                         }
                         disabled={!ALLOWED_ROLES.has(currentRole)}
                         onClick={() => {
-                          const result = duplicate(wo.id);
-                          if (result) {
-                            toast.success(
-                              isRtl
-                                ? `تم التكرار باسم ${result.newId}`
-                                : `Duplicated as ${result.newId}`,
-                            );
-                            setLocation(
-                              `/technical-evaluation/${result.newId}`,
-                            );
-                          } else {
-                            toast.error(
-                              isRtl ? "فشل التكرار" : "Duplicate failed",
-                            );
-                          }
+                          void (async () => {
+                            const result = await duplicate(wo.id);
+                            if (result) {
+                              toast.success(
+                                isRtl
+                                  ? `تم التكرار باسم ${result.newId}`
+                                  : `Duplicated as ${result.newId}`,
+                              );
+                              setLocation(
+                                `/technical-evaluation/${result.newId}`,
+                              );
+                              void reload(query);
+                            } else {
+                              toast.error(
+                                isRtl ? "فشل التكرار" : "Duplicate failed",
+                              );
+                            }
+                          })();
                         }}
                       >
                         <Copy className="h-3.5 w-3.5" />

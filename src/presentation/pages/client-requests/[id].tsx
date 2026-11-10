@@ -5,15 +5,13 @@
 // Technical Evaluation. This page therefore displays the test rows
 // read-only — whatever TE has recorded — and never offers a way to author
 // them from here.
+//
+// The record is loaded through the `WorkOrderRepository` port, so the page
+// reads the same aggregate whether it came from the mock store or the
+// backend.
 
-import { useMemo, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link as WLink, useParams, useLocation } from "wouter";
-import {
-  workOrdersStore,
-  subscribeWorkOrders,
-  getWorkOrdersSnapshot,
-  findWorkOrder,
-} from "@/infrastructure/mock/data/workOrderStore";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import { useAdvanceWorkOrder } from "@/presentation/hooks/work-orders/useAdvanceWorkOrder";
 import { StatusBadge } from "@/presentation/components/shared/StatusBadge";
@@ -34,83 +32,66 @@ import {
 } from "@/shared/ui/table";
 import { ArrowRight, ClipboardList, FlaskConical, Paperclip } from "lucide-react";
 import { toast } from "sonner";
-import type { WorkOrderStage } from "@/infrastructure/mock/data/workOrders";
+import { container } from "@/infrastructure/di/container";
+import type { WorkOrder, WorkOrderStage } from "@/domain/workOrder/model";
+import { clientRequestsLabelsByLanguage } from "@/shared/i18n/domains/client-requests";
 import { AttachmentsList } from "@/presentation/components/features/client-requests/AttachmentsPicker";
 
 const ALLOWED_ROLES = new Set(["admin", "lab_manager", "receptionist"]);
-
-const STAGE_LABEL_EN: Record<WorkOrderStage, string> = {
-  client_requested: "Client Requested",
-  csr_drafting: "CSR Drafting TE",
-  te_pending: "TE Pending Approval",
-  te_approved: "TE Approved",
-  te_rejected: "TE Rejected",
-  quotation_drafting: "Quotation Drafting",
-  sales_order_pending: "Sales Order Pending",
-  sales_order_confirmed: "Sales Order Confirmed",
-  ready_for_receiving: "Ready for Receiving",
-};
-
-const STAGE_LABEL_AR: Record<WorkOrderStage, string> = {
-  client_requested: "طلب العميل",
-  csr_drafting: "مسودة فنية من خدمة العملاء",
-  te_pending: "بانتظار الموافقة الفنية",
-  te_approved: "اعتمدت التقييم الفني",
-  te_rejected: "رفض التقييم الفني",
-  quotation_drafting: "مسودة عرض السعر",
-  sales_order_pending: "بانتظار أمر البيع",
-  sales_order_confirmed: "تأكيد أمر البيع",
-  ready_for_receiving: "جاهز للاستلام",
-};
 
 export default function ClientRequestDetail() {
   const params = useParams<{ "*": string }>();
   const id = (params["*"] ?? "").replace(/\/$/, "");
   const { currentRole, language } = useAppContext();
   const isRtl = language === "ar";
+  const labels = clientRequestsLabelsByLanguage[isRtl ? "ar" : "en"];
   const [, setLocation] = useLocation();
-
-  useSyncExternalStore(
-    subscribeWorkOrders,
-    getWorkOrdersSnapshot,
-    getWorkOrdersSnapshot,
-  );
 
   const { advance } = useAdvanceWorkOrder();
 
-  const wo = useMemo(() => findWorkOrder(id ?? ""), [id, workOrdersStore.length]);
+  const [wo, setWo] = useState<WorkOrder | null>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  const reload = useCallback(async (): Promise<void> => {
+    if (!id) return;
+    const result = await container.workOrders.get(id);
+    setWo(result.ok ? result.value : null);
+    setLoaded(true);
+  }, [id]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
 
   if (!ALLOWED_ROLES.has(currentRole)) {
     return (
       <div className="p-6 text-sm text-muted-foreground">
-        {isRtl ? "غير مصرح" : "Not authorized."}
+        {labels.notAuthorized}
       </div>
     );
   }
   if (!wo) {
     return (
       <div className="p-6 text-sm text-muted-foreground">
-        {isRtl ? "أمر العمل غير موجود" : "Work order not found."}
+        {loaded ? labels.notFound : "…"}
       </div>
     );
   }
 
-  const stageLabel = (s: WorkOrderStage) =>
-    isRtl ? STAGE_LABEL_AR[s] : STAGE_LABEL_EN[s];
+  const stageLabel = (s: WorkOrderStage) => labels.stages[s];
 
   const canSendToTe = wo.stage === "csr_drafting";
 
-  const handleAdvance = (toStage: WorkOrderStage, note?: string) => {
-    const result = advance({ workOrderId: wo.id, toStage, note });
+  const handleAdvance = async (toStage: WorkOrderStage, note?: string) => {
+    const result = await advance({ workOrderId: wo.id, toStage, note });
     if (result) {
       if (toStage === "te_pending") {
-        toast.success(
-          isRtl ? "تم إرسال الطلب للتقييم الفني" : "Sent to TE for review.",
-        );
+        toast.success(labels.sentToTe);
         setLocation("/technical-evaluation");
       } else {
-        toast.success(isRtl ? "تم تحديث المرحلة" : "Stage advanced.");
+        toast.success(labels.stageAdvanced);
       }
+      void reload();
     }
   };
 
@@ -136,13 +117,13 @@ export default function ClientRequestDetail() {
               onClick={() => handleAdvance("csr_drafting")}
             >
               <ArrowRight className="h-4 w-4 me-1" />
-              {isRtl ? "بدء المسودة الفنية" : "Start TE draft"}
+              {labels.startTeDraftLong}
             </Button>
           )}
           {canSendToTe && (
             <Button onClick={() => handleAdvance("te_pending")}>
               <ArrowRight className="h-4 w-4 me-1" />
-              {isRtl ? "إرسال للتقييم الفني" : "Send to TE"}
+              {labels.sendToTe}
             </Button>
           )}
         </div>
@@ -150,8 +131,7 @@ export default function ClientRequestDetail() {
 
       {wo.rejectionReason && (
         <div className="rounded-md border border-red-200 bg-red-50 text-red-900 dark:bg-red-950/30 dark:text-red-200 dark:border-red-800 px-4 py-2 text-sm">
-          <strong>{isRtl ? "سبب الرفض:" : "Rejection reason:"}</strong>{" "}
-          {wo.rejectionReason}
+          <strong>{labels.rejectionReason}</strong> {wo.rejectionReason}
         </div>
       )}
 
@@ -161,7 +141,7 @@ export default function ClientRequestDetail() {
             <CardTitle className="text-base">
               <span className="inline-flex items-center gap-2">
                 <FlaskConical className="h-4 w-4 text-primary" />
-                {isRtl ? "الاختبارات" : "Tests"}
+                {labels.tests}
               </span>
             </CardTitle>
           </CardHeader>
@@ -172,14 +152,10 @@ export default function ClientRequestDetail() {
                   <TableRow>
                     <TableHead>#</TableHead>
                     <TableHead>{isRtl ? "الاختبار" : "Test"}</TableHead>
-                    <TableHead>
-                      {isRtl ? "الجهاز" : "Technique"}
-                    </TableHead>
+                    <TableHead>{isRtl ? "الجهاز" : "Technique"}</TableHead>
                     <TableHead>{isRtl ? "الحالة" : "Status"}</TableHead>
                     <TableHead>{isRtl ? "المرجع" : "Ref"}</TableHead>
-                    <TableHead>
-                      {isRtl ? "عدد" : "# Samples"}
-                    </TableHead>
+                    <TableHead>{isRtl ? "عدد" : "# Samples"}</TableHead>
                     <TableHead>{isRtl ? "العمود" : "Column"}</TableHead>
                     <TableHead>STD</TableHead>
                     <TableHead>{isRtl ? "الكواشف" : "Reagent"}</TableHead>
@@ -193,9 +169,7 @@ export default function ClientRequestDetail() {
                         colSpan={10}
                         className="text-center text-sm text-muted-foreground py-6"
                       >
-                        {isRtl
-                          ? "لا توجد اختبارات بعد. ستتم إضافة الاختبارات المطلوبة خلال التقييم الفني."
-                          : "No tests yet. The required tests will be added during Technical Evaluation."}
+                        {labels.noTestsYet}
                       </TableCell>
                     </TableRow>
                   ) : (
@@ -208,12 +182,12 @@ export default function ClientRequestDetail() {
                           {r.testRequired}
                         </TableCell>
                         <TableCell>{r.techniqueInstrument}</TableCell>
-                        <TableCell>{r.status}</TableCell>
+                        <TableCell>{labels.testStatus[r.status]}</TableCell>
                         <TableCell className="text-xs font-mono">
                           {r.reference}
                         </TableCell>
                         <TableCell>{r.numberOfSamples}</TableCell>
-                        <TableCell>{r.column}</TableCell>
+                        <TableCell>{r.columnName}</TableCell>
                         <TableCell>{r.std}</TableCell>
                         <TableCell>{r.chemicalReagent}</TableCell>
                         <TableCell>{r.timeFrame}</TableCell>
@@ -228,22 +202,32 @@ export default function ClientRequestDetail() {
 
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">
-              {isRtl ? "معلومات الطلب" : "Request info"}
-            </CardTitle>
+            <CardTitle className="text-base">{labels.requestInfo}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2 text-sm">
-            <Row label={isRtl ? "العميل" : "Client"} value={wo.clientName} />
-            <Row label={isRtl ? "نوع العينة" : "Sample type"} value={wo.sampleType} />
-            <Row label={isRtl ? "اسم العينة" : "Sample name"} value={wo.sampleName} />
-            <Row label={isRtl ? "الوصف" : "Description"} value={wo.description || "—"} />
-            <Row label={isRtl ? "طالبة الاختبار" : "Requested by"} value={wo.requestedBy || "—"} />
-            <Row label={isRtl ? "رقم AOF" : "AOF No."} value={wo.aofNumber} />
-            <Row label={isRtl ? "طريقة الاستلام" : "Received via"} value={wo.receivedVia} />
-            <Row label={isRtl ? "تاريخ الطلب" : "Requested at"} value={wo.requestedAt} />
+            <Row label={labels.fieldClient} value={wo.clientName} />
+            <Row label={labels.fieldSampleType} value={wo.sampleType} />
+            <Row label={labels.fieldSampleName} value={wo.sampleName} />
+            <Row
+              label={labels.fieldDescription}
+              value={wo.description || "—"}
+            />
+            <Row
+              label={labels.fieldRequestedBy}
+              value={wo.requestedBy || "—"}
+            />
+            <Row label={labels.fieldAofNumber} value={wo.aofNumber} />
+            <Row
+              label={labels.fieldReceivedVia}
+              value={labels.receivedVia[wo.receivedVia]}
+            />
+            <Row
+              label={labels.fieldRequestedAt}
+              value={wo.requestedAt}
+            />
             <div className="pt-2 border-t mt-2">
               <div className="text-xs text-muted-foreground">
-                {isRtl ? "أعد بواسطة" : "Prepared by"}
+                {labels.preparedBy}
               </div>
               <div>
                 {wo.preparedByName} • {wo.preparedByPosition}
@@ -251,7 +235,7 @@ export default function ClientRequestDetail() {
             </div>
             <div>
               <div className="text-xs text-muted-foreground">
-                {isRtl ? "راجع بواسطة" : "Checked by"}
+                {labels.checkedBy}
               </div>
               <div>
                 {wo.checkedByName} • {wo.checkedByPosition}
@@ -266,25 +250,31 @@ export default function ClientRequestDetail() {
           <CardTitle className="text-base">
             <span className="inline-flex items-center gap-2">
               <Paperclip className="h-4 w-4 text-primary" />
-              {isRtl ? "المرفقات" : "Attachments"}
+              {labels.attachments}
             </span>
           </CardTitle>
         </CardHeader>
         <CardContent>
-          <AttachmentsList attachments={wo.attachments} isRtl={isRtl} />
+          <AttachmentsList
+            workOrderId={wo.id}
+            attachments={wo.attachments}
+            labels={{
+              empty: labels.attachmentNoAttachments,
+              download: labels.attachmentDownload,
+              downloadFailed: labels.attachmentDownloadFailed,
+            }}
+          />
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">
-            {isRtl ? "سجل المراحل" : "Stage history"}
-          </CardTitle>
+          <CardTitle className="text-base">{labels.stageHistory}</CardTitle>
         </CardHeader>
         <CardContent>
           <ol className="space-y-3 ms-4 border-s ps-4">
             {wo.stageHistory.map((h, idx) => (
-              <li key={idx} className="relative">
+              <li key={h.id ?? idx} className="relative">
                 <span className="absolute -start-[26px] top-1 h-2 w-2 rounded-full bg-primary" />
                 <div className="text-sm">
                   <span className="font-medium">{stageLabel(h.stage)}</span>{" "}
@@ -303,12 +293,9 @@ export default function ClientRequestDetail() {
       </Card>
 
       <div className="text-xs text-muted-foreground">
-        {isRtl ? "ملاحظة:" : "Note:"}{" "}
-        {isRtl
-          ? "بمجرد الاعتماد من التقييم الفني، تتابع CSR لإنشاء عرض السعر."
-          : "Once TE approves, CSR proceeds to build the quotation."}{" "}
+        {isRtl ? "ملاحظة:" : "Note:"} {labels.teFollowUpNote}{" "}
         <WLink to="/technical-evaluation" className="underline">
-          {isRtl ? "اذهب إلى التقييم الفني" : "Go to Technical Evaluation →"}
+          {labels.goToTechnicalEvaluation}
         </WLink>
       </div>
     </div>

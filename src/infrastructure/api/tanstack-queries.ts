@@ -58,6 +58,33 @@ import {
   deleteTestListItem as apiDeleteTestList,
 } from "@/infrastructure/api/clients/testListApi";
 import {
+  type WorkOrderWire,
+  type WorkOrderDetailWire,
+  type WorkOrderTestRowWire,
+  type WorkOrderAttachmentWire,
+  type WorkOrderStageHistoryWire,
+  type WorkOrderStageCatalogueWire,
+  type WorkOrderCreateWire,
+  type WorkOrderUpdateWire,
+  type WorkOrderTransitionWire,
+  type WorkOrderTestRowWriteWire,
+  type WorkOrderFilters,
+  type WorkOrderPage,
+  listClientRequests as apiListClientRequests,
+  getClientRequest as apiGetClientRequest,
+  createClientRequest as apiCreateClientRequest,
+  updateClientRequest as apiUpdateClientRequest,
+  transitionClientRequest as apiTransitionClientRequest,
+  listClientRequestTestRows as apiListClientRequestTestRows,
+  createClientRequestTestRow as apiCreateClientRequestTestRow,
+  updateClientRequestTestRow as apiUpdateClientRequestTestRow,
+  deleteClientRequestTestRow as apiDeleteClientRequestTestRow,
+  listClientRequestAttachments as apiListClientRequestAttachments,
+  uploadClientRequestAttachments as apiUploadClientRequestAttachments,
+  deleteClientRequestAttachment as apiDeleteClientRequestAttachment,
+  listClientRequestStages as apiListClientRequestStages,
+} from "@/infrastructure/api/clients/clientRequestsApi";
+import {
   type Role,
   type RoleUpdate,
   type RoleCreate,
@@ -722,6 +749,219 @@ export function usePutRoleMenuPermissions(): UseMutationResult<
       // admin's own sidebar, and any mounted session of an affected user,
       // refetches.
       qc.invalidateQueries({ queryKey: myMenusKeys.all });
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Client requests (work orders) — the pre-sample pipeline.
+// ---------------------------------------------------------------------------
+// The list route is server-paginated: the backend declares
+// `response_model=Paginated[WorkOrderOut]`, so the envelope carries
+// `meta.pagination` and the query key MUST include the filters — otherwise
+// two different filter combinations would share one cache entry and the
+// pager would show the wrong window.
+
+const CLIENT_REQUEST_KEY_ROOT = ["api", "client-requests"] as const;
+
+export const clientRequestKeys = {
+  all: CLIENT_REQUEST_KEY_ROOT,
+  list: (filters: WorkOrderFilters) =>
+    [
+      ...CLIENT_REQUEST_KEY_ROOT,
+      "list",
+      {
+        q: filters.q ?? "",
+        stage: filters.stage ?? "",
+        client_id: filters.client_id ?? "",
+        date_from: filters.date_from ?? "",
+        date_to: filters.date_to ?? "",
+        limit: filters.limit ?? 50,
+        offset: filters.offset ?? 0,
+      },
+    ] as const,
+  detail: (id: string) => [...CLIENT_REQUEST_KEY_ROOT, "detail", id] as const,
+  stages: [...CLIENT_REQUEST_KEY_ROOT, "stages"] as const,
+};
+
+/** GET /client-requests — list with filters + limit/offset pagination. */
+export function useClientRequests(
+  filters: WorkOrderFilters = {},
+): UseQueryResult<WorkOrderPage<WorkOrderWire>> {
+  return useQuery<WorkOrderPage<WorkOrderWire>>({
+    queryKey: clientRequestKeys.list(filters),
+    queryFn: () =>
+      apiListClientRequests({
+        ...filters,
+        limit: filters.limit ?? 50,
+        offset: filters.offset ?? 0,
+      }),
+    enabled: isApiEnabled(),
+    refetchOnWindowFocus: false,
+    staleTime: 30_000,
+  });
+}
+
+/** GET /client-requests/{id} — the full aggregate. */
+export function useClientRequest(
+  id: string | null,
+): UseQueryResult<WorkOrderDetailWire> {
+  return useQuery<WorkOrderDetailWire>({
+    queryKey: clientRequestKeys.detail(id ?? ""),
+    queryFn: () => apiGetClientRequest(id as string),
+    enabled: isApiEnabled() && !!id,
+    refetchOnWindowFocus: false,
+    staleTime: 30_000,
+  });
+}
+
+/** GET /client-request-stages — the fixed nine-stage catalogue. */
+export function useClientRequestStages(): UseQueryResult<
+  WorkOrderStageCatalogueWire[]
+> {
+  return useQuery<WorkOrderStageCatalogueWire[]>({
+    queryKey: clientRequestKeys.stages,
+    queryFn: () => apiListClientRequestStages(),
+    enabled: isApiEnabled(),
+    refetchOnWindowFocus: false,
+    // The catalogue is a static backend constant — it never changes.
+    staleTime: Infinity,
+  });
+}
+
+/** POST /client-requests — create. */
+export function useCreateClientRequest(): UseMutationResult<
+  WorkOrderWire,
+  unknown,
+  WorkOrderCreateWire
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: WorkOrderCreateWire) => apiCreateClientRequest(body),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: clientRequestKeys.all });
+    },
+  });
+}
+
+/** PATCH /client-requests/{id} — partial update of the header. */
+export function useUpdateClientRequest(): UseMutationResult<
+  WorkOrderWire,
+  unknown,
+  { id: string; body: WorkOrderUpdateWire }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }) => apiUpdateClientRequest(id, body),
+    onSuccess: (row, { id }) => {
+      qc.invalidateQueries({ queryKey: clientRequestKeys.all });
+      qc.setQueryData(clientRequestKeys.detail(id), (old) =>
+        old ? { ...old, ...row } : old,
+      );
+    },
+  });
+}
+
+/**
+ * POST /client-requests/{id}/transitions — move to the next stage.
+ *
+ * The server owns the state machine, so the detail query is invalidated
+ * rather than patched locally — the server's response is the history row,
+ * not the updated aggregate.
+ */
+export function useTransitionClientRequest(): UseMutationResult<
+  WorkOrderStageHistoryWire,
+  unknown,
+  { id: string; body: WorkOrderTransitionWire }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }) => apiTransitionClientRequest(id, body),
+    onSuccess: (_row, { id }) => {
+      qc.invalidateQueries({ queryKey: clientRequestKeys.all });
+      qc.invalidateQueries({ queryKey: clientRequestKeys.detail(id) });
+    },
+  });
+}
+
+/** POST /client-requests/{id}/test-rows — add a requested test. */
+export function useCreateClientRequestTestRow(): UseMutationResult<
+  WorkOrderTestRowWire,
+  unknown,
+  { id: string; body: WorkOrderTestRowWriteWire }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, body }) => apiCreateClientRequestTestRow(id, body),
+    onSuccess: (_row, { id }) => {
+      qc.invalidateQueries({ queryKey: clientRequestKeys.detail(id) });
+    },
+  });
+}
+
+/** PATCH /client-requests/{id}/test-rows/{row_id} — update a requested test. */
+export function useUpdateClientRequestTestRow(): UseMutationResult<
+  WorkOrderTestRowWire,
+  unknown,
+  { id: string; rowId: string; body: WorkOrderTestRowWriteWire }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, rowId, body }) =>
+      apiUpdateClientRequestTestRow(id, rowId, body),
+    onSuccess: (_row, { id }) => {
+      qc.invalidateQueries({ queryKey: clientRequestKeys.detail(id) });
+    },
+  });
+}
+
+/** DELETE /client-requests/{id}/test-rows/{row_id} — remove a requested test. */
+export function useDeleteClientRequestTestRow(): UseMutationResult<
+  void,
+  unknown,
+  { id: string; rowId: string }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, rowId }) => apiDeleteClientRequestTestRow(id, rowId),
+    onSuccess: (_void, { id }) => {
+      qc.invalidateQueries({ queryKey: clientRequestKeys.detail(id) });
+    },
+  });
+}
+
+/**
+ * POST /client-requests/{id}/attachments — upload one or more files.
+ *
+ * The route is multipart-only; there is no metadata-only variant.
+ */
+export function useCreateClientRequestAttachment(): UseMutationResult<
+  WorkOrderAttachmentWire[],
+  unknown,
+  { id: string; files: File[] }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, files }) =>
+      apiUploadClientRequestAttachments(id, files),
+    onSuccess: (_rows, { id }) => {
+      qc.invalidateQueries({ queryKey: clientRequestKeys.detail(id) });
+    },
+  });
+}
+
+/** DELETE /client-requests/{id}/attachments/{attachment_id}. */
+export function useDeleteClientRequestAttachment(): UseMutationResult<
+  void,
+  unknown,
+  { id: string; attachmentId: string }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, attachmentId }) =>
+      apiDeleteClientRequestAttachment(id, attachmentId),
+    onSuccess: (_void, { id }) => {
+      qc.invalidateQueries({ queryKey: clientRequestKeys.detail(id) });
     },
   });
 }

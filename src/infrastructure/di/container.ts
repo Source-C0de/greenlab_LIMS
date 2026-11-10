@@ -38,15 +38,18 @@
 import type { SampleRepository } from "@/domain/sample/ports";
 import type { ClientRepository } from "@/domain/client/ports";
 import type { AuthSession } from "@/domain/identity/ports";
+import type { WorkOrderRepository } from "@/domain/workOrder/ports";
 
 import { isApiEnabled } from "@/infrastructure/api/api";
 import { mockSampleRepository } from "@/infrastructure/mock/repositories/sampleRepository";
 import { mockClientRepository } from "@/infrastructure/mock/repositories/clientRepository";
+import { mockWorkOrderRepository } from "@/infrastructure/mock/repositories/workOrderRepository";
 import { mockAuthSession, mockSuperadminSession } from "@/infrastructure/mock/repositories/authSession";
 import {
   httpAuthSession,
   httpSuperadminSession,
 } from "@/infrastructure/api/repositories/authSession";
+import { httpWorkOrderRepository } from "@/infrastructure/api/repositories/workOrderRepository";
 
 export interface Container {
   readonly samples: SampleRepository;
@@ -62,6 +65,16 @@ export interface Container {
    * adapters.
    */
   readonly superadminAuth: AuthSession;
+  /**
+   * Client requests (work orders) — the pre-sample pipeline.
+   *
+   * The one domain that has BOTH adapters: the mock store has served the
+   * client-request pages since before the ports existed, and the backend
+   * gained a real `/api/v1/client-requests` surface. This is the seam the
+   * ports-and-adapters pattern exists for — the pages do not change when the
+   * source does.
+   */
+  readonly workOrders: WorkOrderRepository;
 }
 
 /**
@@ -89,4 +102,5 @@ export const container: Container = {
   clients: mockClientRepository,
   auth: API_ENABLED ? httpAuthSession : mockAuthSession,
   superadminAuth: API_ENABLED ? httpSuperadminSession : mockSuperadminSession,
+  workOrders: API_ENABLED ? httpWorkOrderRepository : mockWorkOrderRepository,
 };

@@ -13,7 +13,7 @@
 // patterns in the TE list.
 // =========================================================================
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -26,12 +26,8 @@ import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { ScrollArea } from "@/shared/ui/scroll-area";
 import { StatusBadge } from "@/presentation/components/shared/StatusBadge";
-import {
-  workOrdersStore,
-  subscribeWorkOrders,
-  getWorkOrdersSnapshot,
-} from "@/infrastructure/mock/data/workOrderStore";
-import type { WorkOrder } from "@/infrastructure/mock/data/workOrders";
+import { container } from "@/infrastructure/di/container";
+import type { WorkOrder } from "@/domain/workOrder/model";
 import type { Test } from "@/infrastructure/mock/data/samples";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import { toast } from "sonner";
@@ -91,13 +87,17 @@ export function AddTestFromTeDialog({
   const [search, setSearch] = useState("");
   const [selectedTe, setSelectedTe] = useState<WorkOrder | null>(null);
 
-  // Keep the TE list in sync with the store (e.g. after a Duplicate action
-  // creates a new TE).
-  useSyncExternalStore(
-    subscribeWorkOrders,
-    getWorkOrdersSnapshot,
-    getWorkOrdersSnapshot,
-  );
+  // Keep the TE list live (e.g. after a Duplicate action creates a new TE).
+  // The list comes through the `WorkOrderRepository` port, so this dialog
+  // works the same in mock mode and API mode.
+  const [rows, setRows] = useState<readonly WorkOrder[]>([]);
+
+  const reload = useCallback(async (): Promise<void> => {
+    const result = await container.workOrders.list({ limit: 200, offset: 0 });
+    if (result.ok) {
+      setRows(result.value.items);
+    }
+  }, []);
 
   // Reset every time the dialog re-opens.
   useEffect(() => {
@@ -107,14 +107,20 @@ export function AddTestFromTeDialog({
     }
   }, [isOpen]);
 
+  useEffect(() => {
+    if (isOpen) {
+      void reload();
+    }
+  }, [isOpen, reload]);
+
   const filteredTes = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list = [...workOrdersStore].sort((a, b) =>
+    const list = [...rows].sort((a, b) =>
       a.requestedAt < b.requestedAt ? 1 : -1,
     );
     if (!q) return list;
     return list.filter((w) => w.id.toLowerCase().includes(q));
-  }, [search]);
+  }, [rows, search]);
 
   // Non-empty testRequired values from the selected TE. These are the
   // names that will become new Test rows on confirm.

@@ -11,7 +11,7 @@
 // -> confirm) and reuses lookupSpecPrice for price display.
 // =========================================================================
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   Dialog,
   DialogContent,
@@ -24,12 +24,8 @@ import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { ScrollArea } from "@/shared/ui/scroll-area";
 import { StatusBadge } from "@/presentation/components/shared/StatusBadge";
-import {
-  workOrdersStore,
-  subscribeWorkOrders,
-  getWorkOrdersSnapshot,
-} from "@/infrastructure/mock/data/workOrderStore";
-import type { WorkOrder } from "@/infrastructure/mock/data/workOrders";
+import { container } from "@/infrastructure/di/container";
+import type { WorkOrder } from "@/domain/workOrder/model";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import { lookupSpecPrice, SAR } from "@/infrastructure/domain-support/quotation-utils";
 import { toast } from "sonner";
@@ -63,12 +59,21 @@ export function CreateQuotationFromTeDialog({
   const [search, setSearch] = useState("");
   const [selectedTe, setSelectedTe] = useState<WorkOrder | null>(null);
 
-  // Live store sync so newly-approved TEs appear without a refresh.
-  useSyncExternalStore(
-    subscribeWorkOrders,
-    getWorkOrdersSnapshot,
-    getWorkOrdersSnapshot,
-  );
+  // Live load so newly-approved TEs appear without a refresh. The list comes
+  // through the `WorkOrderRepository` port, so this dialog works the same in
+  // mock mode and API mode.
+  const [approved, setApproved] = useState<readonly WorkOrder[]>([]);
+
+  const reload = useCallback(async (): Promise<void> => {
+    const result = await container.workOrders.list({
+      stage: "te_approved",
+      limit: 200,
+      offset: 0,
+    });
+    if (result.ok) {
+      setApproved(result.value.items);
+    }
+  }, []);
 
   // Reset on every open.
   useEffect(() => {
@@ -78,12 +83,16 @@ export function CreateQuotationFromTeDialog({
     }
   }, [isOpen]);
 
+  useEffect(() => {
+    if (isOpen) {
+      void reload();
+    }
+  }, [isOpen, reload]);
+
   // Only approved TEs are pickable.
   const approvedTes = useMemo(
-    () => workOrdersStore.filter((w) => w.stage === "te_approved"),
-    // Re-derive when the store ticks; useSyncExternalStore already
-    // re-renders on mutation, so the dep here is only search.
-    [search],
+    () => approved,
+    [approved],
   );
 
   const filteredTes = useMemo(() => {

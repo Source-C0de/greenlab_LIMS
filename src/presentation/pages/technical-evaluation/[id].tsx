@@ -4,13 +4,9 @@
 // Renders the TE form (matching the user's image 1 layout) for review by
 // lab_manager / admin. Approve / Reject / Send-back actions.
 
-import { useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useParams, useLocation } from "wouter";
-import {
-  subscribeWorkOrders,
-  getWorkOrdersSnapshot,
-  findWorkOrder,
-} from "@/infrastructure/mock/data/workOrderStore";
+import { container } from "@/infrastructure/di/container";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import { useAdvanceWorkOrder } from "@/presentation/hooks/work-orders/useAdvanceWorkOrder";
 import { useWorkOrderRows } from "@/presentation/hooks/work-orders/useWorkOrderRows";
@@ -47,7 +43,7 @@ import {
   XCircle,
 } from "lucide-react";
 import { toast } from "sonner";
-import type { WorkOrder, WorkOrderTestRow } from "@/infrastructure/mock/data/workOrders";
+import type { WorkOrder, WorkOrderTestRow } from "@/domain/workOrder/model";
 import { testMasterData, type TestMaster } from "@/infrastructure/mock/data/specifications";
 import { TestRowEditor } from "@/presentation/components/features/work-orders/TestRowEditor";
 import type { WorkOrderRowDraft } from "@/presentation/hooks/work-orders/types";
@@ -62,17 +58,37 @@ export default function TechnicalEvaluationDetail() {
   const isRtl = language === "ar";
   const [, setLocation] = useLocation();
 
-  const workOrdersTick = useSyncExternalStore(
-    subscribeWorkOrders,
-    getWorkOrdersSnapshot,
-    getWorkOrdersSnapshot,
-  );
-
   const { advance } = useAdvanceWorkOrder();
   const { addRow, updateRow, deleteRow } = useWorkOrderRows();
   const { addFromCatalog } = useAddTestsFromCatalog();
 
-  const wo = useMemo(() => findWorkOrder(id ?? ""), [id, workOrdersTick]);
+  // The work order is loaded through the `WorkOrderRepository` port, so this
+  // page works the same in mock mode and API mode.
+  const [wo, setWo] = useState<WorkOrder | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  const reload = useCallback(async (): Promise<void> => {
+    setLoading(true);
+    try {
+      const result = await container.workOrders.get(id ?? "");
+      setWo(result.ok ? result.value : null);
+    } finally {
+      setLoading(false);
+    }
+  }, [id]);
+
+  useEffect(() => {
+    void reload();
+  }, [reload]);
+
+  if (loading) {
+    return (
+      <div className="p-6 text-sm text-muted-foreground">
+        {isRtl ? "جارٍ التحميل…" : "Loading…"}
+      </div>
+    );
+  }
+
   if (!wo) {
     return (
       <div className="p-6 text-sm text-muted-foreground">
@@ -106,12 +122,13 @@ export default function TechnicalEvaluationDetail() {
     setEditorOpen(true);
   };
 
-  const handleAddFromCatalog = (m: TestMaster) => {
-    const result = addFromCatalog(wo.id, [m]);
+  const handleAddFromCatalog = async (m: TestMaster) => {
+    const result = await addFromCatalog(wo.id, [m]);
     if (!result.ok) {
       toast.error(isRtl ? "فشل الإضافة" : "Could not add test.");
       return;
     }
+    await reload();
     if (result.addedCount > 0) {
       toast.success(
         isRtl
@@ -127,9 +144,10 @@ export default function TechnicalEvaluationDetail() {
     }
   };
 
-  const handleDeleteRow = (row: WorkOrderTestRow) => {
-    const ok = deleteRow({ workOrderId: wo.id, rowId: row.id });
+  const handleDeleteRow = async (row: WorkOrderTestRow) => {
+    const ok = await deleteRow({ workOrderId: wo.id, rowId: row.id });
     if (ok) {
+      await reload();
       toast.success(
         isRtl
           ? `تم حذف «${row.testRequired}»`
@@ -140,7 +158,7 @@ export default function TechnicalEvaluationDetail() {
     }
   };
 
-  const handleSaveRow = (draft: WorkOrderRowDraft) => {
+  const handleSaveRow = async (draft: WorkOrderRowDraft) => {
     if (!draft.testRequired.trim()) {
       toast.error(
         isRtl ? "يرجى إدخال اسم الاختبار" : "Please enter the test name.",
@@ -148,18 +166,20 @@ export default function TechnicalEvaluationDetail() {
       return;
     }
     if (editingRow) {
-      const updated = updateRow({
+      const updated = await updateRow({
         workOrderId: wo.id,
         rowId: editingRow.id,
         row: draft,
       });
       if (updated) {
+        await reload();
         toast.success(isRtl ? "تم تحديث الصف" : "Row updated.");
         setEditorOpen(false);
       }
     } else {
-      const row = addRow({ workOrderId: wo.id, row: draft });
+      const row = await addRow({ workOrderId: wo.id, row: draft });
       if (row) {
+        await reload();
         toast.success(isRtl ? "تمت إضافة الصف" : "Row added.");
         setEditorOpen(false);
       }
@@ -170,8 +190,8 @@ export default function TechnicalEvaluationDetail() {
   const [rejectOpen, setRejectOpen] = useState(false);
   const [reason, setReason] = useState("");
 
-  const handleApprove = () => {
-    const result = advance({
+  const handleApprove = async () => {
+    const result = await advance({
       workOrderId: wo.id,
       toStage: "te_approved",
       note: isRtl ? "اعتمد التقييم الفني" : "TE approved",
@@ -182,12 +202,12 @@ export default function TechnicalEvaluationDetail() {
     }
   };
 
-  const handleReject = () => {
+  const handleReject = async () => {
     if (!reason.trim()) {
       toast.error(isRtl ? "يرجى إدخال سبب الرفض" : "Please provide a reason.");
       return;
     }
-    const result = advance({
+    const result = await advance({
       workOrderId: wo.id,
       toStage: "te_rejected",
       rejectionReason: reason,
@@ -200,8 +220,8 @@ export default function TechnicalEvaluationDetail() {
     }
   };
 
-  const handleSendBackForRevision = () => {
-    const result = advance({
+  const handleSendBackForRevision = async () => {
+    const result = await advance({
       workOrderId: wo.id,
       toStage: "csr_drafting",
       note: isRtl
@@ -502,7 +522,7 @@ export default function TechnicalEvaluationDetail() {
                         {r.reference}
                       </td>
                       <td className="border px-2 py-1.5">{r.numberOfSamples}</td>
-                      <td className="border px-2 py-1.5">{r.column}</td>
+                      <td className="border px-2 py-1.5">{r.columnName}</td>
                       <td className="border px-2 py-1.5">{r.std}</td>
                       <td className="border px-2 py-1.5">{r.chemicalReagent}</td>
                       <td className="border px-2 py-1.5">{r.timeFrame}</td>

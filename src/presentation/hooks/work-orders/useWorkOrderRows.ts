@@ -1,15 +1,14 @@
 // =========================================================================
 // useWorkOrderRows — add / update / delete test rows on a work order.
 // =========================================================================
+// Now backed by the `WorkOrderRepository` port, so the same hook drives the
+// mock store and the real backend. The client-side role guard stays (it is
+// UX, not security) — the server enforces the same rules and returns 403.
 
 import { useCallback, useRef, useState } from "react";
 import { useAppContext } from "@/presentation/providers/AppContext";
-import {
-  workOrdersStore,
-  notifyWorkOrdersChanged,
-  findWorkOrder,
-} from "@/infrastructure/mock/data/workOrderStore";
-import type { WorkOrderTestRow } from "@/infrastructure/mock/data/workOrders";
+import { container } from "@/infrastructure/di/container";
+import type { WorkOrderTestRow } from "@/domain/workOrder/model";
 import type {
   AddTestRowInput,
   UpdateTestRowInput,
@@ -19,11 +18,6 @@ import type {
 
 const ALLOWED_ROLES = new Set(["receptionist", "lab_manager", "admin"]);
 
-let rowCounter = 200;
-function nextRowId(): string {
-  return `WOTR-${String(rowCounter++).padStart(3, "0")}`;
-}
-
 export function useWorkOrderRows() {
   const { currentRole, language } = useAppContext();
   const isRtl = language === "ar";
@@ -31,7 +25,7 @@ export function useWorkOrderRows() {
   const inFlight = useRef(false);
 
   const addRow = useCallback(
-    (input: AddTestRowInput): WorkOrderTestRow | null => {
+    async (input: AddTestRowInput): Promise<WorkOrderTestRow | null> => {
       setError(null);
       if (!ALLOWED_ROLES.has(currentRole)) {
         setError(isRtl ? "غير مصرح" : "Not authorized");
@@ -39,20 +33,17 @@ export function useWorkOrderRows() {
       }
       if (inFlight.current) return null;
 
-      const wo = findWorkOrder(input.workOrderId);
-      if (!wo) {
-        setError(isRtl ? "أمر العمل غير موجود" : "Work order not found");
-        return null;
-      }
-
       inFlight.current = true;
       try {
-        const newRow: WorkOrderTestRow = { ...input.row, id: nextRowId() };
-        const idx = workOrdersStore.findIndex((w) => w.id === input.workOrderId);
-        if (idx === -1) return null;
-        workOrdersStore[idx].testRows = [...workOrdersStore[idx].testRows, newRow];
-        notifyWorkOrdersChanged();
-        return newRow;
+        const result = await container.workOrders.addTestRow(
+          input.workOrderId,
+          input.row,
+        );
+        if (!result.ok) {
+          setError(result.error.message);
+          return null;
+        }
+        return result.value;
       } finally {
         inFlight.current = false;
       }
@@ -61,7 +52,7 @@ export function useWorkOrderRows() {
   );
 
   const updateRow = useCallback(
-    (input: UpdateTestRowInput): WorkOrderTestRow | null => {
+    async (input: UpdateTestRowInput): Promise<WorkOrderTestRow | null> => {
       setError(null);
       if (!ALLOWED_ROLES.has(currentRole)) {
         setError(isRtl ? "غير مصرح" : "Not authorized");
@@ -69,27 +60,18 @@ export function useWorkOrderRows() {
       }
       if (inFlight.current) return null;
 
-      const wo = findWorkOrder(input.workOrderId);
-      if (!wo) {
-        setError(isRtl ? "أمر العمل غير موجود" : "Work order not found");
-        return null;
-      }
-
       inFlight.current = true;
       try {
-        const idx = workOrdersStore.findIndex((w) => w.id === input.workOrderId);
-        if (idx === -1) return null;
-        let updated: WorkOrderTestRow | null = null;
-        workOrdersStore[idx].testRows = workOrdersStore[idx].testRows.map(
-          (r) => {
-            if (r.id !== input.rowId) return r;
-            updated = { ...input.row, id: r.id };
-            return updated;
-          },
+        const result = await container.workOrders.updateTestRow(
+          input.workOrderId,
+          input.rowId,
+          input.row,
         );
-        if (!updated) return null;
-        notifyWorkOrdersChanged();
-        return updated;
+        if (!result.ok) {
+          setError(result.error.message);
+          return null;
+        }
+        return result.value;
       } finally {
         inFlight.current = false;
       }
@@ -98,7 +80,7 @@ export function useWorkOrderRows() {
   );
 
   const deleteRow = useCallback(
-    (input: DeleteTestRowInput): boolean => {
+    async (input: DeleteTestRowInput): Promise<boolean> => {
       setError(null);
       if (!ALLOWED_ROLES.has(currentRole)) {
         setError(isRtl ? "غير مصرح" : "Not authorized");
@@ -106,22 +88,16 @@ export function useWorkOrderRows() {
       }
       if (inFlight.current) return false;
 
-      const wo = findWorkOrder(input.workOrderId);
-      if (!wo) {
-        setError(isRtl ? "أمر العمل غير موجود" : "Work order not found");
-        return false;
-      }
-
       inFlight.current = true;
       try {
-        const idx = workOrdersStore.findIndex((w) => w.id === input.workOrderId);
-        if (idx === -1) return false;
-        const before = workOrdersStore[idx].testRows.length;
-        workOrdersStore[idx].testRows = workOrdersStore[idx].testRows.filter(
-          (r) => r.id !== input.rowId,
+        const result = await container.workOrders.removeTestRow(
+          input.workOrderId,
+          input.rowId,
         );
-        if (workOrdersStore[idx].testRows.length === before) return false;
-        notifyWorkOrdersChanged();
+        if (!result.ok) {
+          setError(result.error.message);
+          return false;
+        }
         return true;
       } finally {
         inFlight.current = false;

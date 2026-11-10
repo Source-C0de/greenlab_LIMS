@@ -31,3 +31,6 @@ export * as IdentityPort from "@/domain/identity/ports";
 export * as Quotation from "@/domain/quotation/model";
 export * as QuotationRules from "@/domain/quotation/rules";
 export * as QuotationPort from "@/domain/quotation/ports";
+
+export * as WorkOrder from "@/domain/workOrder/model";
+export * as WorkOrderPort from "@/domain/workOrder/ports";

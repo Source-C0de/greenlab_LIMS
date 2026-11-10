@@ -85,7 +85,15 @@ export function getSuperadminBaseUrl(): string {
 type Json = object | unknown[] | string | number | boolean | null;
 
 interface ApiFetchInit extends Omit<RequestInit, "body"> {
-  body?: Json;
+  /**
+   * The request body.
+   *
+   * A `FormData` body is sent as `multipart/form-data`. The `Content-Type`
+   * header is deliberately NOT set for it — the browser must add the
+   * multipart boundary itself, and a hand-written `Content-Type` without a
+   * boundary makes the server fail to parse the parts.
+   */
+  body?: Json | FormData;
   /** Set to false to skip the default Bearer-token injection for this call. */
   skipAuth?: boolean;
   /**
@@ -105,6 +113,12 @@ interface ApiFetchInit extends Omit<RequestInit, "body"> {
    * families.
    */
   token?: string | null;
+  /**
+   * Do not attempt a token refresh + replay when the response is 401.
+   *
+   * Set by the refresh call itself, so a failed refresh cannot recurse.
+   */
+  skipAuthRetry?: boolean;
 }
 
 /**
@@ -147,14 +161,47 @@ function warnEnvTokenOnce(): void {
 }
 
 /**
+ * A callback that renews the access token and resolves to the new token.
+ *
+ * `api.ts` cannot import the auth session directly: `authSession.ts` builds
+ * on `apiFetch`, so importing it back would be a cycle. The session
+ * registers itself here instead, and `apiFetch` calls the registered
+ * callback when it sees a 401.
+ */
+type TokenRefresher = () => Promise<string | null>;
+
+let tokenRefresher: TokenRefresher | null = null;
+
+/**
+ * Register the token refresher used to recover from a 401.
+ *
+ * Returns a function that unregisters it again.
+ */
+export function setTokenRefresher(refresher: TokenRefresher): () => void {
+  tokenRefresher = refresher;
+  return () => {
+    if (tokenRefresher === refresher) tokenRefresher = null;
+  };
+}
+
+/**
  * Typed fetch against the backend. Adds:
  *  - base URL prefix
  *  - Bearer auth from VITE_API_TOKEN (unless caller opts out)
- *  - JSON Content-Type for body-bearing requests
+ *  - JSON Content-Type for body-bearing requests (multipart for FormData)
  *  - structured ApiError on non-2xx
+ *  - one automatic token refresh + replay when the response is 401
  */
 export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promise<T> {
-  const { body, skipAuth, baseUrl, token: tokenOverride, headers: rawHeaders, ...rest } = init;
+  const {
+    body,
+    skipAuth,
+    baseUrl,
+    token: tokenOverride,
+    headers: rawHeaders,
+    skipAuthRetry,
+    ...rest
+  } = init;
   const base = baseUrl ?? getBaseUrl();
   const url = `${base}${path.startsWith("/") ? path : `/${path}`}`;
 
@@ -188,8 +235,15 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
 
   let serializedBody: BodyInit | undefined;
   if (body !== undefined && body !== null) {
-    if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
-    serializedBody = JSON.stringify(body);
+    if (body instanceof FormData) {
+      // Do NOT set Content-Type — the browser adds the multipart boundary.
+      // A hand-written Content-Type without a boundary makes the server
+      // fail to parse the parts.
+      serializedBody = body;
+    } else {
+      if (!headers.has("Content-Type")) headers.set("Content-Type", "application/json");
+      serializedBody = JSON.stringify(body);
+    }
   }
 
   const response = await fetch(url, {
@@ -208,9 +262,41 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
 
   const contentType = response.headers.get("Content-Type") ?? "";
   const isJson = contentType.includes("application/json");
-  const parsed: unknown = isJson ? await response.json() : await response.text();
+
+  // A binary response (the attachment content endpoint streams raw bytes and
+  // bypasses the envelope) must be handed back as a Blob. Parsing it as text
+  // would corrupt the bytes — and `URL.createObjectURL` needs a Blob.
+  const isBinary =
+    !isJson &&
+    !contentType.includes("text/") &&
+    contentType !== "" &&
+    !contentType.includes("application/x-www-form-urlencoded");
+
+  let parsed: unknown;
+  if (isJson) {
+    parsed = await response.json();
+  } else if (isBinary) {
+    parsed = await response.blob();
+  } else {
+    parsed = await response.text();
+  }
 
   if (!response.ok) {
+    // The access token expires every 15 minutes. Without this, a session
+    // left open long enough silently starts failing every request with 401
+    // until the user reloads the page. Renew the token and replay the
+    // request exactly once; if the renewal fails, the 401 stands.
+    if (response.status === 401 && !skipAuthRetry && !skipAuth && tokenRefresher) {
+      const refreshed = await tokenRefresher();
+      if (refreshed) {
+        return apiFetch<T>(path, {
+          ...init,
+          token: refreshed,
+          skipAuthRetry: true,
+        });
+      }
+    }
+
     const requestId =
       response.headers.get("X-Request-ID") ?? readBodyRequestId(parsed);
     throw new ApiError(response.status, readErrorMessage(parsed, response.status), parsed, requestId);

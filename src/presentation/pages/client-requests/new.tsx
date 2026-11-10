@@ -8,11 +8,19 @@
 // with an empty test list and the required tests are added during Technical
 // Evaluation, where the lab manager picks them from the catalog or enters
 // them by hand.
+//
+// The client list is loaded through the `ClientRepository` port, so the form
+// works against the mock directory or the real one. A manually typed client
+// has no id — only its name travels with the request.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLocation } from "wouter";
 import { useAppContext } from "@/presentation/providers/AppContext";
-import { mockClients, sampleTypes } from "@/infrastructure/mock/data";
+import { sampleTypes } from "@/infrastructure/mock/data";
+import { container } from "@/infrastructure/di/container";
+import type { Client } from "@/domain/client/model";
+import type { AttachmentDraft, WorkOrderReceivedVia } from "@/domain/workOrder/model";
+import { WORK_ORDER_RECEIVED_VIA } from "@/domain/workOrder/model";
 import { useCreateWorkOrder } from "@/presentation/hooks/work-orders/useCreateWorkOrder";
 import { useAdvanceWorkOrder } from "@/presentation/hooks/work-orders/useAdvanceWorkOrder";
 import { Button } from "@/shared/ui/button";
@@ -29,10 +37,10 @@ import {
 import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { ClipboardList, Save, ArrowRight, Paperclip } from "lucide-react";
 import { toast } from "sonner";
+import { clientRequestsLabelsByLanguage } from "@/shared/i18n/domains/client-requests";
 import { ClientCombobox, type ClientSelection } from "@/presentation/components/features/client-requests/ClientCombobox";
 import {
   AttachmentsPicker,
-  type AttachmentDraft,
 } from "@/presentation/components/features/client-requests/AttachmentsPicker";
 
 const ALLOWED_ROLES = new Set(["admin", "lab_manager", "receptionist"]);
@@ -40,20 +48,21 @@ const ALLOWED_ROLES = new Set(["admin", "lab_manager", "receptionist"]);
 export default function NewClientRequest() {
   const { currentRole, language } = useAppContext();
   const isRtl = language === "ar";
+  const labels = clientRequestsLabelsByLanguage[isRtl ? "ar" : "en"];
   const [, setLocation] = useLocation();
 
-  const { create } = useCreateWorkOrder();
-  const { advance } = useAdvanceWorkOrder();
+  const { create, error: createError } = useCreateWorkOrder();
+  const { advance, error: advanceError } = useAdvanceWorkOrder();
 
+  const [clients, setClients] = useState<Client[]>([]);
   const [client, setClient] = useState<ClientSelection | null>(null);
   const [sampleName, setSampleName] = useState("");
   const [sampleType, setSampleType] = useState("Food");
   const [description, setDescription] = useState("");
   const [requestedBy, setRequestedBy] = useState("");
   const [aofNumber, setAofNumber] = useState("NA");
-  const [receivedVia, setReceivedVia] = useState<
-    "Email" | "Phone" | "In-Person" | "Portal"
-  >("Email");
+  const [receivedVia, setReceivedVia] =
+    useState<WorkOrderReceivedVia>("email");
   const [requestedAt, setRequestedAt] = useState(
     new Date().toISOString().split("T")[0],
   );
@@ -70,37 +79,54 @@ export default function NewClientRequest() {
   // AttachmentsPicker).
   const [attachments, setAttachments] = useState<AttachmentDraft[]>([]);
 
+  // Guards against a double submit: the create + optional advance is two
+  // round-trips, and a second click would file the request twice.
+  const [submitting, setSubmitting] = useState(false);
+
+  // Load the client directory through the port. The mock adapter maps the
+  // seed fixture onto the domain model; the HTTP adapter would read the real
+  // `clients` table. A failure leaves the list empty — the combobox still
+  // offers the manual-entry option, so the CSR can file a request either way.
+  useEffect(() => {
+    let cancelled = false;
+    void (async () => {
+      const result = await container.clients.list({ limit: 200 });
+      if (cancelled) return;
+      if (result.ok) setClients([...result.value.items]);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   if (!ALLOWED_ROLES.has(currentRole)) {
     return (
       <div className="p-6 text-sm text-muted-foreground">
-        {isRtl ? "غير مصرح" : "Not authorized to create client requests."}
+        {labels.notAuthorizedToCreate}
       </div>
     );
   }
 
-  const handleSubmit = (alsoStartDraft: boolean) => {
+  const handleSubmit = async (alsoStartDraft: boolean) => {
     if (!client || !sampleName) {
-      toast.error(
-        isRtl
-          ? "يرجى ملء العميل واسم العينة"
-          : "Please fill in client and sample name.",
-      );
+      toast.error(labels.fillClientAndSample);
       return;
     }
+    if (submitting) return;
+    setSubmitting(true);
 
     // An existing directory client keeps its id. A manually typed client has
     // no id — only the name travels with the request.
     const existing =
       client.kind === "existing"
-        ? mockClients.find((c) => c.id === client.clientId)
+        ? clients.find((c) => c.id === client.clientId)
         : undefined;
-    const clientId = existing?.id ?? "";
+    const clientId = existing?.id ?? null;
     const clientName =
       existing?.[isRtl ? "nameAr" : "nameEn"] ??
       (client.kind === "manual" ? client.name : "");
 
-
-    const wo = create({
+    const wo = await create({
       clientId,
       clientName,
       sampleType,
@@ -112,7 +138,7 @@ export default function NewClientRequest() {
       requestedAt,
       // Tests are added during Technical Evaluation.
       testRows: [],
-      attachments,
+      attachments: [],
       preparedByName,
       preparedByPosition,
       checkedByName,
@@ -120,21 +146,48 @@ export default function NewClientRequest() {
     });
 
     if (!wo) {
-      toast.error(isRtl ? "فشل إنشاء الطلب" : "Failed to create request.");
+      // Surface the backend's own message. The generic "Failed to create
+      // request" hid the real cause (an expired session, an invalid client,
+      // a rejected field) and left the CSR with nothing to act on.
+      toast.error(createError ?? labels.createFailed);
+      setSubmitting(false);
       return;
     }
 
+    // The files travel in ONE multipart request now that the work order
+    // exists — the header is created first, then the bytes are uploaded
+    // against its id.
+    if (attachments.length > 0) {
+      const upload = await container.workOrders.uploadAttachments(
+        wo.id,
+        attachments.map((a) => a.file),
+      );
+      if (!upload.ok) {
+        toast.error(labels.attachmentUploadFailed);
+        setSubmitting(false);
+        return;
+      }
+      toast.success(labels.attachmentUploaded);
+    }
+
     if (alsoStartDraft) {
-      advance({
+      const advanced = await advance({
         workOrderId: wo.id,
         toStage: "csr_drafting",
         note: isRtl ? "بدء المسودة الفنية" : "Started TE draft",
       });
+      if (!advanced) {
+        // The request itself was created — only the stage transition failed.
+        // Report it instead of claiming the whole save failed, and send the
+        // user to the detail page where the request actually lives.
+        toast.error(advanceError ?? labels.stageAdvanced);
+        toast.success(labels.created.replace("{{id}}", wo.id));
+        setLocation(`/client-requests/${wo.id}`);
+        return;
+      }
     }
 
-    toast.success(
-      isRtl ? `تم إنشاء الطلب ${wo.id}` : `Request ${wo.id} created.`,
-    );
+    toast.success(labels.created.replace("{{id}}", wo.id));
     setLocation(`/client-requests/${wo.id}`);
   };
 
@@ -143,27 +196,26 @@ export default function NewClientRequest() {
       <div className="flex items-center gap-2">
         <ClipboardList className="h-6 w-6 text-primary" />
         <h1 className="text-2xl font-semibold tracking-tight">
-          {isRtl ? "طلب عميل جديد" : "New Client Request"}
+          {labels.newTitle}
         </h1>
       </div>
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">
-            {isRtl ? "العميل والعينة" : "Client & Sample"}
-          </CardTitle>
+          <CardTitle className="text-base">{labels.clientAndSample}</CardTitle>
         </CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <Label>{isRtl ? "العميل" : "Client"} *</Label>
+            <Label>{labels.fieldClient} *</Label>
             <ClientCombobox
               value={client}
               onChange={setClient}
               isRtl={isRtl}
+              clients={clients}
             />
           </div>
           <div className="space-y-1.5">
-            <Label>{isRtl ? "نوع العينة" : "Sample type"} *</Label>
+            <Label>{labels.fieldSampleType} *</Label>
             <Select value={sampleType} onValueChange={setSampleType}>
               <SelectTrigger>
                 <SelectValue />
@@ -178,7 +230,7 @@ export default function NewClientRequest() {
             </Select>
           </div>
           <div className="space-y-1.5">
-            <Label>{isRtl ? "اسم العينة" : "Sample name"} *</Label>
+            <Label>{labels.fieldSampleName} *</Label>
             <Input
               value={sampleName}
               onChange={(e) => setSampleName(e.target.value)}
@@ -186,7 +238,7 @@ export default function NewClientRequest() {
             />
           </div>
           <div className="space-y-1.5">
-            <Label>{isRtl ? "الوصف" : "Description"}</Label>
+            <Label>{labels.fieldDescription}</Label>
             <Textarea
               value={description}
               onChange={(e) => setDescription(e.target.value)}
@@ -198,44 +250,45 @@ export default function NewClientRequest() {
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">
-            {isRtl ? "بيانات الطلب" : "Request metadata"}
-          </CardTitle>
+          <CardTitle className="text-base">{labels.requestMetadata}</CardTitle>
         </CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <div className="space-y-1.5">
-            <Label>{isRtl ? "طالبة الاختبار" : "Requested by"}</Label>
+            <Label>{labels.fieldRequestedBy}</Label>
             <Input
               value={requestedBy}
               onChange={(e) => setRequestedBy(e.target.value)}
             />
           </div>
           <div className="space-y-1.5">
-            <Label>{isRtl ? "رقم AOF" : "AOF number"}</Label>
+            <Label>{labels.fieldAofNumber}</Label>
             <Input
               value={aofNumber}
               onChange={(e) => setAofNumber(e.target.value)}
             />
           </div>
           <div className="space-y-1.5">
-            <Label>{isRtl ? "طريقة الاستلام" : "Received via"}</Label>
+            <Label>{labels.fieldReceivedVia}</Label>
             <Select
               value={receivedVia}
-              onValueChange={(v) => setReceivedVia(v as typeof receivedVia)}
+              onValueChange={(v) =>
+                setReceivedVia(v as WorkOrderReceivedVia)
+              }
             >
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="Email">Email</SelectItem>
-                <SelectItem value="Phone">Phone</SelectItem>
-                <SelectItem value="In-Person">In-Person</SelectItem>
-                <SelectItem value="Portal">Portal</SelectItem>
+                {WORK_ORDER_RECEIVED_VIA.map((v) => (
+                  <SelectItem key={v} value={v}>
+                    {labels.receivedVia[v]}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
           <div className="space-y-1.5">
-            <Label>{isRtl ? "تاريخ الطلب" : "Requested at"}</Label>
+            <Label>{labels.fieldRequestedAt}</Label>
             <Input
               type="date"
               value={requestedAt}
@@ -250,54 +303,63 @@ export default function NewClientRequest() {
           <CardTitle className="text-base">
             <span className="inline-flex items-center gap-2">
               <Paperclip className="h-4 w-4 text-primary" />
-              {isRtl ? "المرفقات" : "Attachments"}
+              {labels.attachments}
             </span>
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-3">
           <p className="text-sm text-muted-foreground">
-            {isRtl
-              ? "أرفق المستندات التي أرسلها العميل مع الطلب (مثل خطاب الطلب أو صور العينات)."
-              : "Attach the documents the client sent with the request (e.g. the request letter or sample photos)."}
+            {labels.attachmentsHelp}
           </p>
           <AttachmentsPicker
             files={attachments}
             onChange={setAttachments}
-            isRtl={isRtl}
+            labels={{
+              dropHere: labels.attachmentDropHere,
+              formats: labels.attachmentFormats,
+              browse: labels.attachmentBrowse,
+              remove: labels.attachmentRemove,
+              count: labels.attachmentCount.replace(
+                "{{count}}",
+                String(attachments.length),
+              ),
+              empty: labels.attachmentEmpty,
+              tooLarge: labels.attachmentTooLarge,
+              badType: labels.attachmentBadType,
+              duplicate: labels.attachmentDuplicate,
+            }}
           />
         </CardContent>
       </Card>
 
       <Card>
         <CardHeader>
-          <CardTitle className="text-base">
-            {isRtl ? "التوقيعات" : "Signatures"}
-          </CardTitle>
+          <CardTitle className="text-base">{labels.signatures}</CardTitle>
         </CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <Label>{isRtl ? "أعد بواسطة (الاسم)" : "Prepared by (name)"}</Label>
+            <Label>{labels.fieldPreparedByName}</Label>
             <Input
               value={preparedByName}
               onChange={(e) => setPreparedByName(e.target.value)}
             />
           </div>
           <div className="space-y-1.5">
-            <Label>{isRtl ? "المنصب" : "Position"}</Label>
+            <Label>{labels.fieldPreparedByPosition}</Label>
             <Input
               value={preparedByPosition}
               onChange={(e) => setPreparedByPosition(e.target.value)}
             />
           </div>
           <div className="space-y-1.5">
-            <Label>{isRtl ? "راجع بواسطة (الاسم)" : "Checked by (name)"}</Label>
+            <Label>{labels.fieldCheckedByName}</Label>
             <Input
               value={checkedByName}
               onChange={(e) => setCheckedByName(e.target.value)}
             />
           </div>
           <div className="space-y-1.5">
-            <Label>{isRtl ? "المنصب" : "Position"}</Label>
+            <Label>{labels.fieldCheckedByPosition}</Label>
             <Input
               value={checkedByPosition}
               onChange={(e) => setCheckedByPosition(e.target.value)}
@@ -307,13 +369,20 @@ export default function NewClientRequest() {
       </Card>
 
       <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
-        <Button variant="outline" onClick={() => handleSubmit(false)}>
+        <Button
+          variant="outline"
+          onClick={() => void handleSubmit(false)}
+          disabled={submitting}
+        >
           <Save className="h-4 w-4 me-1" />
-          {isRtl ? "حفظ كطلب" : "Save as Request"}
+          {labels.saveAsRequest}
         </Button>
-        <Button onClick={() => handleSubmit(true)}>
+        <Button
+          onClick={() => void handleSubmit(true)}
+          disabled={submitting}
+        >
           <ArrowRight className="h-4 w-4 me-1" />
-          {isRtl ? "حفظ وبدء المسودة الفنية" : "Save & Start TE Draft"}
+          {labels.saveAndStartTeDraft}
         </Button>
       </div>
     </div>

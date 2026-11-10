@@ -6,7 +6,7 @@
 // No Zustand, no localStorage. Resets on full page reload.
 
 import { mockWorkOrders } from "./workOrders";
-import type { WorkOrder } from "./workOrders";
+import type { WorkOrder } from "@/domain/workOrder/model";
 
 export const workOrdersStore: WorkOrder[] = mockWorkOrders.map((w) => ({
   ...w,
