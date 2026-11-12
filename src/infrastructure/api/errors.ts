@@ -11,6 +11,7 @@ import {
   extractValidationIssues,
   getApiErrorCode,
 } from "@/infrastructure/api/response";
+import type { RepositoryError } from "@/domain/shared/result";
 
 type Lang = "en" | "ar";
 
@@ -119,4 +120,77 @@ export function describeApiErrorDetailed(
         : fallback;
 
   return { title: `${status || "Error"} — ${message || fallback}` };
+}
+
+/**
+ * The bilingual message for a REPOSITORY error.
+ *
+ * The repositories return a `Result`, not a thrown `ApiError`, so the
+ * `ApiError` is gone by the time the UI sees the failure — all that
+ * survives is the domain's coarse `{ code, message }` pair. `describeApiError`
+ * above works on the `ApiError` and therefore cannot be used on that path.
+ *
+ * This helper closes that gap: the caller gets the same bilingual treatment
+ * the API layer provides, using the domain's code vocabulary.
+ *
+ * The BACKEND's own message is still shown — it is the most specific thing
+ * the server said (e.g. "Work order WO-1 not found") and losing it would
+ * leave the operator with nothing actionable. The mapping only supplies a
+ * bilingual lead-in for the categories the operator can act on.
+ */
+const REPOSITORY_CODE_MESSAGES: Record<
+  RepositoryError["code"],
+  { en: string; ar: string }
+> = {
+  not_found: {
+    en: "The requested record was not found.",
+    ar: "السجل المطلوب غير موجود.",
+  },
+  validation_failed: {
+    en: "Please check the form fields and try again.",
+    ar: "يُرجى التحقق من حقول النموذج وإعادة المحاولة.",
+  },
+  conflict: {
+    en: "That record already exists.",
+    ar: "هذا السجل موجود بالفعل.",
+  },
+  unauthorized: {
+    en: "Your session has expired. Please log in again.",
+    ar: "انتهت صلاحية جلستك. يُرجى تسجيل الدخول مرة أخرى.",
+  },
+  forbidden: {
+    en: "You do not have permission to perform this action.",
+    ar: "ليس لديك إذن لتنفيذ هذا الإجراء.",
+  },
+  network: {
+    en: "Could not reach the server. Please try again.",
+    ar: "تعذّر الوصول إلى الخادم. يُرجى المحاولة مرة أخرى.",
+  },
+  unknown: {
+    en: "Something went wrong on our side. Please try again.",
+    ar: "حدث خطأ في الخادم. يُرجى المحاولة مرة أخرى.",
+  },
+};
+
+/**
+ * Describe a repository error bilingually.
+ *
+ * When the backend supplied a message it is used verbatim (it is the most
+ * specific information available, and per the API contract the server's
+ * message is always English). The bilingual category text is prepended so
+ * the operator still gets a localised lead-in.
+ */
+export function describeRepositoryError(
+  error: RepositoryError,
+  lang: Lang = "en",
+): string {
+  const category = REPOSITORY_CODE_MESSAGES[error.code];
+  const serverMessage = error.message?.trim();
+  if (!serverMessage) return lang === "ar" ? category.ar : category.en;
+  if (lang === "ar") {
+    // The server speaks English. Lead with the Arabic category, then give
+    // the server's exact words so nothing is lost in translation.
+    return `${category.ar} (${serverMessage})`;
+  }
+  return serverMessage;
 }

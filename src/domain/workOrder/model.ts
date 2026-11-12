@@ -65,6 +65,23 @@ export const EARLY_WORK_ORDER_STAGES: readonly WorkOrderStage[] = [
 ];
 
 /**
+ * The stages the Client Requests list page keeps VISIBLE.
+ *
+ * `EARLY_WORK_ORDER_STAGES` plus `te_approved`. A request must not vanish
+ * from the CSR's list the moment technical evaluation approves it — the CSR
+ * still owns it until it moves on to the quotation flow, and a row that
+ * silently disappears reads as lost work.
+ *
+ * `quotation_drafting` and the sales stages stay OUT: past `te_approved` the
+ * request belongs to the quotation/sales flow, and those pages own it there.
+ * So the boundary is exactly "the CSR still holds this request".
+ */
+export const CSR_VISIBLE_WORK_ORDER_STAGES: readonly WorkOrderStage[] = [
+  ...EARLY_WORK_ORDER_STAGES,
+  "te_approved",
+];
+
+/**
  * The stages that only `admin` / `lab_manager` may move a request INTO.
  *
  * A receptionist can prepare and submit a request for review, but cannot
@@ -237,6 +254,24 @@ export interface AttachmentDraft {
   contentType?: string | null;
   /** The actual file, held until the request is saved. */
   file: File;
+}
+
+/**
+ * The bytes of an attachment, plus what is needed to choose a renderer.
+ *
+ * `contentType` is the stored MIME type. It is what decides whether the
+ * file can be previewed as an image, a PDF, or text — the name alone is
+ * not enough, because a `.txt` upload carries `text/plain`.
+ */
+export interface AttachmentContent {
+  /** The raw bytes. */
+  blob: Blob;
+  /** The stored MIME type, or null when the upload did not declare one. */
+  contentType: string | null;
+  /** The original file name. */
+  name: string;
+  /** Size in bytes. */
+  size: number;
 }
 
 /** The work-order header. */

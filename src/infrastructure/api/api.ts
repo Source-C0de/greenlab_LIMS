@@ -119,6 +119,15 @@ interface ApiFetchInit extends Omit<RequestInit, "body"> {
    * Set by the refresh call itself, so a failed refresh cannot recurse.
    */
   skipAuthRetry?: boolean;
+  /**
+   * Force the response body to be parsed as a Blob.
+   *
+   * The default heuristic sends `text/*` responses through `response.text()`.
+   * A file download whose stored MIME type is `text/plain` or `text/csv`
+   * would then hand back a string, and `URL.createObjectURL(string)` throws.
+   * Callers that need the raw bytes opt in here.
+   */
+  responseType?: "blob";
 }
 
 /**
@@ -200,6 +209,7 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
     token: tokenOverride,
     headers: rawHeaders,
     skipAuthRetry,
+    responseType,
     ...rest
   } = init;
   const base = baseUrl ?? getBaseUrl();
@@ -266,21 +276,21 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
   // A binary response (the attachment content endpoint streams raw bytes and
   // bypasses the envelope) must be handed back as a Blob. Parsing it as text
   // would corrupt the bytes — and `URL.createObjectURL` needs a Blob.
+  //
+  // `responseType: "blob"` opts in explicitly. The heuristic alone is not
+  // enough: a stored MIME type of `text/plain` or `text/csv` would fall
+  // through to `response.text()` and hand back a string.
+  const wantsBlob = responseType === "blob";
   const isBinary =
-    !isJson &&
-    !contentType.includes("text/") &&
-    contentType !== "" &&
-    !contentType.includes("application/x-www-form-urlencoded");
+    wantsBlob ||
+    (!isJson &&
+      !contentType.includes("text/") &&
+      contentType !== "" &&
+      !contentType.includes("application/x-www-form-urlencoded"));
 
-  let parsed: unknown;
-  if (isJson) {
-    parsed = await response.json();
-  } else if (isBinary) {
-    parsed = await response.blob();
-  } else {
-    parsed = await response.text();
-  }
-
+  // The error branch reads the body as JSON even when the caller asked for
+  // a Blob — an error envelope is never binary, and parsing it as one would
+  // reduce the message to "HTTP 401".
   if (!response.ok) {
     // The access token expires every 15 minutes. Without this, a session
     // left open long enough silently starts failing every request with 401
@@ -297,9 +307,30 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
       }
     }
 
+    const errorBody = await response.text();
+    let parsedError: unknown = errorBody;
+    try {
+      parsedError = JSON.parse(errorBody) as unknown;
+    } catch {
+      // Not JSON — keep the raw text as the body.
+    }
     const requestId =
-      response.headers.get("X-Request-ID") ?? readBodyRequestId(parsed);
-    throw new ApiError(response.status, readErrorMessage(parsed, response.status), parsed, requestId);
+      response.headers.get("X-Request-ID") ?? readBodyRequestId(parsedError);
+    throw new ApiError(
+      response.status,
+      readErrorMessage(parsedError, response.status),
+      parsedError,
+      requestId,
+    );
+  }
+
+  let parsed: unknown;
+  if (isJson) {
+    parsed = await response.json();
+  } else if (isBinary) {
+    parsed = await response.blob();
+  } else {
+    parsed = await response.text();
   }
 
   return parsed as T;

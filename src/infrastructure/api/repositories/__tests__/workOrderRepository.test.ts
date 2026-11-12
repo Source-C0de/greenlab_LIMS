@@ -567,3 +567,81 @@ describe("listStages", () => {
     expect(result.value[0].isTeDecision).toBe(false);
   });
 });
+
+describe("previewAttachment", () => {
+  /** A binary response stand-in — the content endpoint streams raw bytes. */
+  function blobResponse(bytes: Blob, status = 200) {
+    return {
+      ok: status >= 200 && status < 300,
+      status,
+      headers: {
+        get: (name: string) =>
+          name.toLowerCase() === "content-type" ? bytes.type : null,
+      },
+      json: async () => ({}),
+      text: async () => "",
+      blob: async () => bytes,
+    } as unknown as Response;
+  }
+
+  it("returns the bytes, the content type and the size", async () => {
+    const bytes = new Blob(["hello"], { type: "text/plain" });
+    stubFetch(() => blobResponse(bytes));
+
+    const result = await repo.previewAttachment("WO-2026-0001", "att-1");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.blob).toBeInstanceOf(Blob);
+    expect(await result.value.blob.text()).toBe("hello");
+    expect(result.value.contentType).toBe("text/plain");
+    expect(result.value.size).toBe(5);
+  });
+
+  it("requests the content endpoint for the given attachment", async () => {
+    const fetchMock = stubFetch(() =>
+      blobResponse(new Blob(["x"], { type: "application/pdf" })),
+    );
+
+    await repo.previewAttachment("WO-2026-0001", "att-1");
+
+    const url = lastRequest(fetchMock).url;
+    expect(url).toContain("/client-requests/WO-2026-0001");
+    expect(url).toContain("/attachments/att-1");
+    expect(url).toContain("/content");
+  });
+
+  it("returns a null content type when the server sends none", async () => {
+    stubFetch(() => blobResponse(new Blob([], { type: "" })));
+
+    const result = await repo.previewAttachment("WO-2026-0001", "att-1");
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.contentType).toBeNull();
+  });
+
+  it("maps a 404 to not_found", async () => {
+    stubFetch(() =>
+      jsonResponse({ error: { code: "not_found", message: "gone" } }, 404),
+    );
+
+    const result = await repo.previewAttachment("WO-2026-0001", "att-1");
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe("not_found");
+  });
+
+  it("maps a 410 to not_found — the row survives but the object is gone", async () => {
+    stubFetch(() =>
+      jsonResponse({ error: { code: "gone", message: "file missing" } }, 410),
+    );
+
+    const result = await repo.previewAttachment("WO-2026-0001", "att-1");
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe("not_found");
+  });
+});

@@ -25,6 +25,7 @@ import {
   TE_DECISION_STAGES,
   TERMINAL_WORK_ORDER_STAGES,
   EARLY_WORK_ORDER_STAGES,
+  CSR_VISIBLE_WORK_ORDER_STAGES,
   WORK_ORDER_RECEIVED_VIA,
   WORK_ORDER_TEST_STATUSES,
 } from "@/domain/workOrder/model";
@@ -94,6 +95,30 @@ describe("client-request stage catalogue", () => {
     ]);
     expect(EARLY_WORK_ORDER_STAGES).not.toContain("te_approved");
     expect(EARLY_WORK_ORDER_STAGES).not.toContain("quotation_drafting");
+  });
+
+  it("keeps te_approved visible on the CSR list", () => {
+    // A request must NOT vanish from the CSR's list the moment technical
+    // evaluation approves it — the CSR still owns it until it moves on to
+    // the quotation flow. A row that silently disappears reads as lost work.
+    expect(CSR_VISIBLE_WORK_ORDER_STAGES).toContain("te_approved");
+    // It is the early set plus exactly one stage.
+    expect([...CSR_VISIBLE_WORK_ORDER_STAGES].sort()).toEqual([
+      "client_requested",
+      "csr_drafting",
+      "te_approved",
+      "te_pending",
+      "te_rejected",
+    ]);
+    // Past `te_approved` the quotation/sales flow owns the request, so those
+    // stages stay off the CSR list.
+    expect(CSR_VISIBLE_WORK_ORDER_STAGES).not.toContain("quotation_drafting");
+    expect(CSR_VISIBLE_WORK_ORDER_STAGES).not.toContain("sales_order_pending");
+    expect(CSR_VISIBLE_WORK_ORDER_STAGES).not.toContain("ready_for_receiving");
+    // Every visible stage is a real stage.
+    for (const s of CSR_VISIBLE_WORK_ORDER_STAGES) {
+      expect(WORK_ORDER_STAGES).toContain(s);
+    }
   });
 
   it("never allows a stage to transition to itself", () => {

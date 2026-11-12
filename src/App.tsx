@@ -1,7 +1,16 @@
 import { Switch, Route, Router as WouterRouter, Redirect } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
-import { Toaster } from "@/shared/ui/toaster";
+// SONNER's toaster, not the shadcn/Radix one.
+//
+// The app calls `toast.success(...)` / `toast.error(...)` from "sonner" in
+// ~36 files, but the mounted Toaster was the Radix shadcn one — whose store
+// (`@/shared/lib/use-toast`) has NO consumers. So every toast the app raised
+// had nowhere to render: mutations silently did nothing on screen.
+//
+// `shared/ui/sonner.tsx` reads the theme via `useTheme()` from "next-themes",
+// and the `ThemeProvider` below is mounted above it, so it resolves.
+import { Toaster } from "@/shared/ui/sonner";
 import { TooltipProvider } from "@/shared/ui/tooltip";
 
 // Context

@@ -427,6 +427,11 @@ export async function uploadClientRequestAttachments(
  * The endpoint is Bearer-authenticated, so it cannot be a plain `<a href>` —
  * the browser would not attach the `Authorization` header. The response is
  * a blob, which the caller turns into an object URL.
+ *
+ * `responseType: "blob"` is required, not decorative: the backend stores the
+ * browser-supplied MIME type verbatim, so a `.txt` or `.csv` attachment comes
+ * back as `Content-Type: text/plain`. The default parsing heuristic would
+ * hand back a string and `URL.createObjectURL(string)` throws.
  */
 export async function downloadClientRequestAttachment(
   id: string,
@@ -434,7 +439,7 @@ export async function downloadClientRequestAttachment(
 ): Promise<Blob> {
   return apiFetch<Blob>(
     `/client-requests/${encodeURIComponent(id)}/attachments/${encodeURIComponent(attachmentId)}/content`,
-    { method: "GET" },
+    { method: "GET", responseType: "blob" },
   );
 }
 

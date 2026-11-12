@@ -58,6 +58,14 @@ export const clientRequestsLabels = {
   columnActions: "Actions",
   startTeDraft: "Start TE draft",
   teDraftStarted: "TE draft started for {{id}}",
+  edit: "Edit",
+  editRequest: "Edit request",
+  editDescription:
+    "Update the request's details. The pipeline stage is not editable here — it moves only through the stage transitions.",
+  editSave: "Save changes",
+  editSaved: "Request {{id}} updated.",
+  editFailed: "Failed to update the request.",
+  editClientRequired: "A client name is required.",
 
   // --- detail page ---
   requestInfo: "Request info",
@@ -119,6 +127,13 @@ export const clientRequestsLabels = {
   attachmentNoAttachments: "No attachments",
   attachmentDownload: "Download",
   attachmentDownloadFailed: "Failed to download the attachment.",
+  attachmentView: "View",
+  attachmentViewFailed: "Failed to load the attachment for preview.",
+  attachmentPreviewUnsupported:
+    "Preview is not available for this file type. Please download it.",
+  attachmentPreviewLoading: "Loading preview…",
+  attachmentPreviewClose: "Close",
+  attachmentPreviewSize: "Size",
   attachmentUploadFailed: "Failed to upload the attachment.",
   attachmentUploading: "Uploading attachments…",
   attachmentUploaded: "Attachments uploaded.",

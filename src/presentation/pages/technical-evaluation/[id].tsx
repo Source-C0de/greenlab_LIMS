@@ -48,6 +48,7 @@ import { testMasterData, type TestMaster } from "@/infrastructure/mock/data/spec
 import { TestRowEditor } from "@/presentation/components/features/work-orders/TestRowEditor";
 import type { WorkOrderRowDraft } from "@/presentation/hooks/work-orders/types";
 import { cn } from "@/shared/lib/utils";
+import { formatDateTime } from "@/shared/lib/date-format";
 
 const APPROVER_ROLES = new Set(["admin", "lab_manager"]);
 
@@ -579,7 +580,7 @@ export default function TechnicalEvaluationDetail() {
                 <span className="italic font-mono">_____</span>
               </div>
               <div className="text-xs text-muted-foreground mt-1">
-                {isRtl ? "التاريخ:" : "Date:"} {wo.requestedAt}
+                {isRtl ? "التاريخ:" : "Date:"} {formatDateTime(wo.requestedAt, language)}
               </div>
             </div>
             <div className="border-t pt-2">
@@ -593,7 +594,7 @@ export default function TechnicalEvaluationDetail() {
                 <span className="italic font-mono">_____</span>
               </div>
               <div className="text-xs text-muted-foreground mt-1">
-                {isRtl ? "التاريخ:" : "Date:"} {wo.requestedAt}
+                {isRtl ? "التاريخ:" : "Date:"} {formatDateTime(wo.requestedAt, language)}
               </div>
             </div>
           </div>

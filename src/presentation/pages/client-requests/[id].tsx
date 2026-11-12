@@ -30,12 +30,14 @@ import {
   TableHeader,
   TableRow,
 } from "@/shared/ui/table";
-import { ArrowRight, ClipboardList, FlaskConical, Paperclip } from "lucide-react";
+import { ArrowRight, ClipboardList, FlaskConical, Paperclip, Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { container } from "@/infrastructure/di/container";
 import type { WorkOrder, WorkOrderStage } from "@/domain/workOrder/model";
+import { formatDateTime } from "@/shared/lib/date-format";
 import { clientRequestsLabelsByLanguage } from "@/shared/i18n/domains/client-requests";
 import { AttachmentsList } from "@/presentation/components/features/client-requests/AttachmentsPicker";
+import { EditClientRequestDialog } from "@/presentation/components/features/client-requests/EditClientRequestDialog";
 
 const ALLOWED_ROLES = new Set(["admin", "lab_manager", "receptionist"]);
 
@@ -47,10 +49,12 @@ export default function ClientRequestDetail() {
   const labels = clientRequestsLabelsByLanguage[isRtl ? "ar" : "en"];
   const [, setLocation] = useLocation();
 
-  const { advance } = useAdvanceWorkOrder();
+  const { advance, error: advanceError } = useAdvanceWorkOrder();
 
   const [wo, setWo] = useState<WorkOrder | null>(null);
   const [loaded, setLoaded] = useState(false);
+  // The record currently open in the edit dialog. `null` means closed.
+  const [editing, setEditing] = useState<WorkOrder | null>(null);
 
   const reload = useCallback(async (): Promise<void> => {
     if (!id) return;
@@ -92,7 +96,11 @@ export default function ClientRequestDetail() {
         toast.success(labels.stageAdvanced);
       }
       void reload();
+      return;
     }
+    // The transition failed. Show the backend's own message (a 403 role
+    // problem, a 400 illegal transition, a 404) rather than failing silently.
+    toast.error(advanceError ?? labels.editFailed);
   };
 
   return (
@@ -111,6 +119,14 @@ export default function ClientRequestDetail() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          <Button
+            variant="outline"
+            onClick={() => setEditing(wo)}
+            aria-label={`${labels.edit} ${wo.id}`}
+          >
+            <Pencil className="h-4 w-4 me-1" />
+            {labels.edit}
+          </Button>
           {wo.stage === "client_requested" && (
             <Button
               variant="outline"
@@ -223,7 +239,7 @@ export default function ClientRequestDetail() {
             />
             <Row
               label={labels.fieldRequestedAt}
-              value={wo.requestedAt}
+              value={formatDateTime(wo.requestedAt, language)}
             />
             <div className="pt-2 border-t mt-2">
               <div className="text-xs text-muted-foreground">
@@ -258,10 +274,17 @@ export default function ClientRequestDetail() {
           <AttachmentsList
             workOrderId={wo.id}
             attachments={wo.attachments}
+            language={language}
             labels={{
               empty: labels.attachmentNoAttachments,
               download: labels.attachmentDownload,
               downloadFailed: labels.attachmentDownloadFailed,
+              view: labels.attachmentView,
+              viewFailed: labels.attachmentViewFailed,
+              previewUnsupported: labels.attachmentPreviewUnsupported,
+              previewLoading: labels.attachmentPreviewLoading,
+              previewClose: labels.attachmentPreviewClose,
+              previewSize: labels.attachmentPreviewSize,
             }}
           />
         </CardContent>
@@ -280,7 +303,7 @@ export default function ClientRequestDetail() {
                   <span className="font-medium">{stageLabel(h.stage)}</span>{" "}
                   <span className="text-muted-foreground">
                     {isRtl ? "بواسطة" : "by"} {h.byUserName} ({h.byUserRole}) •{" "}
-                    {h.at.split("T")[0]}
+                    {formatDateTime(h.at, language)}
                   </span>
                 </div>
                 {h.note && (
@@ -298,6 +321,16 @@ export default function ClientRequestDetail() {
           {labels.goToTechnicalEvaluation}
         </WLink>
       </div>
+
+      <EditClientRequestDialog
+        workOrder={editing}
+        onClose={() => setEditing(null)}
+        onSaved={() => {
+          // Re-read the record so the page reflects the saved values.
+          void reload();
+        }}
+        isRtl={isRtl}
+      />
     </div>
   );
 }

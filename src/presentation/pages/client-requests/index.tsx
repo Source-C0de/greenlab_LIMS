@@ -1,8 +1,13 @@
 // =========================================================================
 // Client Requests — list page
 // =========================================================================
-// Shows work orders in the early pipeline stages (client_requested, csr_drafting,
-// te_pending, te_rejected). Role-gated: admin, lab_manager, receptionist.
+// Shows the work orders the CSR still owns: the early pipeline stages
+// (client_requested, csr_drafting, te_pending, te_rejected) plus
+// te_approved. Role-gated: admin, lab_manager, receptionist.
+//
+// A request stays on this page after technical evaluation approves it —
+// the CSR still owns it until it moves on to the quotation flow. The
+// quotation/sales stages are NOT shown here; those pages own them there.
 //
 // The list is SERVER-paginated in API mode and paginated in memory in mock
 // mode — both go through the `WorkOrderRepository` port, so this page does
@@ -29,13 +34,15 @@ import {
   TableHeader,
   TableRow,
 } from "@/shared/ui/table";
-import { Plus, Search, ClipboardList, Eye } from "lucide-react";
+import { Plus, Search, ClipboardList, Eye, Pencil } from "lucide-react";
 import { toast } from "sonner";
 import { container } from "@/infrastructure/di/container";
 import type { WorkOrder, WorkOrderStage } from "@/domain/workOrder/model";
-import { EARLY_WORK_ORDER_STAGES } from "@/domain/workOrder/model";
+import { CSR_VISIBLE_WORK_ORDER_STAGES } from "@/domain/workOrder/model";
 import { clientRequestsLabelsByLanguage } from "@/shared/i18n/domains/client-requests";
+import { formatDateTime } from "@/shared/lib/date-format";
 import { useAdvanceWorkOrder } from "@/presentation/hooks/work-orders/useAdvanceWorkOrder";
+import { EditClientRequestDialog } from "@/presentation/components/features/client-requests/EditClientRequestDialog";
 
 const ALLOWED_ROLES = new Set(["admin", "lab_manager", "receptionist"]);
 
@@ -44,23 +51,26 @@ export default function ClientRequestsList() {
   const isRtl = language === "ar";
   const labels = clientRequestsLabelsByLanguage[isRtl ? "ar" : "en"];
 
-  const { advance } = useAdvanceWorkOrder();
+  const { advance, error: advanceError } = useAdvanceWorkOrder();
   const [search, setSearch] = useState("");
   const [stageFilter, setStageFilter] = useState<"all" | WorkOrderStage>("all");
 
-  // The stage filter stays client-side: the page shows the four EARLY stages
-  // only, and the server's `stage` param filters to exactly one stage. The
-  // port's `list` therefore gets a stage filter only when one is selected,
-  // and the early-stage restriction is applied to the returned page.
+  // The stage filter stays client-side: the page shows the stages the CSR
+  // still owns, and the server's `stage` param filters to exactly one stage.
+  // The port's `list` therefore gets a stage filter only when one is
+  // selected, and the visible-stage restriction is applied to the returned
+  // page.
   const [page, setPage] = useState<{
     items: WorkOrder[];
-    total: number;
   } | null>(null);
 
   const [loading, setLoading] = useState(false);
   const [query, setQuery] = useState<{ search: string; stage?: string }>({
     search: "",
   });
+
+  // The record currently open in the edit dialog. `null` means closed.
+  const [editing, setEditing] = useState<WorkOrder | null>(null);
 
   const reload = useCallback(
     async (next: { search: string; stage?: string }): Promise<void> => {
@@ -73,12 +83,22 @@ export default function ClientRequestsList() {
           offset: 0,
         });
         if (result.ok) {
-          setPage({
-            items: result.value.items.filter((wo) =>
-              EARLY_WORK_ORDER_STAGES.includes(wo.stage),
-            ),
-            total: result.value.total,
-          });
+          // `te_approved` MUST stay visible: a request that disappears from
+          // the CSR's list the moment TE approves it reads as lost work. The
+          // server returns every stage, so the restriction is applied here.
+          const items = result.value.items.filter((wo) =>
+            CSR_VISIBLE_WORK_ORDER_STAGES.includes(wo.stage),
+          );
+          // NOTE ON COUNTS: the server's `total` counts EVERY stage, so it
+          // disagrees with the filtered rows and is not carried here. The
+          // page renders the rows it has and no total, so there is nothing
+          // for the count to contradict.
+          //
+          // The list is capped at 200 rows (the backend's `limit` ceiling).
+          // A lab with more CSR-visible requests than that would see a
+          // truncated table — it needs pagination controls, not a count
+          // that would quietly under-report.
+          setPage({ items });
         }
       } finally {
         setLoading(false);
@@ -113,7 +133,12 @@ export default function ClientRequestsList() {
         labels.teDraftStarted.replace("{{id}}", wo.id),
       );
       void reload(query);
+      return;
     }
+    // The transition failed. Surface WHY — the backend's own message (a 403
+    // role problem, a 400 illegal transition, a 404) — rather than letting
+    // the click fail silently.
+    toast.error(advanceError ?? labels.editFailed);
   };
 
   const handleSearch = (value: string) => {
@@ -168,7 +193,7 @@ export default function ClientRequestsList() {
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">{labels.allStages}</SelectItem>
-            {EARLY_WORK_ORDER_STAGES.map((s) => (
+            {CSR_VISIBLE_WORK_ORDER_STAGES.map((s) => (
               <SelectItem key={s} value={s}>
                 {stageLabel(s)}
               </SelectItem>
@@ -215,7 +240,7 @@ export default function ClientRequestsList() {
                     <StatusBadge status={wo.stage} />
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
-                    {wo.requestedAt}
+                    {formatDateTime(wo.requestedAt, language)}
                   </TableCell>
                   <TableCell className="text-end">
                     <div className="flex justify-end gap-1">
@@ -223,6 +248,15 @@ export default function ClientRequestsList() {
                         <Link to={`/client-requests/${wo.id}`}>
                           <Eye className="h-3.5 w-3.5" />
                         </Link>
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="icon"
+                        onClick={() => setEditing(wo)}
+                        aria-label={`${labels.edit} ${wo.id}`}
+                        title={labels.edit}
+                      >
+                        <Pencil className="h-3.5 w-3.5" />
                       </Button>
                       {wo.stage === "client_requested" && (
                         <Button
@@ -241,6 +275,16 @@ export default function ClientRequestsList() {
           </TableBody>
         </Table>
       </div>
+
+      <EditClientRequestDialog
+        workOrder={editing}
+        onClose={() => setEditing(null)}
+        onSaved={() => {
+          // Re-read the list so the row reflects the saved values.
+          void reload(query);
+        }}
+        isRtl={isRtl}
+      />
     </div>
   );
 }

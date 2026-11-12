@@ -15,6 +15,7 @@
 import type { PageRequest, Page } from "@/domain/shared/pagination";
 import type { Result } from "@/domain/shared/result";
 import type {
+  AttachmentContent,
   CreateWorkOrderInput,
   TransitionWorkOrderInput,
   UpdateWorkOrderInput,
@@ -108,6 +109,20 @@ export interface WorkOrderRepository {
     id: string,
     attachmentId: string,
   ): Promise<Result<string>>;
+
+  /**
+   * Fetch an attachment's bytes for preview.
+   *
+   * Separate from `downloadAttachment`: the download flow wants an object
+   * URL it can hand to an `<a download>`, while the preview flow needs the
+   * MIME type to pick a renderer and the bytes themselves. Returning the
+   * bytes also keeps object-URL creation and revocation in one place — the
+   * presentation layer — instead of split across the adapter and its caller.
+   */
+  previewAttachment(
+    id: string,
+    attachmentId: string,
+  ): Promise<Result<AttachmentContent>>;
 
   /** The fixed stage catalogue — the nine stages and their legal successors. */
   listStages(): Promise<Result<WorkOrderStageCatalogueEntry[]>>;

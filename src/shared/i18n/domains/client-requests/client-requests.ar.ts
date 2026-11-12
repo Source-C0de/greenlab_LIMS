@@ -52,6 +52,14 @@ export const clientRequestsLabelsAr: ClientRequestsLabels = {
   columnActions: "إجراءات",
   startTeDraft: "بدء المسودة",
   teDraftStarted: "بدأت المسودة الفنية لـ {{id}}",
+  edit: "تعديل",
+  editRequest: "تعديل الطلب",
+  editDescription:
+    "تحديث بيانات الطلب. لا يمكن تعديل مرحلة المسار من هنا — فهي تتغير فقط عبر انتقالات المراحل.",
+  editSave: "حفظ التغييرات",
+  editSaved: "تم تحديث الطلب {{id}}.",
+  editFailed: "فشل تحديث الطلب.",
+  editClientRequired: "اسم العميل مطلوب.",
 
   // --- detail page ---
   requestInfo: "معلومات الطلب",
@@ -112,6 +120,13 @@ export const clientRequestsLabelsAr: ClientRequestsLabels = {
   attachmentNoAttachments: "لا توجد مرفقات",
   attachmentDownload: "تنزيل",
   attachmentDownloadFailed: "فشل تنزيل المرفق.",
+  attachmentView: "عرض",
+  attachmentViewFailed: "فشل تحميل المرفق للعرض.",
+  attachmentPreviewUnsupported:
+    "لا تتوفر معاينة لنوع الملف هذا. يرجى تنزيله.",
+  attachmentPreviewLoading: "جارٍ تحميل المعاينة…",
+  attachmentPreviewClose: "إغلاق",
+  attachmentPreviewSize: "الحجم",
   attachmentUploadFailed: "فشل رفع المرفق.",
   attachmentUploading: "جارٍ رفع المرفقات…",
   attachmentUploaded: "تم رفع المرفقات.",

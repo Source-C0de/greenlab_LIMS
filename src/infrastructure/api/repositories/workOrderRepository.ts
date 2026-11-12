@@ -22,6 +22,7 @@ import type {
   WorkOrderRepository,
 } from "@/domain/workOrder/ports";
 import type {
+  AttachmentContent,
   CreateWorkOrderInput,
   TransitionWorkOrderInput,
   UpdateWorkOrderInput,
@@ -87,6 +88,10 @@ function toRepositoryError(err: unknown): RepositoryError {
         return { code: "forbidden", message: err.message };
       case 409:
         return { code: "conflict", message: err.message };
+      case 410:
+        // The row survives but the stored object is gone — distinct from a
+        // 404, which would say the attachment never existed.
+        return notFound(err.message);
       default:
         break;
     }
@@ -442,6 +447,26 @@ export const httpWorkOrderRepository: WorkOrderRepository = {
       // The endpoint is Bearer-authenticated, so the bytes have to be
       // fetched here and handed to the browser as an object URL.
       return Ok(URL.createObjectURL(blob));
+    } catch (err) {
+      return Err(toRepositoryError(err));
+    }
+  },
+
+  async previewAttachment(
+    id: string,
+    attachmentId: string,
+  ): Promise<Result<AttachmentContent>> {
+    try {
+      const blob = await downloadClientRequestAttachment(id, attachmentId);
+      // The blob's type is the server's echo of the stored MIME type. The
+      // caller already holds the attachment row, which is the source of
+      // truth for the name and the declared content type.
+      return Ok({
+        blob,
+        contentType: blob.type || null,
+        name: "",
+        size: blob.size,
+      });
     } catch (err) {
       return Err(toRepositoryError(err));
     }

@@ -12,6 +12,7 @@
 import { useRef, useState } from "react";
 import {
   Download,
+  Eye,
   File as FileIcon,
   FileImage,
   FileText,
@@ -21,9 +22,20 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/shared/lib/utils";
+import { formatFileSize } from "@/shared/lib/file-size";
 import { Button } from "@/shared/ui/button";
 import { container } from "@/infrastructure/di/container";
-import type { AttachmentDraft, WorkOrderAttachment } from "@/domain/workOrder/model";
+import type { Language } from "@/shared/lib/types";
+import { formatDate } from "@/shared/lib/date-format";
+import type {
+  AttachmentContent,
+  AttachmentDraft,
+  WorkOrderAttachment,
+} from "@/domain/workOrder/model";
+import {
+  AttachmentPreviewDialog,
+  previewKindFor,
+} from "@/presentation/components/features/client-requests/AttachmentPreviewDialog";
 
 /** Max size of a single attachment, in bytes (10 MB). */
 const MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -55,14 +67,6 @@ const ACCEPT_ATTR = ACCEPTED_EXTENSIONS.map((e) => `.${e}`).join(",");
 function extensionOf(name: string): string {
   const dot = name.lastIndexOf(".");
   return dot === -1 ? "" : name.slice(dot + 1).toLowerCase();
-}
-
-/** Human-readable byte size, e.g. "240 KB" / "1.2 MB". */
-function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  const mb = bytes / (1024 * 1024);
-  return `${mb >= 10 ? Math.round(mb) : mb.toFixed(1)} MB`;
 }
 
 function iconForFile(name: string) {
@@ -249,10 +253,18 @@ export function AttachmentsPicker({
 interface AttachmentsListProps {
   workOrderId: string;
   attachments: WorkOrderAttachment[];
+  /** The active language — the attachment date is rendered in it. */
+  language: Language;
   labels: {
     empty: string;
     download: string;
     downloadFailed: string;
+    view: string;
+    viewFailed: string;
+    previewUnsupported: string;
+    previewLoading: string;
+    previewClose: string;
+    previewSize: string;
   };
 }
 
@@ -261,14 +273,24 @@ interface AttachmentsListProps {
  *
  * The download button goes through the repository port rather than a plain
  * `<a href>`: the content endpoint is Bearer-authenticated, so a bare link
- * would arrive without the `Authorization` header and come back 401.
+ * would arrive without the `Authorization` header and come back 401. The
+ * same applies to the View button — it fetches the bytes and shows them in a
+ * dialog.
  */
 export function AttachmentsList({
   workOrderId,
   attachments,
+  language,
   labels,
 }: AttachmentsListProps) {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [previewing, setPreviewing] = useState<WorkOrderAttachment | null>(
+    null,
+  );
+  const [previewContent, setPreviewContent] =
+    useState<AttachmentContent | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<string | null>(null);
 
   const handleDownload = async (attachment: WorkOrderAttachment) => {
     // One download per attachment at a time — clicking the same row twice
@@ -301,36 +323,110 @@ export function AttachmentsList({
     }
   };
 
+  /**
+   * Open the preview dialog for an attachment.
+   *
+   * A type the browser cannot render inline is reported without fetching the
+   * bytes at all — downloading a `.docx` only to say "cannot preview this"
+   * would waste the user's bandwidth.
+   */
+  const openPreview = async (attachment: WorkOrderAttachment) => {
+    setPreviewing(attachment);
+    setPreviewContent(null);
+    setPreviewError(null);
+
+    if (
+      previewKindFor(attachment.contentType, attachment.name) === "unsupported"
+    ) {
+      setPreviewLoading(false);
+      return;
+    }
+
+    setPreviewLoading(true);
+    try {
+      const result = await container.workOrders.previewAttachment(
+        workOrderId,
+        attachment.id,
+      );
+      if (result.ok) {
+        setPreviewContent(result.value);
+      } else {
+        setPreviewError(result.error.message || labels.viewFailed);
+      }
+    } catch {
+      setPreviewError(labels.viewFailed);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const closePreview = () => {
+    setPreviewing(null);
+    setPreviewContent(null);
+    setPreviewError(null);
+    setPreviewLoading(false);
+  };
+
   if (attachments.length === 0) {
     return <p className="text-sm text-muted-foreground">{labels.empty}</p>;
   }
 
   return (
-    <ul className="divide-y rounded-md border bg-card">
-      {attachments.map((a) => {
-        const Icon = iconForFile(a.name);
-        return (
-          <li key={a.id} className="flex items-center gap-3 px-3 py-2">
-            <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
-            <div className="min-w-0 flex-1">
-              <div className="truncate text-sm font-medium">{a.name}</div>
-              <div className="text-xs text-muted-foreground">
-                {formatFileSize(a.size)} • {a.addedAt.split("T")[0]}
+    <>
+      <ul className="divide-y rounded-md border bg-card">
+        {attachments.map((a) => {
+          const Icon = iconForFile(a.name);
+          return (
+            <li key={a.id} className="flex items-center gap-3 px-3 py-2">
+              <Icon className="h-4 w-4 shrink-0 text-muted-foreground" />
+              <div className="min-w-0 flex-1">
+                <div className="truncate text-sm font-medium">{a.name}</div>
+                <div className="text-xs text-muted-foreground">
+                  {formatFileSize(a.size)} • {formatDate(a.addedAt, language)}
+                </div>
               </div>
-            </div>
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={downloadingId === a.id}
-              onClick={() => void handleDownload(a)}
-            >
-              <Download className="h-3.5 w-3.5 me-1" />
-              {labels.download}
-            </Button>
-          </li>
-        );
-      })}
-    </ul>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => void openPreview(a)}
+              >
+                <Eye className="h-3.5 w-3.5 me-1" />
+                {labels.view}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                disabled={downloadingId === a.id}
+                onClick={() => void handleDownload(a)}
+              >
+                <Download className="h-3.5 w-3.5 me-1" />
+                {labels.download}
+              </Button>
+            </li>
+          );
+        })}
+      </ul>
+
+      <AttachmentPreviewDialog
+        attachment={previewing}
+        content={previewContent}
+        loading={previewLoading}
+        error={previewError}
+        onClose={closePreview}
+        onDownload={() => {
+          if (previewing) void handleDownload(previewing);
+        }}
+        labels={{
+          size: labels.previewSize,
+          download: labels.download,
+          close: labels.previewClose,
+          loadFailed: labels.viewFailed,
+          unsupported: labels.previewUnsupported,
+          loading: labels.previewLoading,
+        }}
+      />
+    </>
   );
 }

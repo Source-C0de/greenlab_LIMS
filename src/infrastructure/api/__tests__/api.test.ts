@@ -46,11 +46,15 @@ function mockResponse(init: {
   body?: unknown;
   contentType?: string;
   headers?: Record<string, string>;
+  blob?: Blob;
 }) {
   const status = init.status ?? 200;
   const contentType = init.contentType ?? "application/json";
   const json = vi.fn(async () => init.body);
-  const text = vi.fn(async () => (typeof init.body === "string" ? init.body : ""));
+  const text = vi.fn(async () =>
+    typeof init.body === "string" ? init.body : JSON.stringify(init.body ?? ""),
+  );
+  const blob = vi.fn(async () => init.blob ?? new Blob());
   return {
     ok: status >= 200 && status < 300,
     status,
@@ -64,6 +68,7 @@ function mockResponse(init: {
     },
     json,
     text,
+    blob,
   } as unknown as Response;
 }
 
@@ -275,5 +280,75 @@ describe("apiFetch", () => {
     vi.mocked(fetch).mockResolvedValue(mockResponse({ status: 503, body: {} }));
 
     await expect(apiFetch("/x")).rejects.toThrow("HTTP 503");
+  });
+});
+
+describe("apiFetch — blob responses", () => {
+  it("parses a text/* response as text by default", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      mockResponse({ body: "hello", contentType: "text/plain" }),
+    );
+
+    const result = await apiFetch<string>("/x");
+
+    expect(result).toBe("hello");
+  });
+
+  it("parses a text/* response as a Blob when responseType is blob", async () => {
+    // The regression: the backend stores the browser-supplied MIME type
+    // verbatim, so a `.txt` or `.csv` attachment comes back as
+    // `text/plain`. The default heuristic hands back a string, and
+    // `URL.createObjectURL(string)` throws.
+    const bytes = new Blob(["hello"], { type: "text/plain" });
+    vi.mocked(fetch).mockResolvedValue(
+      mockResponse({ blob: bytes, contentType: "text/plain" }),
+    );
+
+    const result = await apiFetch<Blob>("/x", { responseType: "blob" });
+
+    expect(result).toBeInstanceOf(Blob);
+    expect(await result.text()).toBe("hello");
+  });
+
+  it("parses an application/json response as JSON even when responseType is blob", async () => {
+    // A JSON response is never binary — the opt-in must not corrupt it.
+    vi.mocked(fetch).mockResolvedValue(
+      mockResponse({ body: { data: 1, meta: {} } }),
+    );
+
+    const result = await apiFetch<{ data: number }>("/x", {
+      responseType: "blob",
+    });
+
+    expect(result).toEqual({ data: 1, meta: {} });
+  });
+
+  it("keeps the error message readable when responseType is blob", async () => {
+    // The error body is read as JSON regardless of the requested response
+    // type — parsing it as a blob would reduce the message to "HTTP 401".
+    vi.mocked(fetch).mockResolvedValue(
+      mockResponse({
+        status: 401,
+        body: { error: { code: "unauthorized", message: "Token expired" } },
+      }),
+    );
+
+    const err = await captureApiError(() =>
+      apiFetch("/x", { responseType: "blob" }),
+    );
+
+    expect(err.status).toBe(401);
+    expect(err.message).toBe("Token expired");
+  });
+
+  it("does not pass responseType through to fetch", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      mockResponse({ blob: new Blob(), contentType: "application/pdf" }),
+    );
+
+    await apiFetch("/x", { responseType: "blob" });
+
+    const init = vi.mocked(fetch).mock.calls[0][1] as RequestInit;
+    expect("responseType" in init).toBe(false);
   });
 });

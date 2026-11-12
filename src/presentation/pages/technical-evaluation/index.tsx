@@ -30,6 +30,7 @@ import {
 } from "@/shared/ui/table";
 import { ClipboardCheck, Search, Eye, Copy } from "lucide-react";
 import type { WorkOrder, WorkOrderStage } from "@/domain/workOrder/model";
+import { formatDate } from "@/shared/lib/date-format";
 
 const ALLOWED_ROLES = new Set(["admin", "lab_manager"]);
 
@@ -100,7 +101,7 @@ export default function TechnicalEvaluationList() {
     const e = [...w.stageHistory]
       .reverse()
       .find((h) => h.stage === "te_pending");
-    return e ? e.at.split("T")[0] : w.requestedAt;
+    return formatDate(e ? e.at : w.requestedAt, language);
   };
 
   return (

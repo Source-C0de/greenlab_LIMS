@@ -21,6 +21,7 @@ import type {
   WorkOrderRepository,
 } from "@/domain/workOrder/ports";
 import type {
+  AttachmentContent,
   CreateWorkOrderInput,
   TransitionWorkOrderInput,
   UpdateWorkOrderInput,
@@ -184,7 +185,18 @@ export const mockWorkOrderRepository: WorkOrderRepository = {
     // live object and callers hold references to it. Replacing the array slot
     // would break those references, so the existing object is patched
     // field-by-field and kept.
-    Object.assign(existing, patch);
+    //
+    // `undefined` values are DROPPED first. `JSON.stringify` omits them, so
+    // the HTTP adapter never puts one on the wire — but `Object.assign`
+    // would happily set the field to `undefined`, wiping a value the caller
+    // never meant to change. Filtering here keeps the two adapters
+    // behaviourally comparable.
+    Object.assign(
+      existing,
+      Object.fromEntries(
+        Object.entries(patch).filter(([, value]) => value !== undefined),
+      ),
+    );
     notifyWorkOrdersChanged();
     return Ok(existing);
   },
@@ -379,6 +391,29 @@ export const mockWorkOrderRepository: WorkOrderRepository = {
     // download flow still behaves the same way in mock mode.
     const blob = new Blob([], { type: attachment.contentType ?? undefined });
     return Ok(URL.createObjectURL(blob));
+  },
+
+  async previewAttachment(
+    id: string,
+    attachmentId: string,
+  ): Promise<Result<AttachmentContent>> {
+    const wo = workOrdersStore.find((w) => w.id === id);
+    if (!wo) return Err(notFound(`Work order ${id} not found`));
+    const attachment = (wo.attachments ?? []).find(
+      (a) => a.id === attachmentId,
+    );
+    if (!attachment) {
+      return Err(notFound(`Attachment ${attachmentId} not found`));
+    }
+    // The mock has no bytes to serve — hand back an empty file with the
+    // right MIME type so the preview UI still picks the right renderer.
+    const blob = new Blob([], { type: attachment.contentType ?? undefined });
+    return Ok({
+      blob,
+      contentType: attachment.contentType ?? null,
+      name: attachment.name,
+      size: attachment.size,
+    });
   },
 
   async listStages(): Promise<Result<WorkOrderStageCatalogueEntry[]>> {
