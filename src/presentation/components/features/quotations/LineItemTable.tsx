@@ -379,7 +379,7 @@ function CatalogPickerDialog({ catalog, onPick }: CatalogPickerDialogProps) {
       (s) =>
         s.name.toLowerCase().includes(t) ||
         s.code.toLowerCase().includes(t) ||
-        s.category.toLowerCase().includes(t),
+        (s.category ?? "").toLowerCase().includes(t),
     );
   }, [catalog, search]);
 
@@ -422,7 +422,16 @@ function CatalogPickerDialog({ catalog, onPick }: CatalogPickerDialogProps) {
                 <div className="min-w-0">
                   <div className="font-medium truncate">{spec.name}</div>
                   <div className="text-xs text-muted-foreground truncate">
-                    {spec.code} · {spec.category} · {spec.parameters.length} params
+                    {/* The separator is built in, not hard-coded, so a
+                        category-less specification cannot leave a dangling
+                        "·" behind. */}
+                    {[
+                      spec.code,
+                      spec.category,
+                      `${spec.parameters.length} params`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </div>
                 </div>
                 <div className="text-end shrink-0">

@@ -6,13 +6,6 @@ import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue
-} from "@/shared/ui/select";
-import {
   Card,
   CardContent,
   CardHeader,
@@ -44,7 +37,6 @@ export default function NewSpecification() {
       ? {
           code: editingSpec.code,
           name: editingSpec.name,
-          category: editingSpec.category || "",
           issuanceDate:
             editingSpec.issuanceDate || new Date().toISOString().split("T")[0],
         }
@@ -53,7 +45,6 @@ export default function NewSpecification() {
             .toString()
             .padStart(4, "0")}`,
           name: "",
-          category: "",
           issuanceDate: new Date().toISOString().split("T")[0],
         }
   );
@@ -68,11 +59,13 @@ export default function NewSpecification() {
       // Update in place
       const idx = mockSpecifications.findIndex((s) => s.id === editingSpec.id);
       if (idx >= 0) {
+        // `category` is deliberately OMITTED: the spread above preserves the
+        // record's existing category. Sending an empty string here would
+        // silently wipe it on every edit.
         mockSpecifications[idx] = {
           ...mockSpecifications[idx],
           code: formData.code,
           name: formData.name,
-          category: formData.category,
           issuanceDate: formData.issuanceDate,
         };
       }
@@ -91,7 +84,9 @@ export default function NewSpecification() {
         name: formData.name,
         productName: formData.name,
         status: "Draft",
-        category: formData.category,
+        // The Category field is no longer user-facing, but the type still
+        // requires a value — an empty string is the honest one.
+        category: "",
         issuanceDate: formData.issuanceDate,
         parameters: [],
       };
@@ -140,8 +135,8 @@ export default function NewSpecification() {
           </CardTitle>
           <CardDescription>
             {isRtl
-              ? "الكود والاسم والفئة وتاريخ الإصدار للمواصفة."
-              : "Specification code, name, category, and issuance date."}
+              ? "الكود والاسم وتاريخ الإصدار للمواصفة."
+              : "Specification code, name, and issuance date."}
           </CardDescription>
         </CardHeader>
         <CardContent className="pt-6">
@@ -162,23 +157,6 @@ export default function NewSpecification() {
                 value={formData.name}
                 onChange={(e) => setFormData({ ...formData, name: e.target.value })}
               />
-            </div>
-            <div className="space-y-2">
-              <Label>{isRtl ? "الفئة" : "Category"}</Label>
-              <Select
-                value={formData.category}
-                onValueChange={(val) => setFormData({ ...formData, category: val })}
-              >
-                <SelectTrigger>
-                  <SelectValue placeholder={isRtl ? "اختر الفئة" : "Select category"} />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="Water">Water</SelectItem>
-                  <SelectItem value="Food">Food</SelectItem>
-                  <SelectItem value="Chemical">Chemical</SelectItem>
-                  <SelectItem value="Environmental">Environmental</SelectItem>
-                </SelectContent>
-              </Select>
             </div>
             <div className="space-y-2">
               <Label>{isRtl ? "تاريخ الإصدار" : "Issuance Date"} <span className="text-destructive">*</span></Label>
@@ -211,17 +189,8 @@ export default function NewSpecification() {
         <Button variant="outline" onClick={() => setLocation("/specifications")}>
           {isRtl ? "إلغاء" : "Cancel"}
         </Button>
-        <Button variant="secondary" onClick={handleSave}>
-          {isRtl ? "حفظ كمسودة" : "Save as Draft"}
-        </Button>
         <Button onClick={handleSave} className="bg-primary">
-          {editingSpec
-            ? isRtl
-              ? "حفظ التغييرات"
-              : "Save Changes"
-            : isRtl
-            ? "حفظ وإرسال للاعتماد"
-            : "Save & Submit for Approval"}
+          {isRtl ? "حفظ" : "Save"}
         </Button>
       </div>
     </div>

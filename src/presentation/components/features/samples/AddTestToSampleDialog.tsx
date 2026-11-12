@@ -273,9 +273,11 @@ export function AddTestToSampleDialog({
                         <span className="font-mono text-xs">{spec.code}</span>
                         <span className="text-muted-foreground">·</span>
                         <span>{spec.name}</span>
-                        <span className="text-[10px] text-muted-foreground">
-                          ({spec.category})
-                        </span>
+                        {spec.category && (
+                          <span className="text-[10px] text-muted-foreground">
+                            ({spec.category})
+                          </span>
+                        )}
                       </div>
                     </SelectItem>
                   ))}

@@ -36,7 +36,7 @@ export function AddSpecificationDialog({
     (s) =>
       s.name.toLowerCase().includes(search.toLowerCase()) ||
       s.code.toLowerCase().includes(search.toLowerCase()) ||
-      s.category.toLowerCase().includes(search.toLowerCase())
+      (s.category ?? "").toLowerCase().includes(search.toLowerCase())
   );
 
   return (
@@ -91,9 +91,11 @@ export function AddSpecificationDialog({
                           <Badge variant="outline" className="text-[10px] h-4 font-mono">
                             {spec.code}
                           </Badge>
-                          <Badge variant="secondary" className="text-[10px] h-4">
-                            {spec.category}
-                          </Badge>
+                          {spec.category && (
+                            <Badge variant="secondary" className="text-[10px] h-4">
+                              {spec.category}
+                            </Badge>
+                          )}
                         </div>
                       </div>
                     </div>

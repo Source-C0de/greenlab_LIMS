@@ -12,7 +12,6 @@ import {
   Eye,
 } from "lucide-react";
 import { useAppContext } from "@/presentation/providers/AppContext";
-import { Badge } from "@/shared/ui/badge";
 import { toast } from "sonner";
 import {
   Dialog,
@@ -50,10 +49,6 @@ export default function SpecificationList() {
     () => specs.reduce((sum, s) => sum + (s.tests?.length || 0), 0),
     [specs]
   );
-  const uniqueCategories = useMemo(
-    () => new Set(specs.map((s) => s.category).filter(Boolean)).size,
-    [specs]
-  );
 
   const columns = [
     {
@@ -64,22 +59,7 @@ export default function SpecificationList() {
     {
       key: "name",
       header: isRtl ? "اسم المواصفة" : "Specification Name",
-      render: (item: any) => (
-        <div className="flex flex-col">
-          <span className="font-medium">{item.name}</span>
-          <span className="text-[10px] text-muted-foreground font-mono">{item.id}</span>
-        </div>
-      ),
-    },
-    {
-      key: "category",
-      header: isRtl ? "الفئة" : "Category",
-      render: (item: any) =>
-        item.category ? (
-          <Badge variant="outline">{item.category}</Badge>
-        ) : (
-          <span className="text-muted-foreground">—</span>
-        ),
+      render: (item: any) => <span className="font-medium">{item.name}</span>,
     },
     {
       key: "issuanceDate",
@@ -177,7 +157,7 @@ export default function SpecificationList() {
         </div>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
         <div className="bg-card p-4 rounded-xl border shadow-sm">
           <p className="text-sm text-muted-foreground">
             {isRtl ? "إجمالي المواصفات" : "Total Specs"}
@@ -196,12 +176,6 @@ export default function SpecificationList() {
           </p>
           <p className="text-2xl font-bold">{totalTests}</p>
         </div>
-        <div className="bg-card p-4 rounded-xl border shadow-sm">
-          <p className="text-sm text-muted-foreground">
-            {isRtl ? "الفئات" : "Categories"}
-          </p>
-          <p className="text-2xl font-bold">{uniqueCategories}</p>
-        </div>
       </div>
 
       <DataTable
@@ -217,18 +191,12 @@ export default function SpecificationList() {
           <DialogHeader>
             <DialogTitle>{viewTarget?.name}</DialogTitle>
             <DialogDescription className="font-mono text-xs">
-              {viewTarget?.code} · {viewTarget?.id}
+              {viewTarget?.code}
             </DialogDescription>
           </DialogHeader>
           {viewTarget && (
             <div className="space-y-4 text-sm">
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <p className="text-xs text-muted-foreground">
-                    {isRtl ? "الفئة" : "Category"}
-                  </p>
-                  <p>{viewTarget.category || "—"}</p>
-                </div>
+              <div className="grid gap-3">
                 <div>
                   <p className="text-xs text-muted-foreground">
                     {isRtl ? "تاريخ الإصدار" : "Issuance Date"}

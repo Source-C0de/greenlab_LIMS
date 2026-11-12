@@ -52,9 +52,11 @@ export function SpecificationCard({ specification, testCount }: SpecificationCar
             <Badge variant="outline" className="font-mono text-[10px] h-5">
               <Hash className="w-3 h-3 mr-1" /> {specification.code}
             </Badge>
-            <Badge variant="secondary" className="text-[10px] h-5">
-              {specification.category}
-            </Badge>
+            {specification.category && (
+              <Badge variant="secondary" className="text-[10px] h-5">
+                {specification.category}
+              </Badge>
+            )}
             {typeof testCount === "number" && (
               <Badge className="text-[10px] h-5 bg-primary/10 text-primary border-primary/20 hover:bg-primary/20">
                 {isRtl ? `${testCount} اختبار` : `${testCount} test${testCount === 1 ? "" : "s"}`}
@@ -71,11 +73,13 @@ export function SpecificationCard({ specification, testCount }: SpecificationCar
             <span className="font-medium">{isRtl ? "الرمز:" : "Code:"}</span>
             <span className="text-foreground font-mono">{specification.code}</span>
           </div>
-          <div className="flex items-center gap-2 text-muted-foreground">
-            <Beaker className="h-3.5 w-3.5" />
-            <span className="font-medium">{isRtl ? "الفئة:" : "Category:"}</span>
-            <span className="text-foreground">{specification.category}</span>
-          </div>
+          {specification.category && (
+            <div className="flex items-center gap-2 text-muted-foreground">
+              <Beaker className="h-3.5 w-3.5" />
+              <span className="font-medium">{isRtl ? "الفئة:" : "Category:"}</span>
+              <span className="text-foreground">{specification.category}</span>
+            </div>
+          )}
           <div className="flex items-center gap-2 text-muted-foreground">
             <Calendar className="h-3.5 w-3.5" />
             <span className="font-medium">{isRtl ? "تاريخ الإصدار:" : "Issued:"}</span>
