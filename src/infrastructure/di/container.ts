@@ -39,17 +39,20 @@ import type { SampleRepository } from "@/domain/sample/ports";
 import type { ClientRepository } from "@/domain/client/ports";
 import type { AuthSession } from "@/domain/identity/ports";
 import type { WorkOrderRepository } from "@/domain/workOrder/ports";
+import type { SpecificationRepository } from "@/domain/specification/ports";
 
 import { isApiEnabled } from "@/infrastructure/api/api";
 import { mockSampleRepository } from "@/infrastructure/mock/repositories/sampleRepository";
 import { mockClientRepository } from "@/infrastructure/mock/repositories/clientRepository";
 import { mockWorkOrderRepository } from "@/infrastructure/mock/repositories/workOrderRepository";
 import { mockAuthSession, mockSuperadminSession } from "@/infrastructure/mock/repositories/authSession";
+import { mockSpecificationRepository } from "@/infrastructure/mock/repositories/specificationRepository";
 import {
   httpAuthSession,
   httpSuperadminSession,
 } from "@/infrastructure/api/repositories/authSession";
 import { httpWorkOrderRepository } from "@/infrastructure/api/repositories/workOrderRepository";
+import { httpSpecificationRepository } from "@/infrastructure/api/repositories/specificationRepository";
 
 export interface Container {
   readonly samples: SampleRepository;
@@ -75,6 +78,15 @@ export interface Container {
    * source does.
    */
   readonly workOrders: WorkOrderRepository;
+  /**
+   * Specifications — the laboratory quality standards.
+   *
+   * The second domain to have BOTH adapters. The mock store served the
+   * specification pages since before the ports existed; the backend gained a
+   * real `/api/v1/specifications` surface with a `specification_parameter`
+   * child table.
+   */
+  readonly specifications: SpecificationRepository;
 }
 
 /**
@@ -103,4 +115,7 @@ export const container: Container = {
   auth: API_ENABLED ? httpAuthSession : mockAuthSession,
   superadminAuth: API_ENABLED ? httpSuperadminSession : mockSuperadminSession,
   workOrders: API_ENABLED ? httpWorkOrderRepository : mockWorkOrderRepository,
+  specifications: API_ENABLED
+    ? httpSpecificationRepository
+    : mockSpecificationRepository,
 };

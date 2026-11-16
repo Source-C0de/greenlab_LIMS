@@ -2,7 +2,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { Badge } from "@/shared/ui/badge";
 import { Beaker, FileText, Calendar, Hash } from "lucide-react";
 import { useAppContext } from "@/presentation/providers/AppContext";
-import { Specification } from "@/infrastructure/mock/data/specifications";
+import type { Specification } from "@/domain/specification/model";
 
 interface SpecificationCardProps {
   specification: Specification | null;

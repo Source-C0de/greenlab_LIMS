@@ -46,12 +46,12 @@ import {
 import { loadDraft, saveDraft, deleteDraft } from "@/infrastructure/domain-support/quotation-storage";
 import {
   mockQuotations,
-  mockSpecifications,
   type Quotation,
   type QuotationLineItem,
 } from "@/infrastructure/mock/data";
 import { container } from "@/infrastructure/di/container";
 import { lookupSpecPrice } from "@/infrastructure/domain-support/quotation-utils";
+import { useSpecifications } from "@/presentation/hooks/specifications/useSpecifications";
 
 const STEPS = [
   { key: "client",  en: "Client",  ar: "العميل" },
@@ -134,6 +134,10 @@ export default function NewQuotation() {
   const [q, setQ] = useState<Quotation>(() => blankQuotation(createdBy));
   const [issued, setIssued] = useState(false);
 
+  // The specification catalogue the line-item table offers, read through the
+  // `SpecificationRepository` port.
+  const { specs: specifications } = useSpecifications();
+
   // The client list comes through the `ClientRepository` port, so the wizard
   // works the same in mock mode and API mode. Inline-added clients are held
   // in session state on top of the loaded list.
@@ -187,7 +191,10 @@ export default function NewQuotation() {
         .map((r) => (r.testRequired ?? "").trim())
         .filter(Boolean)
         .map((name) => {
-          const price = lookupSpecPrice(name);
+          // The price comes from the LOADED specification list, not from the
+          // mock store: `lookupSpecPrice` reads the mock array directly, so in
+          // API mode it would price every TE-seeded line at 0.
+          const price = lookupSpecPrice(name, specifications);
           return {
             id: localUid(),
             source: "catalog" as const,
@@ -391,7 +398,7 @@ export default function NewQuotation() {
             <CardContent className="p-6">
               <LineItemTable
                 quotation={q}
-                catalog={mockSpecifications}
+                catalog={specifications}
                 onChange={(next) => setQ(recalc(next))}
               />
             </CardContent>

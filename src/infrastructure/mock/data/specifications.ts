@@ -1,4 +1,26 @@
 
+/**
+ * The specification types live in the DOMAIN layer
+ * (`src/domain/specification/model.ts`), not here. This file used to own
+ * the shape, which meant a real backend would have had to rewrite every
+ * consumer. Infrastructure depends on domain, never the reverse — so the
+ * types are re-exported here for the consumers that import them from this
+ * module, and the store below implements the domain's contract.
+ */
+export type {
+  SpecParameter,
+  SpecParameterLimitType,
+  SpecTest,
+  Specification,
+  SpecificationStatus,
+} from "@/domain/specification/model";
+
+import type {
+  SpecParameter,
+  SpecTest,
+  Specification,
+} from "@/domain/specification/model";
+
 export interface ParameterMaster {
   id: string;
   name: string;
@@ -59,60 +81,6 @@ export interface MethodTypeMaster {
   category: 'Chemical' | 'Physical' | 'Microbiology' | 'Radiological' | 'Other';
 }
 
-export interface SpecParameter {
-  parameterId: string;
-  name: string;
-  method: string;
-  unit: string;
-  mu?: string; // Measurement Uncertainty
-  sopCode?: string;
-  tests?: string;
-  referenceNo?: string;
-  limitRange?: string;
-  min: string | number | null;
-  max: string | number | null;
-  target: string | number | null;
-  limitType: 'Range' | 'Max Only' | 'Min Only' | 'Exact Value' | 'Pass / Fail' | 'Text' | 'Not Detected';
-  mandatory: boolean;
-}
-
-export interface Specification {
-  id: string;
-  code: string;
-  name: string;
-  /** Human-readable product name. `samples/index.tsx` matches the form's
-   *  `sampleType` against this; `specifications/approval.tsx` shows it. */
-  productName: string;
-  /** Approval state used by `specifications/approval.tsx`. */
-  status: "Draft" | "Pending" | "Approved" | "Rejected";
-  category: string;
-  issuanceDate: string;
-  parameters: SpecParameter[];
-  tests?: SpecTest[];
-  /** Default per-line price in SAR for the Quotation module. Optional so
-   *  older consumers don't have to know about it. */
-  defaultPrice?: number;
-}
-
-export interface SpecTest {
-  testId: string;
-  testCode: string;
-  testName: string;
-  testParameter: string;
-  methodType: string;
-  methodReference: string;
-  sampleType: string;
-  referenceNo: string;
-  sopCode: string;
-  unit: string;
-  limitRange: string;
-  min: string | number | null;
-  max: string | number | null;
-  target: string | number | null;
-  limitType: 'Range' | 'Max Only' | 'Min Only' | 'Exact Value' | 'Pass / Fail' | 'Text' | 'Not Detected';
-  mandatory: boolean;
-}
-
 export const parameterLibrary: ParameterMaster[] = [
   { id: 'PM-001', name: 'pH', method: 'Electrometric', unit: 'pH', category: 'Chemical' },
   { id: 'PM-002', name: 'TDS', method: 'Gravimetric', unit: 'mg/L', category: 'Physical' },
@@ -127,7 +95,7 @@ export const parameterLibrary: ParameterMaster[] = [
 
 export const mockSpecifications: Specification[] = [
   {
-    id: 'SPEC-001',
+    id: 'SPEC-DW-001',
     code: 'SPEC-DW-001',
     name: 'Drinking Water Standard',
     productName: 'Drinking Water',
@@ -140,10 +108,11 @@ export const mockSpecifications: Specification[] = [
       { parameterId: 'PM-003', name: 'Chloride', method: 'Titration', unit: 'mg/L', sopCode: 'SOP-PM-003', tests: 'Chloride', referenceNo: 'REF-CH-PM-003', limitRange: '0 - 250', min: null, max: 250, target: null, limitType: 'Max Only', mandatory: true },
       { parameterId: 'PM-005', name: 'E.coli', method: 'Membrane Filtration', unit: 'CFU/100ml', sopCode: 'SOP-PM-005', tests: 'E.coli', referenceNo: 'REF-MI-PM-005', limitRange: 'Absent', min: null, max: null, target: 'Absent', limitType: 'Pass / Fail', mandatory: true },
       { parameterId: 'PM-009', name: 'Color', method: 'Visual', unit: 'Platinum-Cobalt', sopCode: 'SOP-PM-009', tests: 'Color', referenceNo: 'REF-PH-PM-009', limitRange: 'Clear', min: null, max: null, target: 'Clear', limitType: 'Text', mandatory: false },
-    ]
+    ],
+    parameterCount: 4,
   },
   {
-    id: 'SPEC-002',
+    id: 'SPEC-W-002',
     code: 'SPEC-W-002',
     name: 'Industrial Waste Water',
     productName: 'Industrial Waste Water',
@@ -154,10 +123,11 @@ export const mockSpecifications: Specification[] = [
     parameters: [
       { parameterId: 'PM-001', name: 'pH', method: 'Electrometric', unit: 'pH', sopCode: 'SOP-PM-001', tests: 'pH', referenceNo: 'REF-CH-PM-001', limitRange: '5.5 - 9.5', min: 5.5, max: 9.5, target: 7.0, limitType: 'Range', mandatory: true },
       { parameterId: 'PM-002', name: 'TDS', method: 'Gravimetric', unit: 'mg/L', sopCode: 'SOP-PM-002', tests: 'TDS', referenceNo: 'REF-PH-PM-002', limitRange: '0 - 2000', min: null, max: 2000, target: null, limitType: 'Max Only', mandatory: true },
-    ]
+    ],
+    parameterCount: 2,
   },
   {
-    id: "SPEC-003",
+    id: "SPEC-W-003",
     code: "SPEC-W-003",
     name: "Industrial Waste Water 2",
     productName: "Industrial Waste Water 2",
@@ -168,7 +138,8 @@ export const mockSpecifications: Specification[] = [
     parameters: [
       { parameterId: 'PM-001', name: 'pH', method: 'Electrometric', unit: 'pH', sopCode: 'SOP-PM-001', tests: 'pH', referenceNo: 'REF-CH-PM-001', limitRange: '5.5 - 9.5', min: 5.5, max: 9.5, target: 7.0, limitType: 'Range', mandatory: true },
       { parameterId: 'PM-002', name: 'TDS', method: 'Gravimetric', unit: 'mg/L', sopCode: 'SOP-PM-002', tests: 'TDS', referenceNo: 'REF-PH-PM-002', limitRange: '0 - 2000', min: null, max: 2000, target: null, limitType: 'Max Only', mandatory: true },
-    ]
+    ],
+    parameterCount: 2,
   }
 ];
 
@@ -184,7 +155,7 @@ export const testMasterData: TestMaster[] = [
     referenceNo: "REF-2024-001",
     sopCode: "SOP-MB-001",
     warehouseItems: "Peptone Water, XLD Agar",
-    specificationId: "SPEC-001",
+    specificationId: "SPEC-DW-001",
     parameterDetails: JSON.stringify([
       {
         id: "TPR-1",
@@ -206,7 +177,7 @@ export const testMasterData: TestMaster[] = [
     referenceNo: "REF-2024-002",
     sopCode: "SOP-MB-002",
     warehouseItems: "m-Endo Agar",
-    specificationId: "SPEC-001",
+    specificationId: "SPEC-DW-001",
     parameterDetails: JSON.stringify([
       {
         id: "TPR-2",
@@ -228,7 +199,7 @@ export const testMasterData: TestMaster[] = [
     referenceNo: "REF-2024-003",
     sopCode: "SOP-CH-003",
     warehouseItems: "pH Buffer Solutions (4, 7, 10)",
-    specificationId: "SPEC-002",
+    specificationId: "SPEC-W-002",
     parameterDetails: JSON.stringify([
       {
         id: "TPR-3",
@@ -251,7 +222,7 @@ export const testMasterData: TestMaster[] = [
     referenceNo: "REF-2024-004",
     sopCode: "SOP-CH-004",
     warehouseItems: "Evaporating Dishes, Desiccator",
-    specificationId: "SPEC-002",
+    specificationId: "SPEC-W-002",
     parameterDetails: JSON.stringify([
       {
         id: "TPR-4",
@@ -274,7 +245,7 @@ export const testMasterData: TestMaster[] = [
     referenceNo: "REF-2024-005",
     sopCode: "SOP-CH-005",
     warehouseItems: "Silver Nitrate, Potassium Chromate Indicator",
-    specificationId: "SPEC-001",
+    specificationId: "SPEC-DW-001",
     parameterDetails: JSON.stringify([
       {
         id: "TPR-5",

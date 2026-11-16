@@ -1,6 +1,5 @@
 
 import { useState } from "react";
-import { mockSpecifications } from "@/infrastructure/mock/data/specifications";
 import { DataTable } from "@/presentation/components/shared/DataTable";
 import { Button } from "@/shared/ui/button";
 import { Eye, RotateCcw } from "lucide-react";

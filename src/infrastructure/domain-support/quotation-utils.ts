@@ -7,7 +7,6 @@
  */
 
 import type { Quotation, QuotationLineItem } from "@/infrastructure/mock/data/quotations";
-import { mockSpecifications } from "@/infrastructure/mock/data";
 
 /** ZATCA standard output VAT rate. */
 export const VAT_RATE = 0.15;
@@ -309,13 +308,26 @@ export const QUOTATION_TERM_CLAUSES: readonly QuotationTermClause[] = [
 ] as const;
 
 /**
- * Look up a specification's defaultPrice by case-insensitive name match.
+ * Look up a specification's `defaultPrice` by case-insensitive name match.
  * Returns 0 if no match. Used when seeding a quotation from a TE's
- * testRequired list (which carries a name but no price).
+ * `testRequired` list (which carries a name but no price).
+ *
+ * THE CATALOGUE IS PASSED IN, NOT READ FROM THE MOCK STORE. The caller
+ * already holds the specification list it loaded through the
+ * `SpecificationRepository` port, so the lookup reads those records. The
+ * previous version of this helper read `mockSpecifications` directly, which
+ * meant every price was 0 in API mode — a silent SAR-0 quotation.
+ *
+ * Returns 0 when nothing matches, and when the matched specification has no
+ * price set (no form sets `defaultPrice` today, so it is always absent in
+ * API mode).
  */
-export function lookupSpecPrice(name: string): number {
+export function lookupSpecPrice(
+  name: string,
+  catalogue: readonly { name: string; defaultPrice?: number }[],
+): number {
   const n = name.trim().toLowerCase();
   if (!n) return 0;
-  const hit = mockSpecifications.find((s) => s.name.toLowerCase() === n);
+  const hit = catalogue.find((s) => s.name.toLowerCase() === n);
   return hit?.defaultPrice ?? 0;
 }

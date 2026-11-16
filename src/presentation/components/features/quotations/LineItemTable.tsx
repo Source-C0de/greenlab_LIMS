@@ -2,7 +2,7 @@
  * Editable line-item grid for the Quotation wizard.
  *
  * Lines come from two sources:
- *   - catalog: picked from `mockSpecifications` (uses defaultPrice if present)
+ *   - catalog: the loaded specification list (uses defaultPrice if present)
  *   - custom: typed ad-hoc by the BDM
  *
  * Below the grid: a discount row + live totals panel. Pure presentational;
@@ -47,11 +47,15 @@ import {
   type QuotationTotals,
 } from "@/infrastructure/domain-support/quotation-utils";
 import type { Quotation, QuotationLineItem } from "@/infrastructure/mock/data/quotations";
-import type { Specification } from "@/infrastructure/mock/data/specifications";
+import type { Specification } from "@/domain/specification/model";
 
 interface LineItemTableProps {
   quotation: Quotation;
-  catalog: Specification[];
+  /**
+   * The specification catalogue. Read-only — the table never mutates it, and
+   * the loaded list from the repository is a `readonly` array.
+   */
+  catalog: readonly Specification[];
   onChange: (next: Quotation) => void;
 }
 
@@ -360,7 +364,7 @@ function TotalsRow({
 // ---------------------------------------------------------------------------
 
 interface CatalogPickerDialogProps {
-  catalog: Specification[];
+  catalog: readonly Specification[];
   onPick: (spec: Specification) => void;
 }
 

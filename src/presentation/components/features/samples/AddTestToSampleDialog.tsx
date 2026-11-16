@@ -21,13 +21,13 @@ import {
   SelectValue,
 } from "@/shared/ui/select";
 import {
-  mockSpecifications,
   testMasterData,
   type TestParameterRow,
   type TestMaster,
 } from "@/infrastructure/mock/data/specifications";
 import { mockAnalysts } from "@/infrastructure/mock/data";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { useSpecifications } from "@/presentation/hooks/specifications/useSpecifications";
 import {
   Beaker,
   BookOpen,
@@ -118,6 +118,11 @@ export function AddTestToSampleDialog({
 }: AddTestToSampleDialogProps) {
   const { language } = useAppContext();
   const isRtl = language === "ar";
+
+  // The specifications a test can be linked to. Read through the
+  // `SpecificationRepository` port, so the picker works in mock mode and
+  // against the backend alike.
+  const { specs: specifications } = useSpecifications();
 
   // Step 1: spec
   const [specificationId, setSpecificationId] = useState<string>("");
@@ -267,7 +272,7 @@ export function AddTestToSampleDialog({
                   />
                 </SelectTrigger>
                 <SelectContent>
-                  {mockSpecifications.map((spec) => (
+                  {specifications.map((spec) => (
                     <SelectItem key={spec.id} value={spec.id}>
                       <div className="flex items-center gap-2">
                         <span className="font-mono text-xs">{spec.code}</span>
@@ -366,7 +371,7 @@ export function AddTestToSampleDialog({
                     const checked = selectedTestIds.includes(t.id);
                     const isOpen = expanded[t.id];
                     const spec = t.specificationId
-                      ? mockSpecifications.find((s) => s.id === t.specificationId)
+                      ? specifications.find((s) => s.id === t.specificationId)
                       : undefined;
                     const params = isOpen ? loadParametersFromMaster(t) : [];
                     return (

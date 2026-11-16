@@ -4,8 +4,8 @@ import {
   TestMaster,
   TestParameterRow,
   TestLimitType,
-  mockSpecifications,
 } from "@/infrastructure/mock/data/specifications";
+import { useSpecifications } from "@/presentation/hooks/specifications/useSpecifications";
 import { DataTable } from "@/presentation/components/shared/DataTable";
 import { isApiEnabled } from "@/infrastructure/api/api";
 import {
@@ -131,10 +131,16 @@ type TestRow = {
   source: TestMaster;
 };
 
-/** Resolve a specificationId to "CODE · Name", or a graceful fallback. */
-function specLabel(specificationId?: string): string {
+/** Resolve a specificationId to "CODE · Name", or a graceful fallback.
+ *
+ *  The list comes from the `SpecificationRepository` port, so the same
+ *  resolution works in mock mode and against the backend. */
+function specLabel(
+  specs: readonly { id: string; code: string; name: string }[],
+  specificationId?: string,
+): string {
   if (!specificationId) return "—";
-  const spec = mockSpecifications.find((s) => s.id === specificationId);
+  const spec = specs.find((s) => s.id === specificationId);
   if (!spec) return specificationId;
   return `${spec.code} · ${spec.name}`;
 }
@@ -153,6 +159,10 @@ export default function TestMasterPage() {
   const deleteTestListItemMutation = useDeleteTestListItem();
 
   const [tests, setTests] = useState<TestMaster[]>(testMasterData);
+  // The specifications this page links tests to. Read through the
+  // `SpecificationRepository` port, so the same list arrives in mock mode
+  // and from the backend.
+  const { specs } = useSpecifications();
   const [open, setOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [viewOpen, setViewOpen] = useState(false);
@@ -389,7 +399,7 @@ export default function TestMasterPage() {
       const p = firstRow(t);
       return {
         id: t.testCode,
-        specifications: specLabel(t.specificationId),
+        specifications: specLabel(specs, t.specificationId),
         testName: t.testName,
         mu: p?.mu || "—",
         reference: p?.methodReference || t.methodReference || "—",
@@ -397,7 +407,7 @@ export default function TestMasterPage() {
         source: t,
       };
     });
-  }, [apiMode, apiItems, tests]);
+  }, [apiMode, apiItems, tests, specs]);
 
   const columns = useMemo(
     () => [
@@ -589,7 +599,7 @@ export default function TestMasterPage() {
                             {isRtl ? "— لا شيء —" : "— None —"}
                           </span>
                         </SelectItem>
-                        {mockSpecifications.map(spec => (
+                        {specs.map(spec => (
                           <SelectItem key={spec.id} value={spec.id}>
                             <div className="flex items-center gap-2">
                               <span className="font-mono text-xs">{spec.code}</span>
@@ -749,7 +759,7 @@ export default function TestMasterPage() {
               }> = [
                 {
                   label: isRtl ? "المواصفة" : "Specification",
-                  value: specLabel(selectedTest.specificationId),
+                  value: specLabel(specs, selectedTest.specificationId),
                 },
                 {
                   label: isRtl ? "عدم اليقين (MU)" : "MU",

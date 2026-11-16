@@ -34,3 +34,6 @@ export * as QuotationPort from "@/domain/quotation/ports";
 
 export * as WorkOrder from "@/domain/workOrder/model";
 export * as WorkOrderPort from "@/domain/workOrder/ports";
+
+export * as Specification from "@/domain/specification/model";
+export * as SpecificationPort from "@/domain/specification/ports";

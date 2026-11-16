@@ -9,11 +9,12 @@ import {
 import { Button } from "@/shared/ui/button";
 import { Badge } from "@/shared/ui/badge";
 import { ScrollArea } from "@/shared/ui/scroll-area";
-import { mockSpecifications, Specification } from "@/infrastructure/mock/data";
+import type { Specification } from "@/domain/specification/model";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import { Beaker, Search, Check, FileText } from "lucide-react";
 import { Input } from "@/shared/ui/input";
 import { useState } from "react";
+import { useSpecifications } from "@/presentation/hooks/specifications/useSpecifications";
 
 interface AddSpecificationDialogProps {
   isOpen: boolean;
@@ -32,11 +33,20 @@ export function AddSpecificationDialog({
   const isRtl = language === "ar";
   const [search, setSearch] = useState("");
 
-  const filteredSpecs = mockSpecifications.filter(
+  // The picker reads through the `SpecificationRepository` port, so it offers
+  // the same records in mock mode and from the backend.
+  const { specs } = useSpecifications();
+
+  // The searched fields MATCH THE BACKEND'S: `code`, `name` and
+  // `product_name`. `category` is deliberately NOT searched — the backend has
+  // no category column, so in API mode it is always `""` and including it
+  // here would make the mock and the API match different rows.
+  const needle = search.trim().toLowerCase();
+  const filteredSpecs = specs.filter(
     (s) =>
-      s.name.toLowerCase().includes(search.toLowerCase()) ||
-      s.code.toLowerCase().includes(search.toLowerCase()) ||
-      (s.category ?? "").toLowerCase().includes(search.toLowerCase())
+      s.name.toLowerCase().includes(needle) ||
+      s.code.toLowerCase().includes(needle) ||
+      s.productName.toLowerCase().includes(needle),
   );
 
   return (

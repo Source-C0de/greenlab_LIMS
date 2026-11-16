@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Link, useLocation } from "wouter";
 import {
   sampleTypes,
-  mockSpecifications,
 } from "@/infrastructure/mock/data";
 import { StatusBadge } from "@/presentation/components/shared/StatusBadge";
 import { useReissueSample } from "@/presentation/hooks/test-approvals/useReissueSample";
@@ -38,6 +37,7 @@ import {
   ChevronsRight,
 } from "lucide-react";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { useSpecifications } from "@/presentation/hooks/specifications/useSpecifications";
 import {
   Dialog,
   DialogContent,
@@ -103,6 +103,11 @@ export default function SamplesList() {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [selectedSpec, setSelectedSpec] = useState<any>(null);
 
+  // Specifications come from the `SpecificationRepository` port. The product
+  // auto-load below matches a specification's `productName` against the
+  // chosen sample type.
+  const { specs: specifications } = useSpecifications();
+
   // Subscribe to store mutations so a new sample (registered here, reissued,
   // or created by an approval action on another route) refreshes the table
   // without the user touching a filter. Declared before the derived
@@ -157,15 +162,15 @@ export default function SamplesList() {
       setSelectedSpec(null);
       return;
     }
-    const spec = mockSpecifications.find(
+    const spec = specifications.find(
       (s) => s.productName === watchedSampleType,
     );
     setSelectedSpec(spec || null);
-  }, [watchedSampleType]);
+  }, [watchedSampleType, specifications]);
 
   const handleTypeChange = (val: string) => {
     setValue("sampleType", val);
-    const spec = mockSpecifications.find((s) => s.productName === val);
+    const spec = specifications.find((s) => s.productName === val);
     setSelectedSpec(spec || null);
     if (spec) {
       toast.info(

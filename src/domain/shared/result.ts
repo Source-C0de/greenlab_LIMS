@@ -85,3 +85,17 @@ export const validationFailed = (
   message,
   ...(issues?.length ? { issues } : {}),
 });
+
+/**
+ * A conflict — the request was well-formed but clashes with existing state
+ * (a duplicate unique key, for instance).
+ *
+ * The backend answers a duplicate specification `code` with 409, and the HTTP
+ * adapter maps that to this code. The mock adapter must report the SAME code
+ * for the SAME condition, or the two adapters drift and the UI's error
+ * handling differs between modes.
+ */
+export const conflict = (message: string): RepositoryError => ({
+  code: "conflict",
+  message,
+});

@@ -27,7 +27,8 @@ import { StatusBadge } from "@/presentation/components/shared/StatusBadge";
 import { container } from "@/infrastructure/di/container";
 import type { WorkOrder } from "@/domain/workOrder/model";
 import { useAppContext } from "@/presentation/providers/AppContext";
-import { lookupSpecPrice, SAR } from "@/infrastructure/domain-support/quotation-utils";
+import { SAR, lookupSpecPrice } from "@/infrastructure/domain-support/quotation-utils";
+import { useSpecifications } from "@/presentation/hooks/specifications/useSpecifications";
 import { toast } from "sonner";
 import {
   Search,
@@ -63,6 +64,12 @@ export function CreateQuotationFromTeDialog({
   // through the `WorkOrderRepository` port, so this dialog works the same in
   // mock mode and API mode.
   const [approved, setApproved] = useState<readonly WorkOrder[]>([]);
+
+  // The specification catalogue the prices come from, read through the
+  // `SpecificationRepository` port. NOT the mock store: the old
+  // `lookupSpecPrice` helper read it directly, so in API mode every price
+  // shown here would have been 0.
+  const { specs: specifications } = useSpecifications();
 
   const reload = useCallback(async (): Promise<void> => {
     const result = await container.workOrders.list({
@@ -249,7 +256,7 @@ export function CreateQuotationFromTeDialog({
                     </div>
                   ) : (
                     testNames.map((name, idx) => {
-                      const price = lookupSpecPrice(name);
+                      const price = lookupSpecPrice(name, specifications);
                       return (
                         <div
                           key={`${selectedTe.id}-${idx}-${name}`}
