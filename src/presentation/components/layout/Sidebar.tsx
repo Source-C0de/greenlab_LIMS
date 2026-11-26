@@ -23,14 +23,28 @@ import { useAuth } from "@/presentation/providers/AuthContext";
 import { useRolePermissions } from "@/presentation/hooks/useRolePermissions";
 import { useEffectiveMenuVisibility } from "@/presentation/hooks/useEffectiveMenuVisibility";
 import { isApiEnabled } from "@/infrastructure/api/api";
-import type { MenuKey } from "@/infrastructure/mock/data/menuPermissions";
+import { MENU_REGISTRY, type MenuKey } from "@/infrastructure/mock/data/menuPermissions";
 import type { ToggleableRole } from "@/infrastructure/mock/data/rolePermissions";
 
+/**
+ * A sub-menu entry AS AUTHORED in the nav data.
+ *
+ * The icon is NOT written here — it is resolved from `MENU_REGISTRY` when
+ * the nav tree is built (see `ResolvedNavChild`), so a child row and its
+ * registry entry can never disagree about the icon.
+ */
 interface NavChild {
   href: string;
   labelEn: string;
   labelAr: string;
   key: MenuKey;
+}
+
+/**
+ * A sub-menu entry AFTER the icon has been resolved from the registry.
+ */
+interface ResolvedNavChild extends NavChild {
+  icon: LucideIcon;
 }
 
 interface NavItem {
@@ -49,11 +63,148 @@ interface NavItem {
    */
   roles: string[];
   key: MenuKey;
+  /**
+   * The authored sub-menu entries. `getNavItems()` resolves each child's
+   * icon from the registry and returns `NavItem`s whose children are
+   * `ResolvedNavChild`s.
+   */
   children?: NavChild[];
+}
+
+/**
+ * A `NavItem` after the nav tree has been built — its children (if any)
+ * carry a resolved icon.
+ */
+interface ResolvedNavItem extends Omit<NavItem, "children"> {
+  children?: ResolvedNavChild[];
 }
 
 interface SidebarProps {
   isOpen: boolean;
+}
+
+/**
+ * How deep a nav row sits: 0 = top-level, 1 = child of a top-level row.
+ */
+type NavDepth = 0 | 1;
+
+interface NavRow {
+  href: string;
+  depth: NavDepth;
+}
+
+/**
+ * Stable identity for a nav row: its href plus its depth in the tree.
+ *
+ * The depth is part of the identity because a parent and one of its
+ * children can share an href — `samples` is both `/samples`.
+ */
+function rowKey(href: string, depth: NavDepth): string {
+  return `${depth}:${href}`;
+}
+
+/**
+ * Does `href` cover the current `location`?
+ *
+ * A link is "current" when the browser path IS the link target, or when it
+ * is a nested route UNDER the link target (`/samples` covers `/samples/ABC`).
+ * The trailing-slash form stops `/samples` from swallowing a sibling that
+ * merely shares a textual prefix.
+ *
+ * Shared by the parent row and the child row so the two can never drift.
+ */
+function pathMatches(location: string, href: string): boolean {
+  if (location === href) return true;
+  return location.startsWith(`${href}/`);
+}
+
+/**
+ * The key of the SINGLE nav row that owns the current location, or null.
+ *
+ * Longest-match wins: among every row whose href covers the location, the
+ * one with the LONGEST href is the most specific and is the one that lights
+ * up. Ties (a parent and its child sharing an href — `/samples` is both)
+ * are broken by DEPTH, so the child wins: the parent is a category label
+ * and the child names the page you are actually on.
+ *
+ * Exactly one row in the sidebar is ever highlighted.
+ */
+function pickActiveRowKey(location: string, rows: NavRow[]): string | null {
+  let best: NavRow | null = null;
+  for (const row of rows) {
+    if (!pathMatches(location, row.href)) continue;
+    if (
+      !best ||
+      row.href.length > best.href.length ||
+      (row.href.length === best.href.length && row.depth > best.depth)
+    ) {
+      best = row;
+    }
+  }
+  return best ? rowKey(best.href, best.depth) : null;
+}
+
+interface SidebarRowProps {
+  href: string;
+  labelEn: string;
+  labelAr: string;
+  icon: LucideIcon;
+  isActive: boolean;
+  isRtl: boolean;
+  /** 0 = top-level row, 1 = child row. */
+  depth: NavDepth;
+}
+
+/**
+ * One nav row.
+ *
+ * The parent row and the child row share this template ON PURPOSE: a child
+ * is the SAME kind of thing as a parent — same icon, same type size, same
+ * active highlight. The only difference is that a child carries no leading
+ * padding of its own, because its container already indents it (the
+ * vertical guide line it hangs from). Subordination is carried by POSITION,
+ * not by a different format.
+ *
+ * One template, not two, because two hand-written templates is exactly how
+ * the sub-menu ended up looking nothing like the main menu in the first
+ * place.
+ */
+function SidebarRow({
+  href,
+  labelEn,
+  labelAr,
+  icon: Icon,
+  isActive,
+  isRtl,
+  depth,
+}: SidebarRowProps) {
+  // A child sits inside the indented sub-menu container, which already
+  // provides the leading offset (and the guide line). Giving the child
+  // `px-3` as well would push its icon off the guide line, so the child
+  // keeps its trailing padding only.
+  const padding = depth === 0 ? "px-3" : "ps-0 pe-3";
+
+  return (
+    <Link
+      href={href}
+      className={`
+        flex items-center ${padding} py-2.5 text-sm font-medium rounded-md transition-colors
+        ${isActive
+          ? 'bg-sidebar-accent text-sidebar-accent-foreground'
+          : 'text-sidebar-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-accent-foreground'
+        }
+      `}
+    >
+      {/*
+        The gap between the icon and the label is a margin on the icon's
+        END side (the icon is first in the DOM, the label second), so `me-3`
+        mirrors automatically. A `ml-3`/`mr-3` ternary would be a second
+        source of truth that can disagree with `dir="rtl"`.
+      */}
+      <Icon className={`h-5 w-5 me-3 ${isActive ? 'text-primary' : 'text-muted-foreground'}`} />
+      {isRtl ? labelAr : labelEn}
+    </Link>
+  );
 }
 
 export function Sidebar({ isOpen }: SidebarProps) {
@@ -112,7 +263,7 @@ export function Sidebar({ isOpen }: SidebarProps) {
   // device would never reach this sidebar.
   const visibility = useEffectiveMenuVisibility(effectiveRole);
 
-  const getNavItems = (): NavItem[] => {
+  const getNavItems = (): ResolvedNavItem[] => {
     // Superadmin gets a minimal sidebar: the platform console and its three
     // sub-screens. The `isEnabled` filter is bypassed for superadmin so they
     // can preview what the configured sidebar looks like for every other role.
@@ -258,16 +409,43 @@ export function Sidebar({ isOpen }: SidebarProps) {
     // (superadmin is bypassed above by returning early)
     return candidates
       .filter((item) => visibility.isEnabled(item.key, effectiveRole, user?.id))
-      .map((item) => {
-        if (!item.children) return item;
-        const filteredChildren = item.children.filter(
-          (child) => visibility.isEnabled(child.key, effectiveRole, user?.id)
-        );
+      .map((item): ResolvedNavItem => {
+        // No authored children → no resolved children. `children` is
+        // dropped rather than passed through, because the authored
+        // `NavChild[]` carries no icon.
+        if (!item.children) {
+          const { children: _children, ...rest } = item;
+          return rest;
+        }
+        const filteredChildren = item.children
+          .filter((child) => visibility.isEnabled(child.key, effectiveRole, user?.id))
+          // The icon comes from the registry — the SAME source the "Assign
+          // Menus" modal reads — so a child row and its registry entry can
+          // never disagree. `MenuKey` is a closed union, so this lookup is
+          // exhaustive by construction and can never miss.
+          .map((child): ResolvedNavChild => ({ ...child, icon: MENU_REGISTRY[child.key].icon }));
         return { ...item, children: filteredChildren.length > 0 ? filteredChildren : undefined };
       });
   };
 
   const navItems = getNavItems();
+
+  // Resolve which row owns the current location ONCE, before the JSX.
+  //
+  // The parent and one of its children can share an href (`samples` is both
+  // `/samples`), so "does this row match?" is not enough on its own — two
+  // rows would light up at once. `pickActiveRowKey` picks the single most
+  // specific row (longest href; deeper level breaks a tie), so exactly one
+  // row in the sidebar is ever highlighted.
+  const navRows: NavRow[] = navItems.flatMap((item) => [
+    { href: item.href, depth: 0 as NavDepth },
+    ...(item.children ?? []).map(
+      (child): NavRow => ({ href: child.href, depth: 1 as NavDepth }),
+    ),
+  ]);
+  const activeKey = pickActiveRowKey(location, navRows);
+  const isActiveRow = (href: string, depth: NavDepth) =>
+    activeKey === rowKey(href, depth);
 
   return (
     <aside className={`
@@ -285,42 +463,46 @@ export function Sidebar({ isOpen }: SidebarProps) {
       <div className="flex-1 overflow-y-auto py-4">
         <nav className="space-y-1 px-3">
           {navItems.map((item) => {
-            const isActive = location === item.href || location.startsWith(`${item.href}/`);
-            const Icon = item.icon;
+            const isActive = isActiveRow(item.href, 0);
 
             return (
               <div key={item.href} className="space-y-1">
-                <Link
+                <SidebarRow
                   href={item.href}
-                  className={`
-                    flex items-center px-3 py-2.5 text-sm font-medium rounded-md transition-colors
-                    ${isActive
-                      ? 'bg-sidebar-accent text-sidebar-accent-foreground'
-                      : 'text-sidebar-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-accent-foreground'
-                    }
-                  `}
-                >
-                  <Icon className={`h-5 w-5 ${isRtl ? 'ml-3' : 'mr-3'} ${isActive ? 'text-primary' : 'text-muted-foreground'}`} />
-                  {isRtl ? item.labelAr : item.labelEn}
-                </Link>
+                  labelEn={item.labelEn}
+                  labelAr={item.labelAr}
+                  icon={item.icon}
+                  isActive={isActive}
+                  isRtl={isRtl}
+                  depth={0}
+                />
 
-                {item.children && (isActive || location.startsWith(item.href)) && (
-                  <div className={`${isRtl ? 'mr-8' : 'ml-8'} space-y-1 mt-1 border-l border-sidebar-border pl-2 rtl:pr-2 rtl:border-r rtl:border-l-0`}>
+                {/*
+                  The visibility gate is UNCHANGED in behaviour: the old
+                  expression was `isActive || location.startsWith(item.href)`,
+                  and because `isActive` already included
+                  `location === item.href`, that was logically identical to
+                  `location.startsWith(item.href)` alone.
+
+                  It can no longer be written in terms of `isActive`,
+                  because `isActive` is now the SINGLE owner of the
+                  highlight: on `/samples` the child owns it and the parent
+                  does not — yet the sub-menu must still render there.
+                */}
+                {item.children && location.startsWith(item.href) && (
+                  <div className="ms-8 space-y-1 mt-1 border-s border-sidebar-border ps-2">
                     {item.children
-                      .map((child: NavChild) => (
-                        <Link
+                      .map((child: ResolvedNavChild) => (
+                        <SidebarRow
                           key={child.href}
                           href={child.href}
-                          className={`
-                            block px-3 py-2 text-xs font-medium rounded-md transition-colors
-                            ${location === child.href
-                              ? 'bg-primary/10 text-primary'
-                              : 'text-muted-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground'
-                            }
-                          `}
-                        >
-                          {isRtl ? child.labelAr : child.labelEn}
-                        </Link>
+                          labelEn={child.labelEn}
+                          labelAr={child.labelAr}
+                          icon={child.icon}
+                          isActive={isActiveRow(child.href, 1)}
+                          isRtl={isRtl}
+                          depth={1}
+                        />
                       ))}
                   </div>
                 )}
