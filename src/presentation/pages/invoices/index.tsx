@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { mockInvoices as initialInvoices, mockClients } from "@/infrastructure/mock/data";
+import { mockInvoices as initialInvoices } from "@/infrastructure/mock/data";
+import { useClients } from "@/presentation/hooks/useClients";
 import { DataTable } from "@/presentation/components/shared/DataTable";
 import { StatusBadge } from "@/presentation/components/shared/StatusBadge";
 import { KpiCard } from "@/presentation/components/shared/KpiCard";
@@ -56,6 +57,7 @@ export default function InvoicesList() {
   const { language } = useAppContext();
   const isRtl = language === "ar";
   const [invoices, setInvoices] = useState(initialInvoices);
+  const { clients } = useClients();
   const [isSubmiting, setIsSubmiting] = useState(false);
   const [open, setOpen] = useState(false);
 
@@ -82,7 +84,7 @@ export default function InvoicesList() {
   const onSubmit = (data: InvoiceFormValues) => {
     setIsSubmiting(true);
     setTimeout(() => {
-      const client = mockClients.find(c => c.id === data.clientId);
+      const client = clients.find(c => c.id === data.clientId);
       const newInvoice: any = {
         id: `INV-2024-${String(invoices.length + 1).padStart(4, '0')}`,
         clientId: data.clientId,
@@ -248,7 +250,7 @@ export default function InvoicesList() {
                     <SelectValue placeholder={isRtl ? "اختر العميل" : "Select client"} />
                   </SelectTrigger>
                   <SelectContent>
-                    {mockClients.map(c => (
+                    {clients.map(c => (
                       <SelectItem key={c.id} value={c.id}>
                         {language === 'ar' ? c.nameAr : c.nameEn}
                       </SelectItem>

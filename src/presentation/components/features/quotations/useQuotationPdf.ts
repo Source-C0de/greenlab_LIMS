@@ -18,13 +18,15 @@ import { quotationPageSections } from "@/presentation/components/features/quotat
 /** The bits of a quotation that identify the document in the PDF. */
 export interface QuotationPdfIdentity {
   id?: string;
-  draftId?: string;
+  draftNumber?: string;
 }
 
 export function useQuotationPdf(quotation: QuotationPdfIdentity) {
   const [downloading, setDownloading] = useState(false);
 
-  const reportId = quotation.id ?? quotation.draftId ?? "draft";
+  // The PDF filename and metadata carry the organised number, never the
+  // internal draft uid.
+  const reportId = quotation.id ?? quotation.draftNumber ?? "draft";
 
   const downloadPdf = useCallback(
     async (root: HTMLElement | null) => {

@@ -11,7 +11,7 @@ export function Breadcrumb() {
   if (paths.length === 0) return null;
 
   return (
-    <nav className="flex items-center text-sm text-muted-foreground mb-4">
+    <nav className="no-print flex items-center text-sm text-muted-foreground mb-4">
       <Link href="/dashboard" className="hover:text-primary transition-colors">
         {language === "ar" ? "الرئيسية" : "Home"}
       </Link>

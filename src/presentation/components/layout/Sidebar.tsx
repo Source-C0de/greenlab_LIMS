@@ -63,9 +63,25 @@ export function Sidebar({ isOpen }: SidebarProps) {
   const { currentRole, language } = useAppContext();
   // `user` is still read here for per-user menu overrides; `logout`
   // moved out with the footer (see `Header.tsx`).
-  const { user } = useAuth();
+  const { user, superadminUser } = useAuth();
   const rolePerms = useRolePermissions();
   const isRtl = language === "ar";
+
+  // ── The platform identity ──────────────────────────────────────────────
+  //
+  // `currentRole` is a VIEW concern: only the TENANT auth paths write it
+  // (`AuthContext.setCurrentRole`). A superadmin who signed in at
+  // `/superadmin` never touches that slot, so it stays at the `"admin"`
+  // fallback and the sidebar rendered the TENANT nav list (Dashboard,
+  // Samples, Accounting, …) — every one of which bounced to `/login`,
+  // because those routes are guarded by the tenant session the superadmin
+  // does not have.
+  //
+  // The SESSION is the authoritative source for an access decision. The
+  // platform session's own user carries the platform role, so the platform
+  // nav is derived from it. `superadminUser` is non-null exactly when the
+  // platform session is authenticated.
+  const isSuperadmin = superadminUser !== null;
 
   // If a non-superadmin role was disabled by superadmin, fall back to "admin"
   // so the sidebar stays usable (the dropdown already hides the disabled role).
@@ -76,14 +92,20 @@ export function Sidebar({ isOpen }: SidebarProps) {
   // analyst would show menus the server never granted. The role toggle is
   // a mock-mode affordance; in API mode the signed-in user's role is the
   // only one that exists.
-  const effectiveRole: Role =
-    currentRole === "superadmin" ||
-    rolePerms.isEnabled(currentRole as ToggleableRole)
+  //
+  // For a platform session this is `"superadmin"` — the platform nav branch
+  // below returns before any tenant filter runs, so the value only decides
+  // which branch is taken and the `useEffectiveMenuVisibility` superadmin
+  // short-circuit, both of which handle `"superadmin"` correctly
+  // (`menuVisibility.ts:51`, `useEffectiveMenuVisibility.ts:89`).
+  const effectiveRole: Role = isSuperadmin
+    ? "superadmin"
+    : currentRole === "superadmin" ||
+        rolePerms.isEnabled(currentRole as ToggleableRole)
       ? currentRole
       : isApiEnabled()
         ? currentRole
         : "admin";
-  const isSuperadmin = effectiveRole === "superadmin";
 
   // The role is passed in so the role × menu matrix is read from the
   // server in API mode — without it, a menu assignment made on another
@@ -91,15 +113,20 @@ export function Sidebar({ isOpen }: SidebarProps) {
   const visibility = useEffectiveMenuVisibility(effectiveRole);
 
   const getNavItems = (): NavItem[] => {
-    // Superadmin gets a minimal sidebar (SaaS Admin + Settings). The
-    // `isEnabled` filter is bypassed for superadmin so they can preview what
-    // the configured sidebar looks like for every other role.
+    // Superadmin gets a minimal sidebar: the platform console and its three
+    // sub-screens. The `isEnabled` filter is bypassed for superadmin so they
+    // can preview what the configured sidebar looks like for every other role.
+    //
+    // ALL FOUR routes are platform-guarded (`platformOnly`), so none of them
+    // bounces a superadmin to the tenant login screen. `/admin/settings` is
+    // the platform's OWN settings route — the tenant `/settings` stays
+    // available to the laboratory roles that have it.
     if (isSuperadmin) {
       return [
         { href: "/admin", labelEn: "SaaS Admin", labelAr: "إدارة النظام", icon: ShieldCheck, roles: ["superadmin"], key: "saas_admin" },
         { href: "/admin/users", labelEn: "Users", labelAr: "المستخدمون", icon: UserCog, roles: ["superadmin"], key: "saas_admin" },
         { href: "/admin/roles", labelEn: "Role Permissions", labelAr: "صلاحيات الأدوار", icon: ShieldCheck, roles: ["superadmin"], key: "saas_admin" },
-        { href: "/settings", labelEn: "Settings", labelAr: "الإعدادات", icon: Settings, roles: ["superadmin"], key: "settings" },
+        { href: "/admin/settings", labelEn: "Settings", labelAr: "الإعدادات", icon: Settings, roles: ["superadmin"], key: "settings" },
       ];
     }
 
@@ -225,6 +252,7 @@ export function Sidebar({ isOpen }: SidebarProps) {
 
   return (
     <aside className={`
+      no-print
       fixed md:sticky top-0 z-40 h-screen w-64 bg-sidebar border-border
       transition-transform duration-300 ease-in-out flex flex-col
       ${isOpen ? 'translate-x-0' : isRtl ? 'translate-x-full md:translate-x-0' : '-translate-x-full md:translate-x-0'}

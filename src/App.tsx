@@ -89,15 +89,29 @@ function LayoutWrapper({ component: Component }: { component: any }) {
 }
 
 function Router() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const {
+    isAuthenticated,
+    isLoading,
+    isSuperadminAuthenticated,
+    isSuperadminLoading,
+  } = useAuth();
 
   // While bootstrap is in flight, render nothing on `/` to avoid flashing
   // /login for an already-logged-in user. Once known, redirect to the right
   // landing page. Only ONE <Redirect> renders per render — never outside
   // the Switch as a sibling, which used to cause a duplicate navigate on
   // every auth-state change.
-  const rootRedirect =
-    isLoading ? null : isAuthenticated ? <Redirect to="/dashboard" /> : <Redirect to="/login" />;
+  //
+  // A superadmin lands on the PLATFORM console (`/admin`), not the
+  // laboratory dashboard: their session is the platform one, and `/dashboard`
+  // is guarded by the tenant session they do not have — so sending them
+  // there would bounce them straight back out.
+  const rootRedirect = (() => {
+    if (isLoading || isSuperadminLoading) return null;
+    if (isSuperadminAuthenticated) return <Redirect to="/admin" />;
+    if (isAuthenticated) return <Redirect to="/dashboard" />;
+    return <Redirect to="/login" />;
+  })();
 
   return (
     <Switch>
@@ -145,6 +159,17 @@ function Router() {
       <Route path="/admin/users"><ProtectedRoute platformOnly roles={PLATFORM_ROLES}><LayoutWrapper component={UsersAdmin} /></ProtectedRoute></Route>
       <Route path="/admin/users/:id"><ProtectedRoute platformOnly roles={PLATFORM_ROLES}><LayoutWrapper component={UserDetail} /></ProtectedRoute></Route>
       <Route path="/admin/roles"><ProtectedRoute platformOnly roles={PLATFORM_ROLES}><LayoutWrapper component={RolesAdmin} /></ProtectedRoute></Route>
+      {/*
+        The platform console's OWN settings route.
+
+        `/settings` is a laboratory screen ("Laboratory Details", CR number,
+        VAT registration) and it is listed in the tenant nav for `admin`,
+        `lab_manager`, `analyst`, `client` and `accountant`. Making it
+        `platformOnly` outright would remove it from every laboratory role,
+        so the platform gets a separate route instead and both audiences
+        keep a settings screen.
+      */}
+      <Route path="/admin/settings"><ProtectedRoute platformOnly roles={PLATFORM_ROLES}><LayoutWrapper component={Settings} /></ProtectedRoute></Route>
       <Route path="/client-portal"><ProtectedRoute roles={["client"]}><LayoutWrapper component={ClientPortal} /></ProtectedRoute></Route>
       <Route path="/settings"><ProtectedRoute><LayoutWrapper component={Settings} /></ProtectedRoute></Route>
 

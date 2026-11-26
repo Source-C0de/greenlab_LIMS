@@ -127,6 +127,52 @@ export function clearSuperadminToken(): void {
 }
 
 // ---------------------------------------------------------------------------
+// Token family
+// ---------------------------------------------------------------------------
+
+/**
+ * The two token families the backend enforces (see the table above).
+ *
+ * The name is deliberate: a "family" is the *whole* set of artefacts derived
+ * from one sign-in — the access token, the refresh token, and the session
+ * state built on them. The two families are mutually exclusive, so anything
+ * that renews a token MUST know which family it belongs to.
+ */
+export type TokenFamily = "tenant" | "superadmin";
+
+/**
+ * Which token family does this token belong to?
+ *
+ * The backend encodes the family in the JWT `type` claim (`access` vs
+ * `superadmin_access`, `app/core/security.py:54-58`), but decoding a JWT on
+ * every request would be wasteful and would add a failure mode (a token that
+ * is not a readable JWT). Instead this compares the token against the two
+ * storage slots the client already owns — the slots ARE the client's own
+ * record of which family it holds, the comparison is exact, and it needs no
+ * crypto and no `atob` on the hot path.
+ *
+ * Why this matters: `apiFetch` retries a 401 after refreshing the token, and
+ * the refresher must belong to the SAME family as the failed request.
+ * Refreshing the wrong family cannot recover the request AND destroys the
+ * other session — the tenant refresher returns `null` for a superadmin (there
+ * is no tenant refresh token in a pure superadmin session), the 401 stands,
+ * and the superadmin adapter's catch then clears the superadmin token and
+ * publishes `null`. That is the "the session goes out after a few clicks"
+ * symptom.
+ *
+ * Returns `"tenant"` for a token in neither slot — the `VITE_API_TOKEN` env
+ * fallback, or a token the caller passed explicitly that the client never
+ * stored. That is the safe default: every route that uses an env token is a
+ * tenant route.
+ */
+export function tokenFamilyOf(token: string | null | undefined): TokenFamily {
+  if (!token) return "tenant";
+  if (token === getSuperadminToken()) return "superadmin";
+  if (token === getToken()) return "tenant";
+  return "tenant";
+}
+
+// ---------------------------------------------------------------------------
 // Types — mirror docs/api/openapi.yaml User schema
 // ---------------------------------------------------------------------------
 
@@ -296,6 +342,9 @@ export const superadminRefresh = (body: {
     method: "POST",
     body,
     skipAuth: true,
+    // A failed refresh must not trigger another refresh — that would recurse.
+    // The tenant `refresh` below sets this for the same reason.
+    skipAuthRetry: true,
     baseUrl: getSuperadminBaseUrl(),
   });
 

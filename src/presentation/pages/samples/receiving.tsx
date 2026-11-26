@@ -1,9 +1,9 @@
 import { useState, useRef, useEffect } from "react";
 import {
   mockSamples,
-  mockClients,
   sampleTypes,
 } from "@/infrastructure/mock/data";
+import { useClients } from "@/presentation/hooks/useClients";
 import { generateSampleId } from "@/shared/lib/sample-id";
 import { Button } from "@/shared/ui/button";
 import { 
@@ -57,6 +57,7 @@ export default function SampleReceiving() {
   const isReception = currentRole === 'receptionist';
   
   const [samples, setSamples] = useState(mockSamples);
+  const { clients } = useClients();
   const [open, setOpen] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [viewOpen, setViewOpen] = useState(false);
@@ -92,7 +93,7 @@ export default function SampleReceiving() {
       return;
     }
 
-    const client = mockClients.find(c => c.id === formData.clientId);
+    const client = clients.find(c => c.id === formData.clientId);
     
     const newSample = {
       id: formData.sampleNo,
@@ -113,7 +114,7 @@ export default function SampleReceiving() {
 
   const handleUpdate = (e: React.FormEvent) => {
     e.preventDefault();
-    const client = mockClients.find(c => c.id === formData.clientId);
+    const client = clients.find(c => c.id === formData.clientId);
     const updatedSamples = samples.map(s => s.id === selectedSample.id ? { 
       ...s, 
       ...formData,
@@ -360,7 +361,7 @@ export default function SampleReceiving() {
                       <SelectValue placeholder={isRtl ? "اختر العميل" : "Select Customer"} />
                     </SelectTrigger>
                     <SelectContent>
-                      {mockClients.map(c => <SelectItem key={c.id} value={c.id}>{isRtl ? c.nameAr : c.nameEn}</SelectItem>)}
+                      {clients.map(c => <SelectItem key={c.id} value={c.id}>{isRtl ? c.nameAr : c.nameEn}</SelectItem>)}
                     </SelectContent>
                   </Select>
                 </div>
@@ -496,7 +497,7 @@ export default function SampleReceiving() {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    {mockClients.map(c => <SelectItem key={c.id} value={c.id}>{isRtl ? c.nameAr : c.nameEn}</SelectItem>)}
+                    {clients.map(c => <SelectItem key={c.id} value={c.id}>{isRtl ? c.nameAr : c.nameEn}</SelectItem>)}
                   </SelectContent>
                 </Select>
               </div>

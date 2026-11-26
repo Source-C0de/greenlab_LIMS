@@ -46,7 +46,7 @@ import {
   VAT_RATE,
   type QuotationTotals,
 } from "@/infrastructure/domain-support/quotation-utils";
-import type { Quotation, QuotationLineItem } from "@/infrastructure/mock/data/quotations";
+import type { Quotation, QuotationLineItem } from "@/domain/quotation/model";
 import type { Specification } from "@/domain/specification/model";
 
 interface LineItemTableProps {

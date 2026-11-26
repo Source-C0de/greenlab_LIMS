@@ -22,7 +22,7 @@ import {
 } from "@/shared/ui/dialog";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import { localUid } from "@/infrastructure/domain-support/quotation-utils";
-import type { QuotationClientSnapshot } from "@/infrastructure/mock/data/quotations";
+import type { QuotationClientSnapshot } from "@/domain/quotation/model";
 
 export interface ClientLike {
   id: string;

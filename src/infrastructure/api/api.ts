@@ -6,7 +6,7 @@
  * (see `@/lib/queries`).
  */
 
-import { getToken } from "@/infrastructure/api/auth";
+import { getToken, tokenFamilyOf, type TokenFamily } from "@/infrastructure/api/auth";
 import { readBodyRequestId } from "@/infrastructure/api/response";
 
 export class ApiError extends Error {
@@ -179,17 +179,41 @@ function warnEnvTokenOnce(): void {
  */
 type TokenRefresher = () => Promise<string | null>;
 
-let tokenRefresher: TokenRefresher | null = null;
+/**
+ * One refresher per token family.
+ *
+ * A single global slot cannot serve both families. The 401 handler does not
+ * know which family the failed request belonged to — and the wrong refresher
+ * not only fails to recover the request, it DESTROYS the other session:
+ * the tenant refresher returns `null` for a superadmin (there is no tenant
+ * refresh token in a pure superadmin session), the 401 stands, and the
+ * superadmin adapter's catch then clears the superadmin token and publishes
+ * `null` — signing the superadmin out. That was the "the session goes out
+ * after a few clicks" symptom.
+ *
+ * See `TokenFamily` in `api/auth.ts` for what a family is.
+ */
+const tokenRefreshers: Record<TokenFamily, TokenRefresher | null> = {
+  tenant: null,
+  superadmin: null,
+};
 
 /**
- * Register the token refresher used to recover from a 401.
+ * Register the token refresher used to recover from a 401 on a request of the
+ * given family.
+ *
+ * The `family` argument defaults to `"tenant"`, so a one-argument call keeps
+ * the pre-existing behaviour.
  *
  * Returns a function that unregisters it again.
  */
-export function setTokenRefresher(refresher: TokenRefresher): () => void {
-  tokenRefresher = refresher;
+export function setTokenRefresher(
+  refresher: TokenRefresher,
+  family: TokenFamily = "tenant",
+): () => void {
+  tokenRefreshers[family] = refresher;
   return () => {
-    if (tokenRefresher === refresher) tokenRefresher = null;
+    if (tokenRefreshers[family] === refresher) tokenRefreshers[family] = null;
   };
 }
 
@@ -296,14 +320,29 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
     // left open long enough silently starts failing every request with 401
     // until the user reloads the page. Renew the token and replay the
     // request exactly once; if the renewal fails, the 401 stands.
-    if (response.status === 401 && !skipAuthRetry && !skipAuth && tokenRefresher) {
-      const refreshed = await tokenRefresher();
-      if (refreshed) {
-        return apiFetch<T>(path, {
-          ...init,
-          token: refreshed,
-          skipAuthRetry: true,
-        });
+    //
+    // The refresher is chosen by the TOKEN FAMILY of the request that just
+    // failed — NOT by the base URL. Two reasons:
+    //
+    //   1. `/api/v1/admin/roles` is a TENANT-prefix route that a superadmin
+    //      legitimately calls with a SUPERADMIN token (`rolesApi.ts` →
+    //      `authToken()`), so the URL does not identify the family.
+    //   2. Refreshing the wrong family cannot recover the request AND
+    //      destroys the other session — see `tokenRefreshers` above.
+    if (response.status === 401 && !skipAuthRetry && !skipAuth) {
+      const refresher = tokenRefreshers[tokenFamilyOf(token)];
+      if (refresher) {
+        const refreshed = await refresher();
+        if (refreshed) {
+          // Replay with the refreshed token of the SAME family. `...init`
+          // preserves the original `baseUrl`, `method` and `body`; the
+          // explicit `token` below overrides the stale one.
+          return apiFetch<T>(path, {
+            ...init,
+            token: refreshed,
+            skipAuthRetry: true,
+          });
+        }
       }
     }
 

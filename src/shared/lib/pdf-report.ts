@@ -86,10 +86,22 @@ async function captureSection(
       useCORS: false,
       allowTaint: true,
       backgroundColor: RGB_WHITE,
-      // Explicitly bound the capture window — html2canvas sometimes picks the
-      // viewport size which can clip long reports to a single screen.
-      windowWidth: Math.max(node.scrollWidth, node.offsetWidth, 800),
-      windowHeight: Math.max(node.scrollHeight, node.offsetHeight, 600),
+      /*
+        Bound the capture window to the node's OWN box.
+
+        html2canvas renders the region of the document at the node's position,
+        inside a canvas of `windowWidth × windowHeight`. If that window is
+        wider than the node, the canvas carries the node's content PLUS the
+        empty space beside it — and the node is then scaled down when it is
+        fitted onto the A4 sheet, so the content comes out smaller than the
+        design and its edges sit off-centre.
+
+        The node's own size is therefore used exactly: `scrollWidth`/
+        `scrollHeight` so a section taller than its box is not clipped, but
+        never wider than the node itself.
+      */
+      windowWidth: Math.max(node.scrollWidth, node.offsetWidth),
+      windowHeight: Math.max(node.scrollHeight, node.offsetHeight),
       // Foreign objects (e.g. SVGs from qrcode.react) need this off; they're
       // rendered as images by html2canvas either way.
       foreignObjectRendering: false,

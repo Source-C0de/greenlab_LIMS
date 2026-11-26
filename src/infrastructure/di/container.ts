@@ -3,8 +3,8 @@
  *
  * This file is the payoff of the ports-and-adapters work. Every other module
  * depends on a port declared in `domain/<entity>/ports.ts`; only this file
- * knows that `samples` and `clients` are currently served by in-memory mock
- * implementations. When the HTTP adapters land, this file gains a conditional
+ * knows that `samples` is currently served by an in-memory mock
+ * implementation. When the HTTP adapters land, this file gains a conditional
  * and nothing else in the codebase changes.
  *
  * WHY IT LIVES UNDER `infrastructure/` AND NOT `application/di/`: the plan
@@ -40,6 +40,7 @@ import type { ClientRepository } from "@/domain/client/ports";
 import type { AuthSession } from "@/domain/identity/ports";
 import type { WorkOrderRepository } from "@/domain/workOrder/ports";
 import type { SpecificationRepository } from "@/domain/specification/ports";
+import type { QuotationRepository } from "@/domain/quotation/ports";
 
 import { isApiEnabled } from "@/infrastructure/api/api";
 import { mockSampleRepository } from "@/infrastructure/mock/repositories/sampleRepository";
@@ -47,12 +48,15 @@ import { mockClientRepository } from "@/infrastructure/mock/repositories/clientR
 import { mockWorkOrderRepository } from "@/infrastructure/mock/repositories/workOrderRepository";
 import { mockAuthSession, mockSuperadminSession } from "@/infrastructure/mock/repositories/authSession";
 import { mockSpecificationRepository } from "@/infrastructure/mock/repositories/specificationRepository";
+import { mockQuotationRepository } from "@/infrastructure/mock/repositories/quotationRepository";
 import {
   httpAuthSession,
   httpSuperadminSession,
 } from "@/infrastructure/api/repositories/authSession";
 import { httpWorkOrderRepository } from "@/infrastructure/api/repositories/workOrderRepository";
 import { httpSpecificationRepository } from "@/infrastructure/api/repositories/specificationRepository";
+import { httpQuotationRepository } from "@/infrastructure/api/repositories/quotationRepository";
+import { httpClientRepository } from "@/infrastructure/api/repositories/clientRepository";
 
 export interface Container {
   readonly samples: SampleRepository;
@@ -87,6 +91,20 @@ export interface Container {
    * child table.
    */
   readonly specifications: SpecificationRepository;
+  /**
+   * Quotations — the pre-sale price quotes.
+   *
+   * The third domain to have BOTH adapters. The mock store served the
+   * quotation pages since before the ports existed; the backend gained a
+   * real `/api/v1/quotations` surface with a `quotation_line_items` child
+   * table and a frozen client snapshot.
+   *
+   * DRAFTS ARE SERVER RECORDS HERE TOO: a draft is a row with
+   * `status === "draft"`, addressed by its `QUO-YYYY-DNNNN` number, not a
+   * localStorage entry. The localStorage draft store was retired when the
+   * port was ported to the backend.
+   */
+  readonly quotations: QuotationRepository;
 }
 
 /**
@@ -98,9 +116,9 @@ export interface Container {
  * `enabled:` property on TanStack Query hooks, and an `if (apiOn)` branch
  * inside `AuthContext`. Both are gone.
  *
- * `samples` and `clients` have no HTTP alternative yet, so they stay mock-only
- * unconditionally. When those adapters land (and when the test-parameter
- * repository is ported in Phase 5), they join `auth` in the conditional below
+ * `samples` has no HTTP alternative yet, so it stays mock-only
+ * unconditionally. When that adapter lands (and when the test-parameter
+ * repository is ported in Phase 5), it joins `auth` in the conditional below
  * rather than growing their own scattered checks.
  *
  * Reading the flag at module scope is deliberate: a Vite dev-server reload of
@@ -111,11 +129,12 @@ const API_ENABLED = isApiEnabled();
 
 export const container: Container = {
   samples: mockSampleRepository,
-  clients: mockClientRepository,
+  clients: API_ENABLED ? httpClientRepository : mockClientRepository,
   auth: API_ENABLED ? httpAuthSession : mockAuthSession,
   superadminAuth: API_ENABLED ? httpSuperadminSession : mockSuperadminSession,
   workOrders: API_ENABLED ? httpWorkOrderRepository : mockWorkOrderRepository,
   specifications: API_ENABLED
     ? httpSpecificationRepository
     : mockSpecificationRepository,
+  quotations: API_ENABLED ? httpQuotationRepository : mockQuotationRepository,
 };

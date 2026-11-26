@@ -7,6 +7,7 @@
  */
 
 import { apiFetch } from "@/infrastructure/api/api";
+import { getSuperadminToken, getToken } from "@/infrastructure/api/auth";
 import {
   getApiErrorCode as sharedGetApiErrorCode,
   unwrapData,
@@ -54,6 +55,8 @@ export interface User {
   username: string;
   fullName: string;
   fullNameAr: string | null;
+  /** Free-text job designation. Null when the admin has not set one. */
+  positionTitle: string | null;
   role: UserRole;
   isActive: boolean;
   status: UserStatus;
@@ -70,6 +73,7 @@ export interface User {
 export interface RawUser extends Partial<User> {
   full_name?: string;
   full_name_ar?: string | null;
+  position_title?: string | null;
   is_active?: boolean;
   client_id?: string | null;
   last_login_at?: string | null;
@@ -83,6 +87,7 @@ export interface UserCreate {
   username: string;
   fullName: string;
   fullNameAr?: string | null;
+  positionTitle?: string | null;
   role: UserRole;
   isActive?: boolean;
 }
@@ -92,6 +97,7 @@ export interface UserUpdate {
   username?: string;
   fullName?: string;
   fullNameAr?: string | null;
+  positionTitle?: string | null;
   role?: UserRole;
   isActive?: boolean;
   status?: UserStatus;
@@ -229,8 +235,39 @@ async function unwrap<T>(
   path: string,
   init?: Parameters<typeof apiFetch>[1],
 ): Promise<T> {
-  const env = await apiFetch<SuccessEnvelope<T>>(path, init);
+  const env = await apiFetch<SuccessEnvelope<T>>(path, {
+    ...init,
+    token: authToken(),
+  });
   return unwrapData(env);
+}
+
+/**
+ * The token the `/admin/users` routes must present.
+ *
+ * These routes are guarded by `require_admin_or_superadmin` (writes) and
+ * `require_authenticated_or_superadmin` (reads)
+ * (`backend/app/domains/users/router_admin.py`), which accept EITHER
+ * token family — a tenant `access` token or a superadmin
+ * `superadmin_access` token.
+ *
+ * The Users page is behind `<ProtectedRoute platformOnly>`
+ * (`App.tsx:159`), so the SPA's platform console holds a **superadmin**
+ * token and normally has NO tenant token. This client used to send the
+ * tenant token on every call, so every request went out unauthenticated
+ * and the directory rendered empty behind a "not available to a platform
+ * session" notice.
+ *
+ * The superadmin token is preferred; the tenant token is the fallback so
+ * a tenant admin still reaches the routes. This mirrors `rolesApi.ts`.
+ *
+ * The token is passed EXPLICITLY rather than left to `apiFetch`'s implicit
+ * `getToken()` lookup, so the token family is unambiguous for `apiFetch`'s
+ * 401 handler, which picks its refresher by the family of the token it
+ * actually sent (`api.ts` → `tokenFamilyOf`).
+ */
+function authToken(): string | null {
+  return getSuperadminToken() ?? getToken();
 }
 
 function buildListQuery(filters: ListUsersFilters): string {
@@ -275,6 +312,7 @@ export async function listUsers(
 ): Promise<Page<User>> {
   const env = await apiFetch<SuccessEnvelope<RawUser[]>>(
     `/admin/users${buildListQuery(filters)}`,
+    { token: authToken() },
   );
   const { items, pagination } = unwrapPage(env);
   return { items: items.map(normalizeUser), pagination };
@@ -299,6 +337,7 @@ export function normalizeUser(raw: RawUser): User {
     username: raw.username ?? "",
     fullName: raw.fullName ?? raw.full_name ?? "",
     fullNameAr: raw.fullNameAr ?? raw.full_name_ar ?? null,
+    positionTitle: raw.positionTitle ?? raw.position_title ?? null,
     role: (raw.role ?? "admin") as UserRole,
     isActive: raw.isActive ?? raw.is_active ?? true,
     status: (raw.status ?? "active") as UserStatus,

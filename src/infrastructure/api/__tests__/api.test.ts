@@ -4,7 +4,16 @@ import {
   apiFetch,
   getBaseUrl,
   getSuperadminBaseUrl,
+  setTokenRefresher,
 } from "@/infrastructure/api/api";
+import {
+  clearSuperadminToken,
+  clearToken,
+  getSuperadminToken,
+  setSuperadminToken,
+  setToken,
+} from "@/infrastructure/api/auth";
+import { authHeader, installLocalStorage } from "@/infrastructure/api/__tests__/helpers";
 
 /**
  * Regression tests for the `apiFetch` primitive.
@@ -350,5 +359,215 @@ describe("apiFetch — blob responses", () => {
 
     const init = vi.mocked(fetch).mock.calls[0][1] as RequestInit;
     expect("responseType" in init).toBe(false);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Reactive 401 recovery — per token family
+// ---------------------------------------------------------------------------
+//
+// The backend mints TWO mutually exclusive token families (`access` vs
+// `superadmin_access`, `app/core/security.py:54-58`) and rejects the wrong
+// one with 401 "Wrong token type" (`app/core/deps.py:53,142-149`).
+//
+// A single global refresher slot could not serve both: a 401 on a superadmin
+// request fired the TENANT refresher, which could not renew anything (there
+// is no tenant refresh token in a pure superadmin session) and returned
+// `null` — so the 401 stood, the superadmin adapter's catch cleared the
+// superadmin token and published `null`, and the superadmin was silently
+// signed out. That is the "the session goes out after a few clicks" symptom.
+//
+// These tests pin that the refresher is chosen by the family of the token the
+// request ACTUALLY SENT — not by the base URL, because `/api/v1/admin/roles`
+// is a tenant-prefixed route that a superadmin legitimately calls with a
+// superadmin token.
+
+describe("apiFetch — 401 recovery is per token family", () => {
+  it("refreshes with the SUPERADMIN refresher for a superadmin token", async () => {
+    installLocalStorage();
+    setSuperadminToken("sa-access");
+
+    // ONLY the superadmin family is registered. Registering both families
+    // here would make the test pass on the OLD single-slot implementation
+    // too — the second registration overwrote the first, so whichever
+    // refresher was registered last would win regardless of the token
+    // family. With one registration per test, the family argument is the
+    // only thing that decides which refresher runs.
+    const superadminRefresher = vi.fn(async () => "sa-refreshed");
+    const unregisterSuperadmin = setTokenRefresher(superadminRefresher, "superadmin");
+
+    try {
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(mockResponse({ status: 401, body: { error: {} } }))
+        .mockResolvedValueOnce(mockResponse({ body: { data: 1, meta: {} } }));
+
+      await apiFetch("/auth/me", {
+        baseUrl: getSuperadminBaseUrl(),
+        token: getSuperadminToken(),
+      });
+
+      expect(superadminRefresher).toHaveBeenCalledTimes(1);
+      // The replay carries the refreshed SUPERADMIN token.
+      expect(authHeader()).toBe("Bearer sa-refreshed");
+    } finally {
+      unregisterSuperadmin();
+      clearSuperadminToken();
+    }
+  });
+
+  it("does NOT refresh with the tenant refresher for a superadmin token", async () => {
+    // The regression: on the old single-slot implementation the TENANT
+    // refresher fired for a superadmin 401. It cannot renew anything (there
+    // is no tenant refresh token in a pure superadmin session), so it
+    // returned `null` — the 401 stood, the superadmin adapter's catch
+    // cleared the superadmin token and published `null`, and the superadmin
+    // was silently signed out. That is the "the session goes out after a
+    // few clicks" symptom.
+    installLocalStorage();
+    setSuperadminToken("sa-access");
+
+    const tenantRefresher = vi.fn(async () => "tenant-refreshed");
+    const unregisterTenant = setTokenRefresher(tenantRefresher, "tenant");
+
+    try {
+      vi.mocked(fetch).mockResolvedValue(
+        mockResponse({ status: 401, body: { error: {} } }),
+      );
+
+      await captureApiError(() =>
+        apiFetch("/auth/me", {
+          baseUrl: getSuperadminBaseUrl(),
+          token: getSuperadminToken(),
+        }),
+      );
+
+      expect(tenantRefresher).not.toHaveBeenCalled();
+    } finally {
+      unregisterTenant();
+      clearSuperadminToken();
+    }
+  });
+
+  it("refreshes with the TENANT refresher for a tenant token", async () => {
+    installLocalStorage();
+    setToken("tenant-access");
+
+    const tenantRefresher = vi.fn(async () => "tenant-refreshed");
+    const unregisterTenant = setTokenRefresher(tenantRefresher, "tenant");
+
+    try {
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(mockResponse({ status: 401, body: { error: {} } }))
+        .mockResolvedValueOnce(mockResponse({ body: { data: 1, meta: {} } }));
+
+      await apiFetch("/samples");
+
+      expect(tenantRefresher).toHaveBeenCalledTimes(1);
+      expect(authHeader()).toBe("Bearer tenant-refreshed");
+    } finally {
+      unregisterTenant();
+      clearToken();
+    }
+  });
+
+  it("does NOT refresh with the superadmin refresher for a tenant token", async () => {
+    // The mirror regression: a tenant 401 must never renew the PLATFORM
+    // token. Doing so would put a superadmin token into the tenant slot and
+    // break every tenant route with 401 "Wrong token type".
+    installLocalStorage();
+    setToken("tenant-access");
+
+    const superadminRefresher = vi.fn(async () => "sa-refreshed");
+    const unregisterSuperadmin = setTokenRefresher(superadminRefresher, "superadmin");
+
+    try {
+      vi.mocked(fetch).mockResolvedValue(
+        mockResponse({ status: 401, body: { error: {} } }),
+      );
+
+      await captureApiError(() => apiFetch("/samples"));
+
+      expect(superadminRefresher).not.toHaveBeenCalled();
+    } finally {
+      unregisterSuperadmin();
+      clearToken();
+    }
+  });
+
+  it("keeps the original baseUrl on the replay", async () => {
+    installLocalStorage();
+    setSuperadminToken("sa-access");
+
+    const unregister = setTokenRefresher(async () => "sa-refreshed", "superadmin");
+    try {
+      vi.mocked(fetch)
+        .mockResolvedValueOnce(mockResponse({ status: 401, body: { error: {} } }))
+        .mockResolvedValueOnce(mockResponse({ body: { data: 1, meta: {} } }));
+
+      await apiFetch("/auth/me", {
+        baseUrl: getSuperadminBaseUrl(),
+        token: getSuperadminToken(),
+      });
+
+      expect(vi.mocked(fetch).mock.calls[1][0]).toBe("/api/superadmin/auth/me");
+    } finally {
+      unregister();
+      clearSuperadminToken();
+    }
+  });
+
+  it("does not replay at all when the refresher cannot renew", async () => {
+    installLocalStorage();
+    setSuperadminToken("sa-access");
+
+    const unregister = setTokenRefresher(async () => null, "superadmin");
+    try {
+      vi.mocked(fetch).mockResolvedValue(
+        mockResponse({ status: 401, body: { error: {} } }),
+      );
+
+      const err = await captureApiError(() =>
+        apiFetch("/auth/me", {
+          baseUrl: getSuperadminBaseUrl(),
+          token: getSuperadminToken(),
+        }),
+      );
+
+      expect(err.status).toBe(401);
+      // Exactly ONE fetch — a failed renewal must not trigger another
+      // refresh-and-replay cycle.
+      expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+    } finally {
+      unregister();
+      clearSuperadminToken();
+    }
+  });
+
+  it("does not retry a request that opted out of the refresh", async () => {
+    installLocalStorage();
+    setSuperadminToken("sa-access");
+
+    const refresher = vi.fn(async () => "sa-refreshed");
+    const unregister = setTokenRefresher(refresher, "superadmin");
+    try {
+      vi.mocked(fetch).mockResolvedValue(
+        mockResponse({ status: 401, body: { error: {} } }),
+      );
+
+      await captureApiError(() =>
+        apiFetch("/auth/refresh", {
+          method: "POST",
+          baseUrl: getSuperadminBaseUrl(),
+          skipAuth: true,
+          skipAuthRetry: true,
+        }),
+      );
+
+      expect(refresher).not.toHaveBeenCalled();
+      expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1);
+    } finally {
+      unregister();
+      clearSuperadminToken();
+    }
   });
 });

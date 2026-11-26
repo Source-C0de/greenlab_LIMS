@@ -64,6 +64,15 @@ const ROLE_DENIED_REDIRECT = "/dashboard";
 const ANONYMOUS_REDIRECT = "/login";
 /** Where an unauthenticated platform visitor lands. */
 const ANONYMOUS_PLATFORM_REDIRECT = "/superadmin";
+/**
+ * Where a platform-session holder lands when they touch a TENANT route.
+ *
+ * The platform console is the superadmin's home. A tenant route cannot serve
+ * them — the tenant pages present the TENANT token, and a superadmin does not
+ * have one — so they are sent back to the console instead of being bounced to
+ * the tenant login screen, where they have no credentials to use.
+ */
+const PLATFORM_SESSION_TENANT_ROUTE_REDIRECT = "/admin";
 
 export function ProtectedRoute({
   roles,
@@ -107,14 +116,37 @@ export function ProtectedRoute({
   // `AuthContext` for why a navigation issued right after the login resolves
   // can render this guard with a stale `isAuthenticated: false` and bounce
   // the user straight back to /login.
-  if (isLoading) return null;
+  //
+  // BOTH loading flags are consulted. The tenant branch must know whether a
+  // PLATFORM session exists before it decides to send the visitor to `/login`:
+  // a superadmin who typed a tenant URL has no tenant credentials, so `/login`
+  // is a dead end for them — the platform console is where they belong.
+  // Deciding on `isLoading` alone would bounce them to a login page they
+  // cannot use, and would do so *before* the platform bootstrap had even
+  // resolved — a redirect on a stale value is exactly the race the `pending`
+  // flags exist to prevent.
+  if (isLoading || isSuperadminLoading) return null;
 
-  // 2. No authenticated identity — send them to the login page.
+  // 2. A PLATFORM session on a TENANT route → the platform console. NEVER
+  //    `/login`: the superadmin has no tenant credentials, so the tenant login
+  //    screen is a dead end for them.
+  //
+  //    This check comes BEFORE the tenant-authenticated check on purpose. When
+  //    BOTH sessions exist, the tenant session is the one that can actually
+  //    serve the tenant route (the tenant pages present the tenant token), so
+  //    the tenant branch below wins and the superadmin keeps working in the
+  //    lab app they are also signed into. Only a visitor whose ONLY session is
+  //    a platform session is sent to the console.
+  if (isSuperadminAuthenticated && superadminUser && !isAuthenticated) {
+    return <Redirect to={PLATFORM_SESSION_TENANT_ROUTE_REDIRECT} />;
+  }
+
+  // 3. No authenticated identity — send them to the login page.
   if (!isAuthenticated || !user) {
     return <Redirect to={ANONYMOUS_REDIRECT} />;
   }
 
-  // 3. Authenticated, but this route is restricted and their role isn't listed.
+  // 4. Authenticated, but this route is restricted and their role isn't listed.
   if (roles && !roles.includes(user.role)) {
     return <Redirect to={ROLE_DENIED_REDIRECT} />;
   }

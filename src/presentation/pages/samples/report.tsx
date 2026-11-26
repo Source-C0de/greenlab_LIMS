@@ -21,7 +21,7 @@ import {
 } from "lucide-react";
 import { QrCode } from "@/presentation/components/shared/QrCode";
 import { APP_VERSION, DOC_CODE_NO, DOC_LAST_MODIFIED } from "@/shared/lib/app-meta";
-import { mockClients } from "@/infrastructure/mock/data";
+import { useClients } from "@/presentation/hooks/useClients";
 import { toast } from "sonner";
 import { buildAndDownloadPdf, type PdfSection } from "@/shared/lib/pdf-report";
 import {
@@ -86,6 +86,7 @@ export default function SampleReportPage() {
   const { language } = useAppContext();
   const isRtl = language === "ar";
   const sampleId = (params["*"] ?? "").replace(/\/$/, "");
+  const { clients } = useClients();
 
   // Re-read sample from the live store so the report reflects latest approvals.
   useSyncExternalStore(subscribe, getStoreSnapshot, getStoreSnapshot);
@@ -157,9 +158,9 @@ export default function SampleReportPage() {
   const qrUrl = `${typeof window !== "undefined" ? window.location.origin : ""}/samples/${sample?.id ?? ""}/report`;
 
   // Resolve the source client by matching the denormalized clientName on the
-  // sample against mockClients.nameEn. Used to populate the Customer Details
+  // sample against the client's name. Used to populate the Customer Details
   // block (contact person, phone, email, address).
-  const client = sample ? mockClients.find(c => c.nameEn === sample.clientName) : undefined;
+  const client = sample ? clients.find(c => c.nameEn === sample.clientName) : undefined;
 
   if (!sample) {
     return (

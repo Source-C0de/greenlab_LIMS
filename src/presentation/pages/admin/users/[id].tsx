@@ -48,6 +48,7 @@ export default function UserDetail() {
           username: userQuery.data.username,
           fullNameEn: userQuery.data.fullName,
           fullNameAr: userQuery.data.fullNameAr ?? "",
+          positionTitle: userQuery.data.positionTitle ?? "",
           role: userQuery.data.role as SaaSUser["role"],
           status: userQuery.data.status,
           lastLoginAt: userQuery.data.lastLoginAt ?? undefined,
@@ -180,7 +181,9 @@ export default function UserDetail() {
             {isRtl ? user.fullNameAr : user.fullNameEn}
           </h1>
           <p className="text-sm text-muted-foreground">
-            {user.email} · {roleLabel} · @{user.username}
+            {user.email} · {roleLabel}
+            {user.positionTitle ? ` · ${user.positionTitle}` : ""} · @
+            {user.username}
           </p>
         </div>
       </div>

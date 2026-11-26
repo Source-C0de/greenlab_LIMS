@@ -23,6 +23,8 @@ export interface User {
   readonly username: string;
   readonly fullNameEn: string;
   readonly fullNameAr: string;
+  /** Free-text job designation; null when the admin has not set one. */
+  readonly positionTitle?: string | null;
   readonly role: Role;
   readonly status: UserStatus;
   readonly lastLoginAt?: string;

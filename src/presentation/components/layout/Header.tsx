@@ -97,27 +97,28 @@ function ApiStatusBadge() {
 export function Header({ toggleSidebar }: HeaderProps) {
   const { theme, setTheme } = useTheme();
   const { language, setLanguage, currentRole } = useAppContext();
-  const { user, logout } = useAuth();
+  const { user, logout, superadminUser, superadminLogout } = useAuth();
   // The header only needs to *navigate*, never to read the current path.
   const [, setLocation] = useLocation();
 
   const isRtl = language === "ar";
 
+  // The account menu describes whichever identity is signed in. The TENANT
+  // identity is primary when both exist — it is the laboratory identity the
+  // account menu has always described.
+  const accountUser = user ?? superadminUser;
+
   /**
-   * Sign out and return to the login screen.
+   * Clear the sandbox permission mirrors.
    *
-   * Moved here from `Sidebar.tsx` — logout belongs with the other global
-   * actions (language, theme, notifications), all of which live in the
-   * header. The sandbox-key cleanup below is deliberate and must not be
-   * dropped: it stops the next user from inheriting the previous user's
-   * permission toggles.
-   *
-   * The menu keys come from `ALL_MENU_STORAGE_KEYS` so the cleanup cannot
-   * drift from the writers. It used to remove `glims_role_menu_matrix_v1`
-   * while the live key is `glims_role_menu_matrix_v2`, so the mirror
-   * survived logout and the next user on the same browser inherited it.
+   * Deliberately NOT dropped: it stops the next user from inheriting the
+   * previous user's permission toggles. The keys come from
+   * `ALL_MENU_STORAGE_KEYS` so the cleanup cannot drift from the writers. It
+   * used to remove `glims_role_menu_matrix_v1` while the live key is
+   * `glims_role_menu_matrix_v2`, so the mirror survived logout and the next
+   * user on the same browser inherited it.
    */
-  const handleLogout = async () => {
+  const clearSandboxPermissions = () => {
     try {
       window.localStorage.removeItem("glims_role_permissions_v1");
       for (const key of ALL_MENU_STORAGE_KEYS) {
@@ -126,12 +127,39 @@ export function Header({ toggleSidebar }: HeaderProps) {
     } catch {
       // ignore — localStorage may be unavailable
     }
+  };
+
+  /**
+   * Sign out of the **tenant** session and return to the tenant login.
+   *
+   * The sandbox-key cleanup lives here (and only here) so the platform
+   * sign-out does not wipe a lab user's permission mirrors — the two
+   * identities are independent.
+   */
+  const handleTenantLogout = async () => {
+    clearSandboxPermissions();
     await logout();
     setLocation("/login");
   };
 
+  /**
+   * Sign out of the **PLATFORM** session and return to the platform login.
+   *
+   * NOT `/login`: the superadmin authenticated at `/superadmin` and has no
+   * tenant credentials, so the tenant login screen is a dead end for them.
+   * The platform logout must land back on `/superadmin`.
+   *
+   * It calls `superadminLogout()`, NOT `logout()` — the two token families
+   * are separate, and signing out of the tenant session would leave the
+   * platform session intact (and vice versa).
+   */
+  const handlePlatformLogout = async () => {
+    await superadminLogout();
+    setLocation("/superadmin");
+  };
+
   return (
-    <header className="h-16 border-b bg-card flex items-center justify-between px-4 sticky top-0 z-30">
+    <header className="no-print h-16 border-b bg-card flex items-center justify-between px-4 sticky top-0 z-30">
       <div className="flex items-center gap-4 flex-1">
         <Button variant="ghost" size="icon" onClick={toggleSidebar} className="md:hidden">
           <Menu className="h-5 w-5" />
@@ -170,7 +198,14 @@ export function Header({ toggleSidebar }: HeaderProps) {
 
         <NotificationBell />
 
-        {user ? (
+        {/*
+          The account dropdown renders for EITHER identity.
+
+          A superadmin has `user === null` and `superadminUser !== null` — the
+          previous `user ? … : static circle` branch therefore gave them a dead
+          circle with no menu and, crucially, NO LOGOUT BUTTON.
+        */}
+        {accountUser ? (
           <DropdownMenu>
             {/* `asChild` so the avatar itself becomes the button — Radix
                 merges its trigger props onto it instead of nesting a
@@ -182,7 +217,7 @@ export function Header({ toggleSidebar }: HeaderProps) {
                 className="ms-2 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 aria-label={isRtl ? "قائمة الحساب" : "Account menu"}
               >
-                <RoleAvatar user={user} size="sm" showRole={false} />
+                <RoleAvatar user={accountUser} size="sm" showRole={false} />
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="w-56">
@@ -190,27 +225,65 @@ export function Header({ toggleSidebar }: HeaderProps) {
                   name + role logic stays in exactly one place rather than
                   being duplicated here. */}
               <DropdownMenuLabel className="font-normal">
-                <RoleAvatar user={user} showRole />
+                <RoleAvatar user={accountUser} showRole />
               </DropdownMenuLabel>
+
+              {/* A dual-session visitor also sees the platform identity. */}
+              {user && superadminUser && (
+                <>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuLabel className="font-normal">
+                    <RoleAvatar user={superadminUser} showRole />
+                  </DropdownMenuLabel>
+                </>
+              )}
+
               <DropdownMenuSeparator />
-              <DropdownMenuItem
-                onSelect={(e) => {
-                  // Radix closes the menu on select; prevent that so the
-                  // menu doesn't snap shut mid-redirect. The sign-out and
-                  // navigation to /login unmount this header anyway.
-                  e.preventDefault();
-                  void handleLogout();
-                }}
-                className="text-destructive focus:text-destructive"
-              >
-                <LogOut className="h-4 w-4" />
-                {isRtl ? "تسجيل الخروج" : "Logout"}
-              </DropdownMenuItem>
+
+              {/* The platform sign-out. Offered whenever a platform session
+                  exists — for a platform-only session it is the ONLY item,
+                  and for a dual session its label says which session it
+                  ends. */}
+              {superadminUser && (
+                <DropdownMenuItem
+                  onSelect={(e) => {
+                    // Radix closes the menu on select; prevent that so the
+                    // menu doesn't snap shut mid-redirect. The sign-out and
+                    // navigation unmount this header anyway.
+                    e.preventDefault();
+                    void handlePlatformLogout();
+                  }}
+                  className="text-destructive focus:text-destructive"
+                >
+                  <LogOut className="h-4 w-4" />
+                  {user
+                    ? isRtl
+                      ? "تسجيل الخروج من المنصة"
+                      : "Sign out of platform"
+                    : isRtl
+                      ? "تسجيل الخروج"
+                      : "Logout"}
+                </DropdownMenuItem>
+              )}
+
+              {/* The tenant sign-out. */}
+              {user && (
+                <DropdownMenuItem
+                  onSelect={(e) => {
+                    e.preventDefault();
+                    void handleTenantLogout();
+                  }}
+                  className="text-destructive focus:text-destructive"
+                >
+                  <LogOut className="h-4 w-4" />
+                  {isRtl ? "تسجيل الخروج" : "Logout"}
+                </DropdownMenuItem>
+              )}
             </DropdownMenuContent>
           </DropdownMenu>
         ) : (
-          // No session → no logout to offer. A plain role-initial circle,
-          // not a menu trigger.
+          // No session at all → no logout to offer. A plain role-initial
+          // circle, not a menu trigger.
           <div className="h-8 w-8 rounded-full bg-primary/10 border border-primary/20 flex items-center justify-center text-primary font-medium text-sm ms-2">
             {currentRole.charAt(0).toUpperCase()}
           </div>

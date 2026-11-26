@@ -53,6 +53,7 @@ function apiUserToRow(u: User): SaaSUser {
     username: u.username,
     fullNameEn: u.fullName,
     fullNameAr: u.fullNameAr ?? "",
+    positionTitle: u.positionTitle ?? "",
     // The backend's role is a SLUG, which may be a custom role
     // (ADR 0010). `SaaSUser.role` is the SPA's closed `Role` union, so
     // the cast is a widening — the slug is preserved on the row and the
@@ -85,6 +86,8 @@ interface FormState {
   username: string;
   fullNameEn: string;
   fullNameAr: string;
+  /** Free-text job designation — the same value is shown in EN and AR. */
+  positionTitle: string;
   /** A role SLUG — may be a custom role (ADR 0010). */
   role: UserRole;
   status: UserStatus;
@@ -95,6 +98,7 @@ const EMPTY_FORM: FormState = {
   username: "",
   fullNameEn: "",
   fullNameAr: "",
+  positionTitle: "",
   role: "analyst",
   status: "active",
 };
@@ -141,6 +145,26 @@ export default function UsersAdmin() {
   // ---------------------------------------------------------------------
   const api = isApiEnabled();
   const usersQuery = useUsers();
+
+  // ── The platform session ────────────────────────────────────────────────
+  //
+  // This page manages the LABORATORY user directory, and the backend serves
+  // it from `/api/v1/admin/users`. Those routes are guarded by
+  // `require_admin_or_superadmin` (writes) and
+  // `require_authenticated_or_superadmin` (reads)
+  // (`backend/app/domains/users/router_admin.py`), which accept EITHER
+  // token family — a tenant `access` token or a superadmin
+  // `superadmin_access` token.
+  //
+  // The page is behind `<ProtectedRoute platformOnly>` (`App.tsx:159`), so
+  // the platform console holds a SUPERADMIN token and normally no tenant
+  // token. It previously sent only the tenant token, so every request went
+  // out unauthenticated and this screen showed a "not available to a
+  // platform session" notice with the Add User button disabled.
+  //
+  // `usersApi.authToken()` now prefers the superadmin token (mirroring
+  // `rolesApi.ts`), and the backend accepts it — so the directory renders
+  // for the platform console and "Add User" works.
   const createMut = useCreateUser();
   const updateMut = useUpdateUser();
   const deleteMut = useDeleteUser();
@@ -214,6 +238,15 @@ export default function UsersAdmin() {
         header: t("Email", "البريد الإلكتروني"),
         render: (u: SaaSUser) => (
           <span className="text-sm text-muted-foreground">{u.email}</span>
+        ),
+      },
+      {
+        key: "positionTitle",
+        header: t("Position Title", "المسمى الوظيفي"),
+        render: (u: SaaSUser) => (
+          <span className="text-sm text-muted-foreground">
+            {u.positionTitle || "—"}
+          </span>
         ),
       },
       {
@@ -349,6 +382,7 @@ export default function UsersAdmin() {
       username: u.username,
       fullNameEn: u.fullNameEn,
       fullNameAr: u.fullNameAr,
+      positionTitle: u.positionTitle ?? "",
       // `SaaSUser.role` is the SPA's closed `Role` union; the form holds a
       // role SLUG, which may be a custom role (ADR 0010). The cast is a
       // widening, so it is safe in that direction.
@@ -379,6 +413,7 @@ export default function UsersAdmin() {
               username: form.username,
               fullName: form.fullNameEn,
               fullNameAr: form.fullNameAr || null,
+              positionTitle: form.positionTitle || null,
               role: form.role as UserRole,
               status: form.status,
             },
@@ -405,6 +440,7 @@ export default function UsersAdmin() {
                   username: form.username,
                   fullNameEn: form.fullNameEn,
                   fullNameAr: form.fullNameAr,
+                  positionTitle: form.positionTitle,
                   role: form.role as SaaSUser["role"],
                   status: form.status,
                 }
@@ -422,6 +458,7 @@ export default function UsersAdmin() {
             username: form.username,
             fullName: form.fullNameEn,
             fullNameAr: form.fullNameAr || null,
+            positionTitle: form.positionTitle || null,
             role: form.role as UserRole,
             isActive: true,
           },
@@ -450,6 +487,7 @@ export default function UsersAdmin() {
           username: form.username,
           fullNameEn: form.fullNameEn,
           fullNameAr: form.fullNameAr,
+          positionTitle: form.positionTitle,
           role: form.role as SaaSUser["role"],
           status: form.status,
           createdAt: new Date().toISOString(),
@@ -739,6 +777,19 @@ export default function UsersAdmin() {
                 value={form.username}
                 onChange={(e) =>
                   setForm((f) => ({ ...f, username: e.target.value }))
+                }
+              />
+            </Field>
+            <Field
+              id="positionTitle"
+              label={t("Position Title", "المسمى الوظيفي")}
+              isRtl={isRtl}
+            >
+              <Input
+                id="positionTitle"
+                value={form.positionTitle}
+                onChange={(e) =>
+                  setForm((f) => ({ ...f, positionTitle: e.target.value }))
                 }
               />
             </Field>

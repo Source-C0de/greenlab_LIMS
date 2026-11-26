@@ -17,6 +17,8 @@ export interface SaaSUser {
   username: string;
   fullNameEn: string;
   fullNameAr: string;
+  /** Free-text job designation — the same value is shown in EN and AR. */
+  positionTitle?: string;
   role: Role;
   status: UserStatus;
   lastLoginAt?: string;
@@ -30,6 +32,7 @@ export const mockUsers: SaaSUser[] = [
     username: "sarah.admin",
     fullNameEn: "Sarah Al-Otaibi",
     fullNameAr: "سارة العتيبي",
+    positionTitle: "Super Admin",
     role: "superadmin",
     status: "active",
     lastLoginAt: "2026-10-17T08:42:00Z",
@@ -41,6 +44,7 @@ export const mockUsers: SaaSUser[] = [
     username: "khaled.admin",
     fullNameEn: "Khaled Al-Harbi",
     fullNameAr: "خالد الحربي",
+    positionTitle: "IT Administrator",
     role: "admin",
     status: "active",
     lastLoginAt: "2026-10-18T07:15:00Z",
@@ -52,6 +56,7 @@ export const mockUsers: SaaSUser[] = [
     username: "mona.lab",
     fullNameEn: "Mona Al-Shamrani",
     fullNameAr: "منى الشمراني",
+    positionTitle: "Laboratory Manager",
     role: "lab_manager",
     status: "active",
     lastLoginAt: "2026-10-18T06:50:00Z",
@@ -63,6 +68,7 @@ export const mockUsers: SaaSUser[] = [
     username: "faisal.lab",
     fullNameEn: "Faisal Al-Qahtani",
     fullNameAr: "فيصل القحطاني",
+    positionTitle: "Senior Analyst",
     role: "analyst",
     status: "active",
     lastLoginAt: "2026-10-18T05:20:00Z",
@@ -74,6 +80,7 @@ export const mockUsers: SaaSUser[] = [
     username: "noura.acc",
     fullNameEn: "Noura Al-Mutairi",
     fullNameAr: "نورة المطيري",
+    positionTitle: "Financial Controller",
     role: "accountant",
     status: "active",
     lastLoginAt: "2026-10-17T16:05:00Z",
@@ -85,6 +92,7 @@ export const mockUsers: SaaSUser[] = [
     username: "abdulrahman.recep",
     fullNameEn: "Abdulrahman Al-Ghamdi",
     fullNameAr: "عبدالرحمن الغامدي",
+    positionTitle: "Front Desk Receptionist",
     role: "receptionist",
     status: "active",
     lastLoginAt: "2026-10-18T07:55:00Z",
@@ -96,6 +104,7 @@ export const mockUsers: SaaSUser[] = [
     username: "hana.client",
     fullNameEn: "Hana Al-Zahrani",
     fullNameAr: "هناء الزهراني",
+    positionTitle: "Client Representative",
     role: "client",
     status: "trial",
     lastLoginAt: "2026-10-15T13:30:00Z",
@@ -107,6 +116,7 @@ export const mockUsers: SaaSUser[] = [
     username: "majed.admin",
     fullNameEn: "Majed Al-Dosari",
     fullNameAr: "ماجد الدوسري",
+    positionTitle: "Quality Manager",
     role: "admin",
     status: "suspended",
     lastLoginAt: "2026-08-02T11:10:00Z",

@@ -20,11 +20,11 @@ import {
 import { StatusBadge } from "@/presentation/components/shared/StatusBadge";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import {
-  mockClients,
   mockSamples,
   deriveMarketingRows,
   type MarketingSampleRow,
 } from "@/infrastructure/mock/data";
+import { useClients } from "@/presentation/hooks/useClients";
 import { Download, FileSpreadsheet, ChevronLeft, ChevronRight } from "lucide-react";
 
 // ---------------------------------------------------------------------------
@@ -124,6 +124,7 @@ export default function MarketingReports() {
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
+  const { clients } = useClients();
 
   // Build dropdown option lists from the data itself.
   const statusOptions = useMemo(() => {
@@ -362,7 +363,7 @@ export default function MarketingReports() {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">{t.allClients}</SelectItem>
-                {mockClients.map((c) => (
+                {clients.map((c) => (
                   <SelectItem key={c.id} value={c.id}>
                     {isRtl ? c.nameAr : c.nameEn}
                   </SelectItem>

@@ -1,16 +1,36 @@
 /**
  * Quotation domain model.
  *
- * Mirrors `infrastructure/mock/data/quotations.ts`. The money arithmetic
- * (`computeTotals`) is EXTRACTED to `rules.ts` rather than reinvented — Phase 7
- * will test the rounding behaviour, which is a classic defect surface.
+ * This is THE model — the one declaration of a quotation's shape. It used
+ * to be duplicated in `infrastructure/mock/data/quotations.ts`, and the two
+ * copies had already drifted once (the domain mirror was missing the
+ * `reissued` status and the `draftNumber` field). The mock data module now
+ * re-exports these types, so there is exactly one definition and the two
+ * can never diverge again.
  *
- * NOTE: this is an *unwired* mirror. The live Quotation model today is the one
- * in `infrastructure/mock/data/quotations.ts`; nothing imports this file yet.
- * Keep it in sync when that model changes.
+ * The money arithmetic lives in `money.ts` — the canonical implementation,
+ * re-exported by `rules.ts` and by
+ * `infrastructure/domain-support/quotation-utils.ts`.
+ *
+ * THE THREE IDENTIFIERS. A quotation carries three, and conflating them is
+ * a real defect surface:
+ *
+ *   id           `QUO-YYYY-NNNN`   the ISSUED number — what the client sees
+ *   draftNumber  `QUO-YYYY-DNNNN`  the draft's own display number
+ *   draftId      `m8x2k3p-9fj2a1`  the internal uid — NEVER displayed
+ *
+ * Any surface that shows a quotation identifier MUST read `id ??
+ * draftNumber` — never `draftId`. The uid looks like a database id and is
+ * meaningless to a reader. `quotationNumber()` below is that rule, written
+ * down once.
  */
 
-export type QuotationStatus = "draft" | "issued" | "expired" | "superseded";
+export type QuotationStatus =
+  | "draft"
+  | "issued"
+  | "expired"
+  | "superseded"
+  | "reissued";
 
 export interface QuotationLineItem {
   /** Local uid. */
@@ -29,30 +49,53 @@ export interface QuotationLineItem {
   readonly quantity: number;
   /** Unit price in SAR. */
   readonly unitPrice: number;
-  /** quantity * unitPrice. Stored so the list view can sort/filter. */
+  /** quantity * unitPrice. Stored so list view can sort/filter. */
   readonly lineTotal: number;
 }
 
 export interface QuotationClientSnapshot {
   readonly nameEn: string;
   readonly nameAr?: string;
+  /** Client's own 15-digit ZATCA VAT registration number. */
   readonly vatNo?: string;
+  /** Full postal address line, shown in the quotation's client-info block. */
   readonly address?: string;
+  /** City, shown alongside the address. */
   readonly city?: string;
+  /** Mobile / contact number. Copied from the client's `contactPhone`. */
   readonly mobile?: string;
+  /** Building name or number (e.g. "Exit 7", "Savola Tower"). */
   readonly building?: string;
+  /** District / area / street (e.g. "Al Kharj Road"). */
   readonly area?: string;
+  /** Postal code (Saudi: 5 digits, e.g. "11432"). */
   readonly postalCode?: string;
+  /** Country name. Saudi clients: "Kingdom of Saudi Arabia". */
   readonly country?: string;
   readonly contactPerson?: string;
   readonly email?: string;
+  /** Office landline. Distinct from `mobile`. */
   readonly phone?: string;
 }
 
 export interface Quotation {
-  /** "QUO-YYYY-NNNN" once issued. Absent (or a uuid) for drafts. */
+  /**
+   * `QUO-YYYY-NNNN` — the ISSUED number, allocated by the server when the
+   * quotation is issued. Absent while the quotation is a draft.
+   */
   readonly id?: string;
-  /** Local draft id — the localStorage key. Drafts only. */
+  /**
+   * `QUO-YYYY-DNNNN` — the DRAFT's own display number.
+   *
+   * The `D` marker keeps a draft number from ever being mistaken for an
+   * issued quotation number. Exactly one of `id` and `draftNumber` is set
+   * at a time: issuing retires the draft number.
+   */
+  readonly draftNumber?: string;
+  /**
+   * The internal uid — the localStorage key in mock mode, the row's UUID in
+   * API mode. NEVER display it; read `id ?? draftNumber` instead.
+   */
   readonly draftId?: string;
 
   /** Live client id (may differ from the snapshot if the client was edited). */
@@ -67,7 +110,7 @@ export interface Quotation {
 
   readonly subtotal: number;
   readonly discountType: "percent" | "fixed";
-  /** 0..100 for percent; >= 0 for fixed (SAR). */
+  /** 0..100 for percent; >= 0 (SAR) for fixed. */
   readonly discountValue: number;
   readonly discountAmount: number;
   /** 0.15 per ZATCA. */
@@ -92,4 +135,18 @@ export interface Quotation {
   readonly createdBy: string;
   /** Id of the BDM responsible for approving it. */
   readonly approvedBy?: string;
+}
+
+/**
+ * The display identifier of a quotation.
+ *
+ * The ONE place the `id ?? draftNumber` rule is written down. Every surface
+ * that shows a quotation's number calls this rather than reaching for the
+ * fields directly — that is what stops the internal uid from leaking.
+ */
+export function quotationNumber(quotation: {
+  id?: string;
+  draftNumber?: string;
+}): string {
+  return quotation.id ?? quotation.draftNumber ?? "";
 }

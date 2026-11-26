@@ -1,68 +1,43 @@
 /**
  * Quotation domain rules.
  *
- * `computeTotals` is EXTRACTED verbatim from
- * `infrastructure/domain-support/quotation-utils.ts` — the logic is unchanged,
- * including the defensive `Number.isFinite` guard and the discount clamp.
- * Phase 7 turns this into the first real unit tests in the project.
- */
-import type { Quotation, QuotationLineItem } from "./model";
-
-export const VAT_RATE = 0.15;
-export const DEFAULT_VALIDITY_DAYS = 14;
-
-export interface QuotationTotals {
-  readonly subtotal: number;
-  readonly discountAmount: number;
-  /** Net after discount, pre-VAT. */
-  readonly net: number;
-  readonly vatAmount: number;
-  readonly total: number;
-}
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
-}
-
-function clampNumber(n: number, lo: number, hi: number): number {
-  if (!Number.isFinite(n)) return lo;
-  return Math.max(lo, Math.min(hi, n));
-}
-
-/**
- * subtotal → discount → VAT → total, each step rounded to 2dp so the stored
- * values match what the printout and PDF display.
+ * ## WHY THIS MODULE RE-EXPORTS RATHER THAN IMPLEMENTS
  *
- * Edge cases handled here (each one a real defect surface):
- *  - a non-finite `lineTotal` contributes 0 rather than NaN-poisoning subtotal
- *  - a discount can never exceed the subtotal
- *  - a negative or >100 percent discount is clamped rather than trusted
+ * There used to be TWO `computeTotals` implementations: this one and the
+ * one in `infrastructure/domain-support/quotation-utils.ts`. They agreed on
+ * the totals block but NOT on the per-line discount allocation — and the
+ * printed document uses the allocating version, because it renders the
+ * per-line rows beside the Totals block. With two implementations, the rows
+ * and the summary could disagree to the cent.
+ *
+ * There is now ONE implementation: `money.ts` — which lives in the DOMAIN
+ * layer, because these are business rules rather than adapter concerns.
+ * This module re-exports it, and so does `quotation-utils.ts`, so every
+ * existing import path keeps working and the three can never diverge.
+ *
+ * The backend mirrors the same algorithm — see `allocate_discounts` /
+ * `compute_totals` in `app/domains/quotations/service.py` — so the server's
+ * numbers and the printed document's numbers agree.
+ *
+ * `isExpired` and `canTransition` remain here: they are pure DOMAIN rules
+ * with no wire representation, so they have no counterpart in the
+ * infrastructure module.
  */
-export function computeTotals(
-  lineItems: readonly QuotationLineItem[],
-  discountType: "percent" | "fixed",
-  discountValue: number,
-  vatRate: number = VAT_RATE,
-): QuotationTotals {
-  const subtotal = round2(
-    lineItems.reduce(
-      (sum, li) => sum + (Number.isFinite(li.lineTotal) ? li.lineTotal : 0),
-      0,
-    ),
-  );
 
-  const rawDiscount =
-    discountType === "percent"
-      ? subtotal * (clampNumber(discountValue, 0, 100) / 100)
-      : clampNumber(discountValue, 0, Number.POSITIVE_INFINITY);
+import type { Quotation } from "./model";
 
-  const discountAmount = round2(Math.min(rawDiscount, subtotal));
-  const net = round2(subtotal - discountAmount);
-  const vatAmount = round2(net * vatRate);
-  const total = round2(net + vatAmount);
+export {
+  allocateDiscounts,
+  computeLineTotals,
+  computeTotals,
+  DEFAULT_VALIDITY_DAYS,
+  VAT_RATE,
+} from "./money";
 
-  return { subtotal, discountAmount, net, vatAmount, total };
-}
+export type {
+  QuotationLineTotals,
+  QuotationTotals,
+} from "./money";
 
 /** A quotation past its validity window is expired, whatever its stored status. */
 export function isExpired(
@@ -78,6 +53,9 @@ export function isExpired(
  *   draft → issued
  *   issued → expired | superseded
  *   expired → superseded
+ *
+ * `reissued` is a terminal status like `superseded` — nothing produces it
+ * yet (there is no reissue action), so it has no outgoing transition.
  */
 export function canTransition(
   from: Quotation["status"],
@@ -92,6 +70,7 @@ export function canTransition(
     case "expired":
       return to === "superseded";
     case "superseded":
+    case "reissued":
       return false;
   }
 }

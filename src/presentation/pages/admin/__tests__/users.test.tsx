@@ -110,6 +110,7 @@ const HOLDER_USER = {
   username: "holder",
   full_name: "Custom Role Holder",
   full_name_ar: null,
+  position_title: "Quality Reviewer",
   role: "qa_reviewer",
   is_active: true,
   status: "active",
@@ -155,6 +156,19 @@ function envelope(data: unknown) {
     data,
     meta: { request_id: "req-1" },
   };
+}
+
+/**
+ * Clear `localStorage`, if the environment has one.
+ *
+ * jsdom under Node v26 does not always provide `window.localStorage` — it
+ * is `undefined`, so `window.localStorage.clear()` throws a TypeError and
+ * takes every test in the file down with it. The tests here do not depend
+ * on stored state (the session is injected through the DI container), so
+ * skipping the clear when it is unavailable is safe.
+ */
+function clearStorage() {
+  window.localStorage?.clear();
 }
 
 function jsonResponse(body: unknown, status = 200): Response {
@@ -305,7 +319,7 @@ describe("Users page — role assignment", () => {
     // API MODE. The bug was an API-mode bug: the dropdown read the
     // localStorage registry, which has no api-mode branch.
     vi.stubEnv("VITE_USE_API", "true");
-    window.localStorage.clear();
+    clearStorage();
     calls = [];
     installFetchStub(calls);
     originalAuth = container.auth;
@@ -321,7 +335,7 @@ describe("Users page — role assignment", () => {
   afterEach(() => {
     (container as { auth: AuthSession }).auth = originalAuth;
     cleanup();
-    window.localStorage.clear();
+    clearStorage();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
@@ -417,5 +431,96 @@ describe("Users page — role assignment", () => {
     });
     // The raw slug must not be what the user sees.
     expect(screen.queryByText(/qa_reviewer/)).toBeNull();
+  });
+});
+
+describe("Users page — position title", () => {
+  let originalAuth: AuthSession;
+  let calls: FetchCall[];
+
+  beforeEach(() => {
+    vi.stubEnv("VITE_USE_API", "true");
+    clearStorage();
+    calls = [];
+    installFetchStub(calls);
+    originalAuth = container.auth;
+    (container as { auth: AuthSession }).auth = adminSession();
+  });
+
+  afterEach(() => {
+    (container as { auth: AuthSession }).auth = originalAuth;
+    cleanup();
+    clearStorage();
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+  });
+
+  it("renders a Position Title column header", async () => {
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText("Position Title")).toBeTruthy();
+    }, { timeout: 3000 });
+  });
+
+  it("shows the user's position title in the table", async () => {
+    renderPage();
+
+    await waitFor(() => {
+      expect(screen.getByText("Quality Reviewer")).toBeTruthy();
+    }, { timeout: 3000 });
+  });
+
+  it("shows the position title on the detail page", async () => {
+    renderDetailPage("U-HOLDER");
+
+    await waitFor(() => {
+      expect(screen.getByText(/Quality Reviewer/)).toBeTruthy();
+    }, { timeout: 3000 });
+  });
+
+  it("prefills the position title into the edit form", async () => {
+    renderPage();
+
+    await screen.findByText("holder@greenlab.com");
+    const editButtons = document.querySelectorAll(
+      'button[title="Edit"], button[title="تعديل"]',
+    );
+    await act(async () => {
+      fireEvent.click(editButtons[0]);
+    });
+
+    const input = await screen.findByLabelText(/position title|المسمى الوظيفي/i);
+    expect((input as HTMLInputElement).value).toBe("Quality Reviewer");
+  });
+
+  it("sends the position title in the PATCH body", async () => {
+    renderPage();
+
+    await screen.findByText("holder@greenlab.com");
+    const editButtons = document.querySelectorAll(
+      'button[title="Edit"], button[title="تعديل"]',
+    );
+    await act(async () => {
+      fireEvent.click(editButtons[0]);
+    });
+
+    const input = await screen.findByLabelText(/position title|المسمى الوظيفي/i);
+    await act(async () => {
+      fireEvent.change(input, { target: { value: "Lead Reviewer" } });
+    });
+
+    const save = await screen.findByRole("button", { name: /^save$|^حفظ$/i });
+    await act(async () => {
+      fireEvent.click(save);
+    });
+
+    await waitFor(() => {
+      const patch = calls.find((c) => c.method === "PATCH");
+      expect(patch).toBeTruthy();
+      expect((patch!.body as { positionTitle: string }).positionTitle).toBe(
+        "Lead Reviewer",
+      );
+    });
   });
 });

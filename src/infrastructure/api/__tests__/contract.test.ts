@@ -31,6 +31,21 @@ import {
   deleteClientRequestAttachment,
   listClientRequestStages,
 } from "@/infrastructure/api/clients/clientRequestsApi";
+import {
+  listClients,
+  getClient,
+  createClient,
+  updateClient,
+  deleteClient,
+} from "@/infrastructure/api/clients/clientsApi";
+import {
+  listQuotations,
+  getQuotation,
+  createQuotationDraft,
+  updateQuotation,
+  issueQuotation,
+  deleteQuotation,
+} from "@/infrastructure/api/clients/quotationsApi";
 
 /**
  * Contract test — asserts that **every endpoint path the frontend calls
@@ -147,6 +162,44 @@ const CLIENT_REQUEST_ROUTES = [
 ] as const;
 
 /**
+ * The client directory — the customer master.
+ *
+ * `app/domains/clients/router.py` — the customer-company CRUD plus the
+ * portal-user linking routes. These five routes back the customer pickers
+ * on the client-request, quotation and samples pages, which read them
+ * through `container.clients` rather than from a fixture.
+ */
+const CLIENT_ROUTES = [
+  "GET /api/v1/clients",
+  "POST /api/v1/clients",
+  "GET /api/v1/clients/{client_id}",
+  "PATCH /api/v1/clients/{client_id}",
+  "DELETE /api/v1/clients/{client_id}",
+] as const;
+
+/**
+ * `app/domains/quotations/router.py` — the pre-sale price quotes.
+ *
+ * Like the client requests, the quotation domain was **absent** from the
+ * backend when the SPA's quotation module was built: the whole feature ran
+ * on an in-memory array plus a localStorage draft store. The domain was
+ * built to close that gap, and this table is the tripwire against that
+ * drifting back.
+ *
+ * The `{quotation_id}` path parameter accepts EITHER the organised number
+ * (`QUO-2026-0001` issued / `QUO-2026-D0001` draft) OR the row's UUID —
+ * see `service.resolve_quotation`.
+ */
+const QUOTATION_ROUTES = [
+  "GET /api/v1/quotations",
+  "POST /api/v1/quotations",
+  "GET /api/v1/quotations/{quotation_id}",
+  "PATCH /api/v1/quotations/{quotation_id}",
+  "POST /api/v1/quotations/{quotation_id}/issue",
+  "DELETE /api/v1/quotations/{quotation_id}",
+] as const;
+
+/**
  * Every route the backend actually exposes.
  *
  * The two API surfaces are **siblings**: the tenant API is mounted at
@@ -160,6 +213,8 @@ const BACKEND_ROUTES: readonly string[] = [
   ...ADMIN_ROLE_ROUTES,
   ...TEST_CATALOGUE_ROUTES,
   ...CLIENT_REQUEST_ROUTES,
+  ...CLIENT_ROUTES,
+  ...QUOTATION_ROUTES,
 ];
 
 /**
@@ -478,5 +533,169 @@ describe("the client-requests client targets real backend routes", () => {
     const url = await requestedUrl(() => listClientRequestStages());
     expect(url).not.toBe("/api/v1/workflow-stages");
     expect(BACKEND_ROUTES).toContain(`GET ${url}`);
+  });
+});
+
+describe("the clients client targets real backend routes", () => {
+  /**
+   * The customer directory. The backend has exposed `/api/v1/clients` since
+   * the client domain landed, but the frontend served the customer pickers
+   * from an 8-row mock fixture — the real customer master was never read.
+   * These assertions are the tripwire against that drifting back.
+   */
+  async function requestedUrl(fn: () => Promise<unknown>): Promise<string> {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        calls.push(String(url));
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => "application/json" },
+          json: async () => ({
+            data: [],
+            meta: { pagination: { limit: 50, offset: 0, total: 0 } },
+          }),
+          text: async () => "",
+        } as unknown as Response;
+      }),
+    );
+    try {
+      await fn().catch(() => undefined);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(calls.length).toBeGreaterThan(0);
+    return calls[0].split("?")[0];
+  }
+
+  it("listClients hits GET /api/v1/clients", async () => {
+    const url = await requestedUrl(() => listClients());
+    expect(url).toBe("/api/v1/clients");
+    expect(BACKEND_ROUTES).toContain(`GET ${url}`);
+  });
+
+  it("getClient hits GET /api/v1/clients/{id}", async () => {
+    const url = await requestedUrl(() => getClient("c-1"));
+    expect(url).toBe("/api/v1/clients/c-1");
+    expect(BACKEND_ROUTES).toContain("GET /api/v1/clients/{client_id}");
+  });
+
+  it("createClient hits POST /api/v1/clients", async () => {
+    const url = await requestedUrl(() => createClient({ name: "Acme" }));
+    expect(url).toBe("/api/v1/clients");
+    expect(BACKEND_ROUTES).toContain(`POST ${url}`);
+  });
+
+  it("updateClient hits PATCH /api/v1/clients/{id}", async () => {
+    const url = await requestedUrl(() => updateClient("c-1", { name: "Acme" }));
+    expect(url).toBe("/api/v1/clients/c-1");
+    expect(BACKEND_ROUTES).toContain("PATCH /api/v1/clients/{client_id}");
+  });
+
+  it("deleteClient hits DELETE /api/v1/clients/{id}", async () => {
+    const url = await requestedUrl(() => deleteClient("c-1"));
+    expect(url).toBe("/api/v1/clients/c-1");
+    expect(BACKEND_ROUTES).toContain("DELETE /api/v1/clients/{client_id}");
+  });
+
+  it("does not address the clients routes under /api/superadmin", async () => {
+    // The two API surfaces are siblings, not nested. The clients routes are
+    // tenant-scoped — a client company is not a superadmin resource.
+    const url = await requestedUrl(() => listClients());
+    expect(url).not.toContain("/api/superadmin");
+  });
+});
+
+describe("the quotations client targets real backend routes", () => {
+  /**
+   * The quotation module ran entirely on mock data — an in-memory array plus
+   * a localStorage draft store — until the backend domain was built. Every
+   * one of these calls would have 404'd against the old backend. These
+   * assertions are the tripwire against that drifting back.
+   */
+  async function requestedUrl(fn: () => Promise<unknown>): Promise<string> {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        calls.push(String(url));
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => "application/json" },
+          json: async () => ({
+            data: [],
+            meta: { pagination: { limit: 50, offset: 0, total: 0 } },
+          }),
+          text: async () => "",
+        } as unknown as Response;
+      }),
+    );
+    try {
+      await fn().catch(() => undefined);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(calls.length).toBeGreaterThan(0);
+    return calls[0].split("?")[0];
+  }
+
+  it("listQuotations hits GET /api/v1/quotations", async () => {
+    const url = await requestedUrl(() => listQuotations());
+    expect(url).toBe("/api/v1/quotations");
+    expect(BACKEND_ROUTES).toContain(`GET ${url}`);
+  });
+
+  it("getQuotation hits GET /api/v1/quotations/{id}", async () => {
+    const url = await requestedUrl(() => getQuotation("QUO-2026-0001"));
+    expect(url).toBe("/api/v1/quotations/QUO-2026-0001");
+    expect(BACKEND_ROUTES).toContain("GET /api/v1/quotations/{quotation_id}");
+  });
+
+  it("createQuotationDraft hits POST /api/v1/quotations", async () => {
+    const url = await requestedUrl(() =>
+      createQuotationDraft({ client_id: "c-1", line_items: [] }),
+    );
+    expect(url).toBe("/api/v1/quotations");
+    expect(BACKEND_ROUTES).toContain(`POST ${url}`);
+  });
+
+  it("updateQuotation hits PATCH /api/v1/quotations/{id}", async () => {
+    const url = await requestedUrl(() =>
+      updateQuotation("QUO-2026-D0001", { subject: "Water testing" }),
+    );
+    expect(url).toBe("/api/v1/quotations/QUO-2026-D0001");
+    expect(BACKEND_ROUTES).toContain("PATCH /api/v1/quotations/{quotation_id}");
+  });
+
+  it("issueQuotation hits POST /api/v1/quotations/{id}/issue", async () => {
+    const url = await requestedUrl(() => issueQuotation("QUO-2026-D0001"));
+    expect(url).toBe("/api/v1/quotations/QUO-2026-D0001/issue");
+    expect(BACKEND_ROUTES).toContain(
+      "POST /api/v1/quotations/{quotation_id}/issue",
+    );
+  });
+
+  it("deleteQuotation hits DELETE /api/v1/quotations/{id}", async () => {
+    const url = await requestedUrl(() => deleteQuotation("QUO-2026-D0001"));
+    expect(url).toBe("/api/v1/quotations/QUO-2026-D0001");
+    expect(BACKEND_ROUTES).toContain("DELETE /api/v1/quotations/{quotation_id}");
+  });
+
+  it("addresses a quotation by its organised number, not by a uuid", async () => {
+    // The SPA shows `QUO-2026-D0001`, so that is what it sends. The uuid
+    // never crosses the wire.
+    const url = await requestedUrl(() => getQuotation("QUO-2026-D0001"));
+    expect(url).toContain("QUO-2026-D0001");
+    expect(url).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/i);
+  });
+
+  it("does not address the quotations routes under /api/superadmin", async () => {
+    // The two API surfaces are siblings, not nested. A quotation is a
+    // tenant-scoped resource.
+    const url = await requestedUrl(() => listQuotations());
+    expect(url).not.toContain("/api/superadmin");
   });
 });

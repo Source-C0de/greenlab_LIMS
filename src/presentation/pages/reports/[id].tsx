@@ -1,6 +1,7 @@
 import { useParams } from "wouter";
 import { useRef, useState } from "react";
-import { mockReports, mockSamples, mockClients } from "@/infrastructure/mock/data";
+import { mockReports, mockSamples } from "@/infrastructure/mock/data";
+import { useClients } from "@/presentation/hooks/useClients";
 import { Button } from "@/shared/ui/button";
 import { QrCode } from "@/presentation/components/shared/QrCode";
 import { Printer, Download, CheckCircle2, Loader2 } from "lucide-react";
@@ -47,11 +48,12 @@ export default function ReportDetail() {
   const reportId = params.id;
   const report = mockReports.find(r => r.id === reportId) || mockReports[0];
   const sample = mockSamples.find(s => s.id === report.sampleId) || mockSamples[0];
+  const { clients } = useClients();
 
   // Resolve the source client by matching the denormalized clientName on the
-  // report against mockClients.nameEn. Used to populate the Customer Details
+  // report against the client's name. Used to populate the Customer Details
   // block (contact person, phone, email, address).
-  const client = mockClients.find(c => c.nameEn === report.clientName);
+  const client = clients.find(c => c.nameEn === report.clientName);
 
   // Controlled radio state for "Status of Report". Default is derived from the
   // source report's status: Final → "New Report", Draft → "Re-issued Report".

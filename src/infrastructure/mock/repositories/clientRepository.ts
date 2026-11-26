@@ -21,7 +21,11 @@
  * copy-on-write store the way `sampleRepository.ts` does.
  */
 
-import type { ClientRepository, ClientQuery } from "@/domain/client/ports";
+import type {
+  ClientRepository,
+  ClientQuery,
+  ClientDraft,
+} from "@/domain/client/ports";
 import type { Result } from "@/domain/shared/result";
 import { Ok, Err, notFound } from "@/domain/shared/result";
 import { paginate } from "@/domain/shared/pagination";
@@ -89,7 +93,7 @@ function toClient(row: ClientFixture): Client {
 }
 
 /** The whole fixture, normalised to the domain model once at module load. */
-const clients: Client[] = (mockClients as unknown as ClientFixture[]).map(toClient);
+let store: Client[] = (mockClients as unknown as ClientFixture[]).map(toClient);
 
 /**
  * Free-text search across the fields a client picker would match on: id, both
@@ -112,7 +116,7 @@ function matchesSearch(client: Client, needle: string): boolean {
 
 export function filterClients(
   query: ClientQuery,
-  source: readonly Client[] = clients,
+  source: readonly Client[] = store,
 ): Client[] {
   const needle = query.search?.trim().toLowerCase() ?? "";
 
@@ -130,10 +134,31 @@ export const mockClientRepository: ClientRepository = {
   },
 
   async get(id: string): Promise<Result<Client>> {
-    const client = clients.find((c) => c.id === id);
+    const client = store.find((c) => c.id === id);
     if (!client) {
       return Err(notFound(`Client ${id} not found`));
     }
     return Ok(client);
+  },
+
+  async create(draft: ClientDraft): Promise<Result<Client>> {
+    // The fixture is a frozen module-level array; the mock store keeps its own
+    // copy so a created client shows up in the list without mutating the
+    // shared fixture (which other tests read).
+    const created: Client = {
+      id: `C${String(store.length + 1).padStart(3, "0")}`,
+      nameEn: draft.name,
+      nameAr: "",
+      sector: "Other",
+      vatNo: "",
+      email: draft.contactEmail ?? "",
+      phone: draft.contactPhone ?? "",
+      ...(draft.contactPhone ? { contactPhone: draft.contactPhone } : {}),
+      ...(draft.contactPerson ? { contactPerson: draft.contactPerson } : {}),
+      address: draft.address ?? "",
+      city: "",
+    };
+    store = [created, ...store];
+    return Ok(created);
   },
 };

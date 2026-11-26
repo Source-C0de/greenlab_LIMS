@@ -1,8 +1,16 @@
 /**
  * Quotation list page.
  *
- * Combines issued quotations (in mockQuotations) with locally-stored
- * drafts (via listDrafts()) into a single filterable table.
+ * Reads every quotation — issued and draft — through the
+ * `QuotationRepository` port, so the page behaves identically in mock mode
+ * and API mode.
+ *
+ * A DRAFT IS A SERVER RECORD. It used to be a localStorage entry merged
+ * with the issued array at render time; now the server holds both, so this
+ * page has one query and no merge step. The `isDraft` flag still drives
+ * the routing (a draft opens in the wizard, an issued one opens in the
+ * detail view) and the delete button, but it now derives from
+ * `status === "draft"`.
  */
 
 import { useEffect, useMemo, useState } from "react";
@@ -15,8 +23,10 @@ import { DataTable } from "@/presentation/components/shared/DataTable";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import { useAuth } from "@/presentation/providers/AuthContext";
 import { SAR } from "@/infrastructure/domain-support/quotation-utils";
-import { deleteDraft, listDrafts } from "@/infrastructure/domain-support/quotation-storage";
-import { mockQuotations, type Quotation, type QuotationStatus } from "@/infrastructure/mock/data";
+import { quotationNumber } from "@/domain/quotation/model";
+import type { Quotation, QuotationStatus } from "@/domain/quotation/model";
+import { container } from "@/infrastructure/di/container";
+import { useQuotations } from "@/presentation/hooks/quotations/useQuotations";
 import { CreateQuotationFromTeDialog } from "@/presentation/components/features/quotations/CreateQuotationFromTeDialog";
 import { toast } from "sonner";
 
@@ -25,6 +35,7 @@ const STATUS_LABELS: Record<QuotationStatus, { en: string; ar: string }> = {
   issued:     { en: "Issued",     ar: "صادر" },
   expired:    { en: "Expired",    ar: "منتهي" },
   superseded: { en: "Superseded", ar: "ملغى" },
+  reissued:   { en: "Reissued",   ar: "أُعيد إصداره" },
 };
 
 const STATUS_VARIANT: Record<QuotationStatus, "default" | "secondary" | "outline" | "destructive"> = {
@@ -32,6 +43,7 @@ const STATUS_VARIANT: Record<QuotationStatus, "default" | "secondary" | "outline
   issued: "default",
   expired: "destructive",
   superseded: "secondary",
+  reissued: "secondary",
 };
 
 const LABELS = {
@@ -44,7 +56,7 @@ const LABELS = {
   view:     { en: "View",                  ar: "عرض" } as const,
   edit:     { en: "Edit",                  ar: "تعديل" } as const,
   delete:   { en: "Delete",                ar: "حذف" } as const,
-  colId:    { en: "Reference",             ar: "الرقم المرجعي" } as const,
+  colId:    { en: "ID",                     ar: "المعرّف" } as const,
   colClient:{ en: "Client",                ar: "العميل" } as const,
   colItems: { en: "Items",                 ar: "العناصر" } as const,
   colTotal: { en: "Total",                 ar: "الإجمالي" } as const,
@@ -52,10 +64,16 @@ const LABELS = {
   colDate:  { en: "Issue date",            ar: "تاريخ الإصدار" } as const,
   colValid: { en: "Valid until",           ar: "صالح حتى" } as const,
   deleted:  { en: "Draft deleted.",        ar: "تم حذف المسودة." } as const,
+  deleteFailed: { en: "Could not delete the draft.",
+                  ar: "تعذّر حذف المسودة." } as const,
 };
 
 interface Row {
-  id: string;            // display id (QUO-... for issued, draft id for drafts)
+  /**
+   * The DISPLAY id — the organised number shown in the table.
+   * `QUO-YYYY-NNNN` for issued, `QUO-YYYY-DNNNN` for drafts.
+   */
+  id: string;
   raw: Quotation;        // source record
   isDraft: boolean;
 }
@@ -67,44 +85,45 @@ export default function QuotationsList() {
   const isRtl = language === "ar";
   const pick = <T extends { en: string; ar: string }>(l: T) => (isRtl ? l.ar : l.en);
 
-  const [refreshKey, setRefreshKey] = useState(0);
   const [statusFilter, setStatusFilter] = useState<QuotationStatus | "all">("all");
   const [isFromTeOpen, setIsFromTeOpen] = useState(false);
 
-  // Re-read drafts from localStorage on mount + after returning to this page.
-  useEffect(() => {
-    const onFocus = () => setRefreshKey((n) => n + 1);
-    window.addEventListener("focus", onFocus);
-    return () => window.removeEventListener("focus", onFocus);
-  }, []);
-
-  const rows = useMemo<Row[]>(() => {
-    const drafts = listDrafts().map<Row>((d) => ({
-      id: d.draftId ?? "(draft)",
-      raw: d,
-      isDraft: true,
-    }));
-    const issued = mockQuotations.map<Row>((q) => ({
-      id: q.id ?? "(issued)",
-      raw: q,
-      isDraft: false,
-    }));
-    // Newest first (updatedAt desc).
-    return [...issued, ...drafts].sort((a, b) =>
-      b.raw.updatedAt.localeCompare(a.raw.updatedAt),
-    );
-  }, [refreshKey]);
-
-  const filtered = useMemo(
-    () => (statusFilter === "all" ? rows : rows.filter((r) => r.raw.status === statusFilter)),
-    [rows, statusFilter],
+  // The status filter is a SERVER-side filter — the backend owns the
+  // `status` query param. In mock mode the adapter applies the same
+  // predicate in memory, so the two modes agree.
+  const { quotations, loading, error, reload } = useQuotations(
+    statusFilter === "all" ? {} : { status: statusFilter },
   );
 
-  const handleDelete = (r: Row) => {
+  // Re-read the list when the tab regains focus — a draft created in the
+  // wizard in another tab must show up here.
+  useEffect(() => {
+    const onFocus = () => void reload();
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
+  }, [reload]);
+
+  const rows = useMemo<Row[]>(
+    () =>
+      quotations.map((q) => ({
+        // `quotationNumber` is the ONE place the `id ?? draftNumber` rule is
+        // written down — the internal uid never reaches the screen.
+        id: quotationNumber(q),
+        raw: q,
+        isDraft: q.status === "draft",
+      })),
+    [quotations],
+  );
+
+  const handleDelete = async (r: Row) => {
     if (!r.isDraft) return;
-    if (r.raw.draftId) deleteDraft(r.raw.draftId);
+    const result = await container.quotations.remove(r.id);
+    if (!result.ok) {
+      toast.error(pick(LABELS.deleteFailed));
+      return;
+    }
     toast.success(pick(LABELS.deleted));
-    setRefreshKey((n) => n + 1);
+    await reload();
   };
 
   const columns = useMemo(
@@ -114,13 +133,13 @@ export default function QuotationsList() {
         header: pick(LABELS.colId),
         render: (r: Row) =>
           r.isDraft ? (
-            <Link href={`/quotations/new?draft=${r.raw.draftId}`}>
+            <Link href={`/quotations/new?draft=${encodeURIComponent(r.id)}`}>
               <span className="font-mono text-sm text-primary hover:underline">
-                {r.id.slice(0, 12)}…
+                {r.id}
               </span>
             </Link>
           ) : (
-            <Link href={`/quotations/${r.id}`}>
+            <Link href={`/quotations/${encodeURIComponent(r.id)}`}>
               <span className="font-mono text-sm font-semibold hover:underline">
                 {r.id}
               </span>
@@ -183,7 +202,7 @@ export default function QuotationsList() {
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => navigate(`/quotations/new?draft=${r.raw.draftId}`)}
+                onClick={() => navigate(`/quotations/new?draft=${encodeURIComponent(r.id)}`)}
                 aria-label={pick(LABELS.edit)}
                 title={pick(LABELS.edit)}
               >
@@ -193,7 +212,7 @@ export default function QuotationsList() {
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => navigate(`/quotations/${r.id}`)}
+                onClick={() => navigate(`/quotations/${encodeURIComponent(r.id)}`)}
                 aria-label={pick(LABELS.view)}
                 title={pick(LABELS.view)}
               >
@@ -204,7 +223,7 @@ export default function QuotationsList() {
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => handleDelete(r)}
+                onClick={() => void handleDelete(r)}
                 aria-label={pick(LABELS.delete)}
                 title={pick(LABELS.delete)}
               >
@@ -216,7 +235,7 @@ export default function QuotationsList() {
       },
     ],
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [isRtl, user?.username, navigate, refreshKey],
+    [isRtl, user?.username, navigate, rows],
   );
 
   return (
@@ -247,7 +266,7 @@ export default function QuotationsList() {
       </div>
 
       <div className="flex flex-wrap gap-2">
-        {(["all", "draft", "issued", "expired", "superseded"] as const).map((s) => (
+        {(["all", "draft", "issued", "expired", "superseded", "reissued"] as const).map((s) => (
           <Button
             key={s}
             size="sm"
@@ -259,7 +278,22 @@ export default function QuotationsList() {
         ))}
       </div>
 
-      {filtered.length === 0 ? (
+      {error ? (
+        <Card>
+          <CardContent className="p-12 text-center">
+            <FileText className="h-12 w-12 mx-auto mb-4 text-destructive" />
+            <p className="text-muted-foreground">{error}</p>
+          </CardContent>
+        </Card>
+      ) : loading && rows.length === 0 ? (
+        <Card>
+          <CardContent className="p-12 text-center">
+            <p className="text-muted-foreground">
+              {isRtl ? "جارٍ التحميل…" : "Loading…"}
+            </p>
+          </CardContent>
+        </Card>
+      ) : rows.length === 0 ? (
         <Card>
           <CardContent className="p-12 text-center">
             <FileText className="h-12 w-12 mx-auto mb-4 text-muted-foreground" />
@@ -272,14 +306,14 @@ export default function QuotationsList() {
         </Card>
       ) : (
         <DataTable<Row>
-          data={filtered}
+          data={rows}
           columns={columns}
           searchKey="id"
-          searchPlaceholder={isRtl ? "البحث بالرقم المرجعي…" : "Search by reference…"}
+          searchPlaceholder={isRtl ? "البحث بالمعرّف…" : "Search by ID…"}
           onRowClick={(r) =>
             r.isDraft
-              ? navigate(`/quotations/new?draft=${r.raw.draftId}`)
-              : navigate(`/quotations/${r.id}`)
+              ? navigate(`/quotations/new?draft=${encodeURIComponent(r.id)}`)
+              : navigate(`/quotations/${encodeURIComponent(r.id)}`)
           }
         />
       )}

@@ -11,14 +11,31 @@
  * The document is paginated DYNAMICALLY. The body is a list of measurable
  * sections; after layout we measure each one and assign it to a page. A
  * section that does not fit in the remaining space moves WHOLE to the next
- * page — it is never cut in half. The masthead appears on the first page
- * only; the footer (accreditation line + "Page N of M") appears on every
- * page, so no sheet is left without the lab's details.
+ * page — it is never cut in half. Three sections are the exception: the
+ * line-items table, the terms clauses and the client-requirements lines.
+ * Their ROWS are measured individually, so a long block breaks across
+ * sheets and its chrome (the table's column header, the terms heading, the
+ * requirements heading band) repeats on each continuation sheet — which
+ * also means the space left at the bottom of a page is used rather than
+ * wasted.
+ *
+ * The masthead (the GreenLab logo lockup) and the footer (accreditation line
+ * + "Page N of M") appear on EVERY page, so no sheet is left without the
+ * lab's identity or contact details.
  *
  * Each page is wrapped in a `data-pdf-page` element, so the PDF builder
  * gives it exactly one A4 sheet. Because the SAME wrappers drive the screen
  * preview, the browser print and the PDF capture, the three are identical by
  * construction.
+ *
+ * A page wrapper is EXACTLY one A4 sheet tall (297mm) and the footer is
+ * pinned to its bottom edge. That fixed height is what makes the browser's
+ * own print pagination land one wrapper per sheet: the document's flow is
+ * N × 297mm, so the browser's sheet boundaries coincide with the paginator's
+ * page boundaries. When the wrapper was only as tall as its content, the two
+ * disagreed — a wrapper straddled a sheet edge, the browser fragmented it and
+ * DROPPED the overflowing part, so the footer and the tail of the terms
+ * table never reached the paper and the page after it was lost with it.
  *
  * The customer and quotation blocks are `table-fixed` tables with a fixed
  * label column, so both value columns start at the same offset — that is what
@@ -37,6 +54,7 @@
 import {
   forwardRef,
   useEffect,
+  useImperativeHandle,
   useLayoutEffect,
   useRef,
   useState,
@@ -60,7 +78,9 @@ import {
   DEFAULT_VALIDITY_DAYS,
   QUOTATION_TERM_CLAUSES,
 } from "@/infrastructure/domain-support/quotation-utils";
-import type { Quotation } from "@/infrastructure/mock/data/quotations";
+import type { QuotationTermClause } from "@/infrastructure/domain-support/quotation-utils";
+import type { Quotation, QuotationLineItem } from "@/domain/quotation/model";
+import { quotationNumber } from "@/domain/quotation/model";
 import { mockBdms } from "@/infrastructure/mock/data";
 import type { PdfSection } from "@/shared/lib/pdf-report";
 
@@ -81,6 +101,22 @@ interface QuotationPreviewProps {
 }
 
 type Label = { en: string; ar: string };
+
+/**
+ * The quotation's lifecycle status, in both languages.
+ *
+ * The printed document shows BOTH regardless of the app's language toggle —
+ * the same rule the static labels follow. The wording matches the list
+ * page's badges so a status reads identically in the table and on the
+ * document.
+ */
+const STATUS_LABELS: Record<string, Label> = {
+  draft:      { en: "Draft",      ar: "مسودة" },
+  issued:     { en: "Issued",     ar: "صادر" },
+  expired:    { en: "Expired",    ar: "منتهي" },
+  superseded: { en: "Superseded", ar: "ملغى" },
+  reissued:   { en: "Reissued",   ar: "أُعيد إصداره" },
+};
 
 /**
  * Collect the document's page sections for the PDF builder.
@@ -129,6 +165,7 @@ const LABELS = {
   vatRef:            { en: "VAT Ref.",                  ar: "الرقم الضريبي للعميل" } as Label,
   quotationNo:       { en: "Quot. No.",                 ar: "رقم عرض السعر" } as Label,
   quotationDate:     { en: "Quot. date",                ar: "تاريخ عرض السعر" } as Label,
+  status:            { en: "Status",                    ar: "الحالة" } as Label,
   paymentTerms:      { en: "Payment terms",             ar: "شروط الدفع" } as Label,
   validity:          { en: "Validity",                  ar: "مدة الصلاحية" } as Label,
   vatNo:             { en: "VAT No.",                   ar: "الرقم الضريبي" } as Label,
@@ -190,6 +227,26 @@ const LABELS = {
 const A4_HEIGHT_PX = 1122;
 
 /**
+ * A4's width in CSS px (210mm at 96dpi).
+ *
+ * Used to cap the measuring pass at the paper's width, so the probe is
+ * laid out at exactly the width a printed page will be.
+ */
+const A4_WIDTH_PX = 794;
+
+/**
+ * The slack kept between a page's content and the bottom of the sheet.
+ *
+ * The browser's own print pagination re-lays the document out and breaks it
+ * into sheets, and its usable sheet height is a little under the nominal A4
+ * height. A page whose content lands within a pixel or two of the sheet
+ * edge gets fragmented, and the fragment that does not fit is dropped — the
+ * text never reaches the paper. A small margin keeps the two paginators in
+ * agreement.
+ */
+const PAGE_SAFETY_PX = 12;
+
+/**
  * The body sections, in document order. The key is what identifies a section
  * in the page assignment and in the DOM (`data-section-key`).
  */
@@ -211,6 +268,42 @@ interface PageAssignment {
   sections: SectionKey[];
   /** True when a single section was too tall for one page on its own. */
   oversized: boolean;
+  /**
+   * The row slice each SPLITTABLE section contributes to THIS page.
+   *
+   * A missing key means "the whole section" — the common case, when the
+   * section fits on one sheet. When a section is long enough to span sheets,
+   * each page that carries part of it holds a `from`/`to` row range and
+   * renders the section's chrome again (the items table's `<thead>`, the
+   * terms heading, the requirements heading band), so the continuation
+   * sheet's rows still have their labels.
+   *
+   * Keyed by section, so one page may hold part of the items table AND part
+   * of the terms table.
+   */
+  rowRanges?: Partial<Record<SectionKey, { from: number; to: number }>>;
+}
+
+/**
+ * How many of the given row heights fit into `room`, and how tall they are
+ * together.
+ *
+ * The rows are measured one by one, and the split point is the last row
+ * whose cumulative height still fits. A row is never cut in half.
+ */
+function fitRows(
+  rows: number[],
+  room: number,
+): { count: number; height: number } {
+  let height = 0;
+  let count = 0;
+  for (const row of rows) {
+    const next = height + row;
+    if (next > room) break;
+    height = next;
+    count += 1;
+  }
+  return { count, height };
 }
 
 /**
@@ -221,23 +314,124 @@ interface PageAssignment {
  * is never split — it gets a page to itself and that page is flagged
  * `oversized`, so the PDF builder scales it down to fit instead of cutting it.
  *
- * @param heights   Each section's measured height, gap included.
- * @param contentPx The room the sections have on a page, in CSS px.
- * @param headerPx  The masthead's height — it eats into the FIRST page only.
+ * Three sections MAY split: the line-items table, the terms clauses and the
+ * client-requirements lines. A priced quotation with 40 tests must not be
+ * shrunk to unreadable or pushed onto a page of its own, and a page with a
+ * few centimetres left must not waste them. Their rows are measured
+ * individually, so each block breaks BETWEEN rows and each continuation
+ * sheet repeats the block's chrome (the table's `<thead>`, the terms
+ * heading, the requirements heading band).
+ *
+ * @param heights     Each section's measured height, gap included.
+ * @param contentPx   The room the sections have on a page, in CSS px.
+ * @param headerPx    The masthead's height — it eats into EVERY page, because
+ *                    the masthead repeats on every sheet.
+ * @param rowHeights  Each splittable section's row heights, keyed by section.
+ *                    A section with no rows is measured as a whole like any
+ *                    other.
+ * @param chrome      Each splittable section's NON-row height — its heading
+ *                    and any repeated chrome. Every sheet that carries part
+ *                    of the block pays this cost again, because the chrome
+ *                    is repeated there.
  */
 function assignPages(
   heights: Record<SectionKey, number>,
   contentPx: number,
   headerPx: number,
+  rowHeights: Partial<Record<SectionKey, number[]>>,
+  chrome: Partial<Record<SectionKey, number>>,
 ): PageAssignment[] {
   const pages: PageAssignment[] = [];
   let current: PageAssignment = { sections: [], oversized: false };
   let used = 0;
 
+  // EVERY page carries the masthead, so every page has the same reduced
+  // budget for the body.
+  const budget = contentPx - headerPx;
+
+  /** Close the page in progress and start a fresh one. */
+  const startFreshPage = () => {
+    pages.push(current);
+    current = { sections: [], oversized: false };
+    used = 0;
+  };
+
   for (const key of SECTION_KEYS) {
     const h = heights[key] ?? 0;
-    // Page 1 carries the masthead, so it has less room for the body.
-    const budget = pages.length === 0 ? contentPx - headerPx : contentPx;
+    const rows = rowHeights[key] ?? [];
+    const blockChrome = chrome[key] ?? 0;
+
+    /*
+      A section that may SPLIT.
+
+      When it does not fit in the room that is left on the current page, the
+      rows that DO fit stay here and the rest moves on — with the section's
+      chrome repeated on the next sheet. This is true whether the section
+      starts a page or follows other sections.
+
+      The room available for ROWS is what is left of the page's budget after
+      the sections already on it AND after the section's own chrome. The
+      chrome is paid again on the continuation sheet, because it is repeated
+      there.
+    */
+    if (rows.length > 0) {
+      // The whole block fits on the current page — no split needed.
+      if (used + h <= budget) {
+        current.sections.push(key);
+        used += h;
+        continue;
+      }
+
+      /*
+        The block has to be split. Rows are placed page by page until every
+        one of them has a home:
+
+          - the FIRST page gets whatever fits in the room left after the
+            sections already on it;
+          - each continuation page gets a full page's worth.
+
+        `placed` is the index of the first row that has not been placed yet,
+        so the loop always moves forward and no row is ever dropped.
+      */
+      let placed = 0;
+      let room = budget - used - blockChrome;
+
+      while (placed < rows.length) {
+        const remaining = rows.slice(placed);
+        const fitted = fitRows(remaining, room);
+
+        // Not even one row fits — the sheet is full. Move to a fresh page
+        // and try again with the full budget.
+        if (fitted.count === 0) {
+          if (current.sections.length === 0) {
+            // Even a whole empty page cannot hold a single row — take the
+            // block whole and let the PDF builder scale it down.
+            current.sections.push(key);
+            current.oversized = true;
+            used = h;
+            placed = rows.length;
+            break;
+          }
+          startFreshPage();
+          room = budget - blockChrome;
+          continue;
+        }
+
+        current.sections.push(key);
+        current.rowRanges = {
+          ...current.rowRanges,
+          [key]: { from: placed, to: placed + fitted.count },
+        };
+        used += blockChrome + fitted.height;
+        placed += fitted.count;
+
+        if (placed < rows.length) {
+          startFreshPage();
+          room = budget - blockChrome;
+        }
+      }
+      continue;
+    }
 
     if (current.sections.length === 0) {
       // First section on a fresh page — it goes here regardless of its height.
@@ -251,9 +445,10 @@ function assignPages(
       current.sections.push(key);
       used += h;
     } else {
-      pages.push(current);
+      startFreshPage();
       // The next section starts a fresh page, which has the FULL budget.
-      current = { sections: [key], oversized: h > contentPx };
+      current.sections.push(key);
+      current.oversized = h > budget;
       used = h;
     }
   }
@@ -268,11 +463,29 @@ function sameAssignment(
   b: PageAssignment[],
 ): boolean {
   if (a.length !== b.length) return false;
-  return a.every((page, i) =>
-    page.sections.length === b[i].sections.length &&
-    page.sections.every((key, j) => key === b[i].sections[j]) &&
-    page.oversized === b[i].oversized,
-  );
+  return a.every((page, i) => {
+    const other = b[i];
+    if (
+      page.sections.length !== other.sections.length ||
+      !page.sections.every((key, j) => key === other.sections[j]) ||
+      page.oversized !== other.oversized
+    ) {
+      return false;
+    }
+    // The row splits must be compared too — otherwise a change in where a
+    // block breaks would not register as a change, and the effect would
+    // settle on a stale split.
+    const aRanges = page.rowRanges ?? {};
+    const bRanges = other.rowRanges ?? {};
+    const keys = new Set([...Object.keys(aRanges), ...Object.keys(bRanges)]);
+    for (const key of keys) {
+      const a = aRanges[key as SectionKey];
+      const b = bRanges[key as SectionKey];
+      if (a === undefined || b === undefined) return false;
+      if (a.from !== b.from || a.to !== b.to) return false;
+    }
+    return true;
+  });
 }
 
 export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps>(
@@ -320,8 +533,54 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
 
     const vatPctLabel = `${Math.round(quotation.vatRate * 100)}%`;
 
+    /**
+     * The line items that belong on THIS page.
+     *
+     * When the table spans sheets, the paginator hands each page a
+     * `{ from, to }` row range; the page renders only those rows, and the
+     * table's `<thead>` is rendered again so the continuation sheet's rows
+     * still carry their column labels.
+     *
+     * The ABSOLUTE index is kept alongside each item, because the row
+     * number, the per-line totals and the alternating bookkeeping all refer
+     * to the item's position in the whole quotation — not in this page's
+     * slice of it.
+     */
+    const visibleItems = (
+      rowRange?: { from: number; to: number },
+    ): Array<{ li: QuotationLineItem; index: number }> => {
+      const all = quotation.lineItems;
+      const from = rowRange?.from ?? 0;
+      const to = rowRange?.to ?? all.length;
+      return all
+        .slice(from, to)
+        .map((li, offset) => ({ li, index: from + offset }));
+    };
+
+    /**
+     * The terms clauses that land on this page.
+     *
+     * The clause's NUMBER is its position in the whole list, not in this
+     * page's slice — clause 4 stays "4." when it moves to the next sheet.
+     */
+    const visibleClauses = (
+      rowRange?: { from: number; to: number },
+    ): Array<{ clause: QuotationTermClause; number: number }> => {
+      const all = QUOTATION_TERM_CLAUSES;
+      const from = rowRange?.from ?? 0;
+      const to = rowRange?.to ?? all.length;
+      return all
+        .slice(from, to)
+        .map((clause, offset) => ({ clause, number: from + offset + 1 }));
+    };
+
     const client = quotation.clientSnapshot;
-    const reference = quotation.id ?? quotation.draftId ?? "";
+    // The document shows the organised number — the issued number, or the
+    // draft's own number while it is still a draft. `quotationNumber` is the
+    // ONE place that rule is written down, so the internal uid can never
+    // reach the printout.
+    const reference = quotationNumber(quotation);
+    const statusLabel = STATUS_LABELS[quotation.status];
 
     // Payment terms fall back to the module default when the BDM hasn't
     // overridden them on the save step.
@@ -358,9 +617,59 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
      * heights; the real pages are then rendered from the assignment.
      * ------------------------------------------------------------------- */
     const measureRef = useRef<HTMLDivElement>(null);
+    /**
+     * The printable wrapper's own element.
+     *
+     * The forwarded `ref` may be a callback, so it cannot be read from. The
+     * paginator needs the wrapper's WIDTH to lay the measuring pass out at
+     * the same width the real pages will be, so the element is kept here as
+     * well and the forwarded ref is published from it.
+     */
+    const wrapperRef = useRef<HTMLDivElement>(null);
+    useImperativeHandle(ref, () => wrapperRef.current as HTMLDivElement);
     const [pages, setPages] = useState<PageAssignment[]>(() =>
-      assignPages({} as Record<SectionKey, number>, A4_HEIGHT_PX, 0),
+      assignPages({} as Record<SectionKey, number>, A4_HEIGHT_PX, 0, {}, {}),
     );
+
+    /**
+     * The width the pages are laid out at: the printable wrapper's width,
+     * capped at A4's 210mm.
+     *
+     * The measurement pass is laid out at this width so its row heights are
+     * the ones the real pages will render at. Without the cap, a narrow
+     * window would measure at the narrow width while the page printed at
+     * 210mm — the rows would wrap taller than measured and the paginator
+     * would over-fill the sheet.
+     */
+    const [measureWidth, setMeasureWidth] = useState<string>(
+      `${A4_WIDTH_PX}px`,
+    );
+
+    /**
+     * Are the web fonts ready?
+     *
+     * The measurement MUST NOT run before the fonts are in. A row is measured
+     * with `offsetHeight`, and the fallback font is narrower than Inter: the
+     * description column wraps to three lines instead of four, so the row
+     * measures ~15px short. The paginator then budgeted a page for rows that
+     * turned out to be taller, and the last row of a sheet ran down over the
+     * footer — the text and the page number landed on top of each other.
+     *
+     * `document.fonts.ready` resolves once the fonts the document actually
+     * uses have loaded. The measurement waits for it, and runs again when it
+     * resolves, so the split points are computed against the real metrics.
+     */
+    const [fontsReady, setFontsReady] = useState(false);
+    useEffect(() => {
+      let cancelled = false;
+      // `document.fonts.ready` is a promise; `then` on it is the whole gate.
+      void document.fonts.ready.then(() => {
+        if (!cancelled) setFontsReady(true);
+      });
+      return () => {
+        cancelled = true;
+      };
+    }, []);
 
     /**
      * Measure the sections and recompute the page assignment.
@@ -372,6 +681,36 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
     useLayoutEffect(() => {
       const host = measureRef.current;
       if (!host) return;
+
+      /*
+        No measurement until the fonts are in — see `fontsReady`. Measuring
+        against the fallback font produces row heights that are ~15px short,
+        and the paginator over-fills every sheet.
+      */
+      if (!fontsReady) return;
+
+      /*
+        The probe must be laid out at the width the REAL pages will be.
+
+        A real page is `.print-a4-page` — `width: 210mm` with
+        `max-width: 100%` — so its width is the printable wrapper's width
+        capped at 210mm. The probe is set to the same value, so a measured
+        row height IS the height that row will render at. (Measuring at a
+        fixed 210mm while the page renders narrower is what made the
+        paginator over-fill a sheet in a narrow window: the rows wrapped
+        taller than measured and the sheet overflowed the paper.)
+
+        The width is read from the wrapper, not the window, so the app's
+        own layout — sidebar, padding, `max-w-*` — is accounted for.
+      */
+      const wrapper = wrapperRef.current;
+      if (wrapper) {
+        const avail = wrapper.getBoundingClientRect().width;
+        const width = Math.min(avail, A4_WIDTH_PX);
+        if (width > 0) {
+          setMeasureWidth(`${Math.round(width)}px`);
+        }
+      }
 
       // The measuring copy holds the same editable controls as the real
       // document, so it must be out of the tab order and the accessibility
@@ -404,9 +743,30 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
           continue;
         }
         const next = els[i + 1];
-        const h = next
-          ? next.getBoundingClientRect().top - el.getBoundingClientRect().top
-          : el.offsetHeight;
+        let h: number;
+        if (next) {
+          h =
+            next.getBoundingClientRect().top - el.getBoundingClientRect().top;
+        } else {
+          /*
+            The LAST section is measured to the body's own bottom edge, not
+            to its own `offsetHeight`.
+
+            `space-y-5` puts the gap between two sections as a margin on the
+            second one, so the last section's own height excludes the gap
+            that precedes it — that gap would go uncounted and the paginator
+            would over-fill every page by one gap. Measuring to the body's
+            bottom edge includes it.
+
+            The body's bottom padding is subtracted back off, because it is
+            already accounted for in the page budget (it is read from the
+            body element below).
+          */
+          const bodyBottom =
+            host.querySelector<HTMLElement>("[data-measure-body]")!.getBoundingClientRect()
+              .bottom;
+          h = bodyBottom - el.getBoundingClientRect().top;
+        }
         heights[SECTION_KEYS[i]] = h;
       }
 
@@ -418,9 +778,10 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
             − the footer's real height (read off the footer probe)
             = the room the sections get.
 
-        The masthead is subtracted from the FIRST page only, and its height
-        is read off the masthead probe — so a taller logo or a wider footer
-        string both move the pages correctly without a code change.
+        The masthead is subtracted from EVERY page — it repeats on every
+        sheet — and its height is read off the masthead probe — so a taller
+        logo or a wider footer string both move the pages correctly without a
+        code change.
       */
       const bodyEl = host.querySelector<HTMLElement>("[data-measure-body]")!;
       const footerEl = host.querySelector<HTMLElement>("[data-measure-footer]")!;
@@ -433,9 +794,107 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
       const footerH = footerEl.offsetHeight;
       const headerH = headerEl.offsetHeight;
 
-      const contentPx = Math.max(200, A4_HEIGHT_PX - bodyPad - footerH);
+      /*
+        The page budget, with a safety margin.
 
-      const next = assignPages(heights, contentPx, headerH);
+        The browser's print pagination does not use the DOM's arithmetic — it
+        re-lays the document out itself and breaks it into sheets, and its
+        usable sheet height is a little under the nominal A4 height (the
+        paper is 297mm = 1122.56px, and the paginator keeps a sliver back).
+        A page whose content lands within a few pixels of the sheet edge is
+        therefore fragmented by the browser, and the fragment that does not
+        fit is DROPPED — the text simply never reaches the paper.
+
+        The margin keeps every page a few pixels clear of the edge, so the
+        browser's own pagination agrees with the assignment and nothing is
+        lost.
+      */
+      const contentPx = Math.max(
+        200,
+        A4_HEIGHT_PX - bodyPad - footerH - PAGE_SAFETY_PX,
+      );
+
+      /*
+        Three sections may SPLIT, so their rows are measured individually:
+
+          - the line-items table — its rows and the `<thead>` with the column
+            labels;
+          - the terms clauses — its rows and the section heading;
+          - the client-requirements lines — the ruled lines and the heading
+            band.
+
+        For each of them:
+
+          - `rows` is each row's own height, so the paginator can find the
+            last row that still fits on a sheet;
+          - `chrome` is the part of the block that is NOT a row. Every sheet
+            that carries part of the block pays this again, because the
+            chrome is repeated on each continuation sheet.
+
+        All of it is read off the real DOM, so a change to the row padding or
+        the header's text moves the split point correctly.
+      */
+      const itemRowEls = Array.from(
+        host.querySelectorAll<HTMLElement>("[data-item-row]"),
+      );
+      const termRowEls = Array.from(
+        host.querySelectorAll<HTMLElement>("[data-term-row]"),
+      );
+      const requirementRowEls = Array.from(
+        host.querySelectorAll<HTMLElement>("[data-requirement-row]"),
+      );
+      // A row's height is read from its CELL, not from the `<tr>`. A table
+      // row's own `offsetHeight` is unreliable — the row box is sized by its
+      // cells, and the row element can report a smaller figure than the
+      // space the cells actually occupy. Measuring the cell gives the real
+      // rendered height, so a sheet is never over-filled.
+      const itemRows = itemRowEls.map((el) => {
+        const cell = el.querySelector<HTMLElement>("td");
+        return (cell ?? el).offsetHeight;
+      });
+      const termRows = termRowEls.map((el) => {
+        const cell = el.querySelector<HTMLElement>("td");
+        return (cell ?? el).offsetHeight;
+      });
+      const requirementRows = requirementRowEls.map((el) => el.offsetHeight);
+
+      /**
+       * The block's NON-row height — what is left of its measured height
+       * once its rows are taken out: the heading, the repeated chrome and
+       * the gap above the section.
+       */
+      const chromeOf = (key: SectionKey, rowTotal: number): number => {
+        const section = host.querySelector<HTMLElement>(
+          `[data-section-key="${key}"]`,
+        );
+        if (!section) return 0;
+        return Math.max(0, (heights[key] ?? 0) - rowTotal);
+      };
+
+      const itemsChrome = chromeOf(
+        "items",
+        itemRows.reduce((a, b) => a + b, 0),
+      );
+      const termsChrome = chromeOf(
+        "terms",
+        termRows.reduce((a, b) => a + b, 0),
+      );
+      const requirementsChrome = chromeOf(
+        "requirements",
+        requirementRows.reduce((a, b) => a + b, 0),
+      );
+
+      const next = assignPages(
+        heights,
+        contentPx,
+        headerH,
+        { items: itemRows, terms: termRows, requirements: requirementRows },
+        {
+          items: itemsChrome,
+          terms: termsChrome,
+          requirements: requirementsChrome,
+        },
+      );
       // Only set state when the assignment actually changed — otherwise the
       // effect would re-run forever (measure → setState → re-measure).
       setPages((prev) => (sameAssignment(prev, next) ? prev : next));
@@ -450,17 +909,49 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
       quotation.vatRate,
       quotation.issueDate,
       quotation.validUntil,
+      quotation.status,
       quotation.createdBy,
       isRtl,
+      measureWidth,
+      fontsReady,
     ]);
+
+    /**
+     * Re-measure when the window changes size.
+     *
+     * The pages' width follows the container, so a resize changes the row
+     * heights and therefore the split points. Without this the pagination
+     * would keep the split it computed for the old width.
+     */
+    useEffect(() => {
+      const onResize = () => {
+        const wrapper = wrapperRef.current;
+        if (!wrapper) return;
+        const avail = wrapper.getBoundingClientRect().width;
+        const width = Math.min(avail, A4_WIDTH_PX);
+        if (width > 0) {
+          setMeasureWidth(`${Math.round(width)}px`);
+        }
+      };
+      window.addEventListener("resize", onResize);
+      return () => window.removeEventListener("resize", onResize);
+    }, []);
 
     /*
       1 — Business-card lockups: logo on the start side, company text on the
-      end. Rendered on the FIRST page only, and measured by the paginator so
-      a change to the lockup's height moves the pages correctly.
+      end. Rendered on EVERY page — a sheet without the lab's identity is not
+      a valid standalone page — and measured by the paginator so a change to
+      the lockup's height moves the pages correctly.
+
+      Both images are sized by HEIGHT with `w-auto`, so their box is exactly
+      the size the bitmap occupies. That matters for the PDF: html2canvas
+      does not honour `object-fit`, so an image sized by width (`w-full` +
+      `max-h-16` + `object-contain`) is rasterised at its full width — taller
+      than its box — and the page wrapper's `overflow: hidden` crops the top
+      of the company text off the sheet.
     */
     const renderMasthead = () => (
-      <div className="flex items-center gap-6 border-b border-black/20 px-4 py-4 md:px-5">
+      <div className="flex items-center gap-6 border-b border-black/20 px-5 py-4">
         <img
           src="/images/GL LOGO_Business Card 1.svg"
           alt="GreenLab"
@@ -473,7 +964,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
             src="/images/TEXT_Business Card 1.svg"
             alt="GreenLab — Food, Drug, Beauty laboratory services"
             crossOrigin="anonymous"
-            className="h-auto max-h-16 w-full object-contain object-right"
+            className="h-16 w-auto max-w-full shrink"
           />
         </div>
       </div>
@@ -485,9 +976,13 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
       Rendered on EVERY page, not just the last one: a sheet without the
       lab's accreditation line and contact details is not a valid standalone
       page. The page number is dynamic so the design stays truthful.
+
+      It is the LAST child of the page wrapper, so the stylesheet pins it to
+      the sheet's bottom edge (`position: absolute; bottom: 0`). The bottom
+      padding keeps the contact line off the paper's trim edge.
     */
     const renderFooter = (pageNumber: number, total: number) => (
-      <div className="w-full border-t border-black/70 pt-2 text-black">
+      <div className="w-full border-t border-black/70 pb-1 pt-2 text-black">
         {/* Row 1: Certification and page number */}
         <div className="flex items-center justify-between gap-4 px-3 text-[11px] font-bold leading-tight">
           <span dir="ltr" className="truncate text-left">
@@ -527,8 +1022,16 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
      * The body section for a key. The JSX is unchanged from the original
      * document — only its location moved, from a flat list inside one page
      * to a per-section node the paginator can measure and place.
+     *
+     * `ranges` carries the row slice of each splittable section: when a
+     * block spans sheets, each page renders the block's chrome again and
+     * only the rows in its own range.
      */
-    const renderSection = (key: SectionKey): ReactNode => {
+    const renderSection = (
+      key: SectionKey,
+      ranges?: Partial<Record<SectionKey, { from: number; to: number }>>,
+    ): ReactNode => {
+      const rowRange = ranges?.[key];
       switch (key) {
         /* ---------------------------------------------------------------
           2 — Title. Centred under the header lockup: the subject line is
@@ -565,7 +1068,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
          * --------------------------------------------------------------- */
         case "customer":
           return (
-            <div className="grid md:grid-cols-2 gap-8 -mt-2">
+            <div className="grid grid-cols-2 gap-6 -mt-1">
               {/* ---- Customer ---- */}
               <section className="border border-black/25">
                 <header className="border-b border-black/25 bg-black/[0.03] px-4 py-2">
@@ -677,6 +1180,17 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                       />
 
                       {/*
+                        Status — the document states which version of the
+                        quotation the client is holding: a re-issued quotation
+                        and the one it replaced must not look alike.
+                      */}
+                      <InfoRow
+                        label={LABELS.status}
+                        value={statusLabel?.en}
+                        valueAr={statusLabel?.ar}
+                      />
+
+                      {/*
                         Payment terms — editable on the document. The fallback to
                         the module default only applies while the field is empty
                         and the document is read-only; once the BDM types, their
@@ -753,7 +1267,10 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
               <h2 className="border-b border-black/30 pb-1 mb-2">
                 <BiHeading_inline label={LABELS.itemsHdr} />
               </h2>
-              <table className="w-full text-[11px] table-fixed border-collapse">
+              <table
+                data-item-table
+                className="w-full text-[11px] table-fixed border-collapse"
+              >
                 <colgroup>
                   <col style={{ width: "3%" }} />
                   <col style={{ width: "11%" }} />
@@ -816,13 +1333,17 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                       </td>
                     </tr>
                   ) : (
-                    quotation.lineItems.map((li, idx) => {
-                      const row = lineTotals[idx];
+                    visibleItems(rowRange).map(({ li, index }) => {
+                      const row = lineTotals[index];
                       return (
-                        <tr key={li.id} className="border-b border-black/10">
-                          {/* <td className="py-1.5 pe-1.5 text-black/60">{idx + 1}</td> */}
+                        <tr
+                          key={li.id}
+                          data-item-row
+                          className="border-b border-black/10"
+                        >
+                          {/* <td className="py-1.5 pe-1.5 text-black/60">{index + 1}</td> */}
                           <td className="border-l border-black/20 py-1.5 px-1.5 text-center text-black/60">
-                            {idx + 1}
+                            {index + 1}
                           </td>
                           {/* <td className="py-1.5 pe-1.5 font-mono text-[10px]"> */}
                           <td className="border-x border-black/20 py-1.5 px-1.5 font-mono text-[10px]">
@@ -884,7 +1405,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
          * --------------------------------------------------------------- */
         case "payment":
           return (
-            <div className="grid grid-cols-1 items-start gap-4 md:grid-cols-[3fr_2fr]">
+            <div className="grid grid-cols-[3fr_2fr] items-start gap-4">
               {/* ---- Payment instructions & bank details ---- */}
               <div className="min-w-0 border border-black/25 p-4">
                 <h3 className="mb-2 border-b border-black/30 pb-1">
@@ -992,7 +1513,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
           return (
             <div
               dir="ltr"
-              className="flex items-start justify-between gap-8 pt-4 border-t border-black/20"
+              className="flex items-start justify-between gap-8 pt-2 border-t border-black/20"
             >
               {/* ---- Left: the Green Lab stamp ---- */}
               {/*
@@ -1001,11 +1522,11 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                 document's own background. No shadow and no rounding — the block
                 is the paper, not a card.
               */}
-              <div className="shrink-0 bg-white p-2">
+              <div className="shrink-0 bg-white p-1">
                 <img
                   src="/branding/stamp-greenlab.svg"
                   alt={LABELS.labStamp.en}
-                  className="h-40 w-40 object-contain"
+                  className="h-28 w-28 object-contain"
                 />
               </div>
 
@@ -1036,7 +1557,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
          * --------------------------------------------------------------- */
         case "terms":
           return (
-            <div className="pt-4 border-t border-black/20">
+            <div className="pt-2 border-t border-black/20">
               <h2 className="border-b border-black/30 pb-1 mb-2">
                 <BiHeading_inline label={LABELS.terms} />
               </h2>
@@ -1058,44 +1579,87 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                 className="text-xs leading-relaxed"
               /> */}
 
-              {/* 7b — the five standing clauses */}
-              <div className="mt-4 w-full border-t border-l border-black/25">
-                {QUOTATION_TERM_CLAUSES.map((clause, idx) => (
-                  <div
-                    key={clause.titleEn}
-                    className="grid grid-cols-2 border-b border-r border-black/25"
-                  >
-                    {/* English — left column */}
-                    <div dir="ltr" className="border-r border-black/25 px-3 py-2">
-                      <p className="text-xs font-semibold">
-                        {idx + 1}. {clause.titleEn}
-                      </p>
-                      <p className="mt-1 text-xs leading-relaxed">
-                        {clause.bodyEn}
-                      </p>
-                    </div>
+              {/*
+                7b — the five standing clauses.
 
-                    {/* Arabic — right column */}
-                    <div dir="rtl" lang="ar" className="px-3 py-2 text-right">
-                      <p className="text-xs font-semibold">
-                        {idx + 1}. {clause.titleAr}
-                      </p>
-                      <p className="mt-1 text-xs leading-relaxed">
-                        {clause.bodyAr}
-                      </p>
-                    </div>
-                  </div>
-                ))}
-              </div>
+                A real `<table>`, not a CSS grid. The browser's print
+                pagination fragments a GRID at its row boundaries: when the
+                grid straddles a sheet edge it renders the first row and
+                drops the rest, so four of the five clauses silently vanished
+                from the last sheet. A table is a table — its rows are the
+                only thing the paginator may split.
+
+                The table is tagged `data-terms-table` so the print CSS can
+                let it break: the paginator splits it between clauses, and
+                the heading above is repeated on the continuation sheet.
+              */}
+              <table
+                data-terms-table
+                className="mt-4 w-full border-collapse border-t border-l border-black/25"
+              >
+                <tbody>
+                  {visibleClauses(rowRange).map(({ clause, number }) => (
+                    <tr key={clause.titleEn} data-term-row>
+                      {/* English — left column */}
+                      <td
+                        dir="ltr"
+                        className="w-1/2 border-b border-r border-black/25 px-3 py-2 align-top"
+                      >
+                        <p className="text-xs font-semibold">
+                          {number}. {clause.titleEn}
+                        </p>
+                        <p className="mt-1 text-xs leading-relaxed">
+                          {clause.bodyEn}
+                        </p>
+                      </td>
+
+                      {/* Arabic — right column */}
+                      <td
+                        dir="rtl"
+                        lang="ar"
+                        className="w-1/2 border-b border-black/25 px-3 py-2 text-right align-top"
+                      >
+                        <p className="text-xs font-semibold">
+                          {number}. {clause.titleAr}
+                        </p>
+                        <p className="mt-1 text-xs leading-relaxed">
+                          {clause.bodyAr}
+                        </p>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           );
 
         /* ---------------------------------------------------------------
           8 — Customer Requirements
+
+          A bordered box: a heading band and five blank ruled lines for the
+          customer to write in.
+
+          The box may SPLIT: the paginator hands each page a slice of the
+          ruled lines, and the heading band is repeated on every page that
+          carries part of the section — the same trick the line-items table
+          uses with its `<thead>`. A continuation page's half of the box
+          drops its own TOP border, so the two halves read as one box split
+          across the sheet boundary rather than as two separate boxes.
          * --------------------------------------------------------------- */
-        case "requirements":
+        case "requirements": {
+          const allLines = Array.from({ length: 5 });
+          const from = rowRange?.from ?? 0;
+          const to = rowRange?.to ?? allLines.length;
+          // A continuation page starts mid-box, so it must not draw a top
+          // border — the previous sheet's box already has one.
+          const isContinuation = from > 0;
+
           return (
-            <div className="mt-4 w-full border border-black/30">
+            <div
+              className={`mt-1 w-full border border-black/30 ${
+                isContinuation ? "border-t-0" : ""
+              }`}
+            >
               {/* Centered bilingual heading */}
               <div className="border-b border-black/30 bg-black/[0.04] px-3 py-3 text-center">
                 <h3 className="flex flex-wrap items-center justify-center gap-2 text-sm font-bold">
@@ -1117,21 +1681,23 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
 
               {/* Writing area with horizontal lines */}
               <div className="px-3 py-2">
-                {Array.from({ length: 5 }, (_, idx) => (
+                {allLines.slice(from, to).map((_, idx) => (
                   <div
-                    key={idx}
+                    key={from + idx}
+                    data-requirement-row
                     className="h-8 border-b border-dotted border-black/30"
                   />
                 ))}
               </div>
             </div>
           );
+        }
       }
     };
 
     return (
       <div
-        ref={ref}
+        ref={wrapperRef}
         data-printable
         dir={isRtl ? "rtl" : "ltr"}
         style={{ backgroundColor: "#ffffff", color: "#000000" }}
@@ -1144,18 +1710,32 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
           masthead, the body and the footer are probed alongside them, so
           the page budget comes from the real DOM rather than a guess.
 
-          It is `inert` and `no-print`: off the tab order, out of the
+          It is `inert` and off-canvas: out of the tab order, out of the
           accessibility tree, and never on the paper. The PDF builder only
           captures `[data-pdf-page]` nodes, so it is not in the PDF either.
+
+          It is NOT marked `no-print`. That class is `display: none` in print
+          media, and a hidden element has no height — so under print media
+          the probe would measure 0 and the pagination would collapse into a
+          single page. The browser's Print re-lays the document out under
+          print rules, so the probe must stay laid out there too.
+
+          WIDTH: the probe must be laid out at the SAME width the real pages
+          will be, or the measured row heights do not match the rendered
+          ones and the paginator over-fills a sheet. A real page is
+          `min(210mm, containerWidth)` — `.print-a4-page` is `width: 210mm`
+          with `max-width: 100%` — so the probe is given the container's
+          width, capped at 210mm, and the two agree at every viewport.
         */}
         <div
           ref={measureRef}
           aria-hidden="true"
-          className="no-print pointer-events-none absolute -left-[9999px] top-0 w-[210mm] opacity-0"
+          className="print-measure pointer-events-none absolute -left-[9999px] top-0 opacity-0"
+          style={{ width: measureWidth }}
         >
           <div data-measure-header>{renderMasthead()}</div>
 
-          <div data-measure-body className="px-4 md:px-5 py-8 space-y-5">
+          <div data-measure-body className="px-5 py-8 space-y-3">
             {SECTION_KEYS.map((key) => (
               <div key={key} data-section-key={key}>
                 {renderSection(key)}
@@ -1172,9 +1752,11 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
           browser print and the PDF capture are the same pages by
           construction.
 
-            - the masthead is on the first page only;
-            - every page carries the footer with its own "Page N of M";
-            - a section that does not fit moved WHOLE to the next page.
+            - every page carries the masthead and the footer with its own
+              "Page N of M";
+            - a section that does not fit moved WHOLE to the next page;
+            - the line-items table splits between rows, repeating its
+              column header on each continuation sheet.
         */}
         {pages.map((page, i) => (
           <div
@@ -1183,12 +1765,15 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
             data-page-oversized={page.oversized ? "true" : undefined}
             className={`print-a4-page ${i > 0 ? "print-break-before-page" : ""}`}
           >
-            {i === 0 && renderMasthead()}
+            {renderMasthead()}
 
-            <div className="px-4 md:px-5 py-8 space-y-5">
+            <div className="px-5 py-8 space-y-3">
               {page.sections.map((key) => (
-                <div key={key} data-section-key={key}>
-                  {renderSection(key)}
+                <div
+                  key={`${key}-${page.rowRanges?.[key]?.from ?? "all"}`}
+                  data-section-key={key}
+                >
+                  {renderSection(key, page.rowRanges)}
                 </div>
               ))}
             </div>

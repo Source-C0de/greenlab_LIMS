@@ -453,7 +453,7 @@ export { getRefreshToken };
 setTokenRefresher(async () => {
   const renewed = await refreshSession();
   return renewed?.token ?? null;
-});
+}, "tenant");
 
 // ---------------------------------------------------------------------------
 // Superadmin session adapter
@@ -678,3 +678,20 @@ export const httpSuperadminSession: AuthSession = {
     };
   },
 };
+
+/**
+ * The PLATFORM refresher.
+ *
+ * Registered separately from the tenant one because the two token families
+ * are mutually exclusive (`app/core/deps.py:53,142-149`). Before this, a
+ * 401 on a superadmin request invoked the TENANT refresher, which could not
+ * renew anything (there is no tenant refresh token in a pure superadmin
+ * session) and returned `null` — so the 401 stood, the superadmin adapter's
+ * catch cleared the superadmin token and published `null`, and the superadmin
+ * was silently signed out. That is the "session goes out after a few clicks"
+ * symptom.
+ */
+setTokenRefresher(async () => {
+  const renewed = await refreshSuperadminSession();
+  return renewed?.token ?? null;
+}, "superadmin");

@@ -3,10 +3,24 @@
  *
  * 4 steps: Client → Tests → Preview → Save/Print
  *
- * State is held in a single useState<Quotation>. From step 1 onward every
- * change is debounced 400ms into localStorage as a draft. "Issue Quotation"
- * finalizes: generates a reference number, freezes a client snapshot, and
- * pushes into `mockQuotations`.
+ * ## THE DRAFT IS A SERVER RECORD
+ *
+ * The draft used to live in browser localStorage and was only pushed to the
+ * store on "Issue". Now a draft is a row on the server with
+ * `status === "draft"`, created through the `QuotationRepository` port and
+ * updated in place. That means:
+ *
+ *   - the SERVER allocates the draft number (`QUO-YYYY-DNNNN`) — the wizard
+ *     never mints one, and never consumes one from a local counter;
+ *   - the "Issue" action is a server call that allocates the ISSUED number
+ *     (`QUO-YYYY-NNNN`) and retires the draft number;
+ *   - a draft survives a page reload because it is a row, not a browser
+ *     artifact.
+ *
+ * The wizard holds the working copy in React state and mirrors it to the
+ * server on a 400ms debounce, once a client has been picked (before that
+ * there is nothing worth persisting, and the backend rejects a quotation
+ * with no client).
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -38,17 +52,15 @@ import {
   DEFAULT_PAYMENT_TERMS_EN,
   DEFAULT_VALIDITY_DAYS,
   localUid,
-  nextReferenceNumber,
   computeTotals,
   todayIso,
   VAT_RATE,
 } from "@/infrastructure/domain-support/quotation-utils";
-import { loadDraft, saveDraft, deleteDraft } from "@/infrastructure/domain-support/quotation-storage";
-import {
-  mockQuotations,
-  type Quotation,
-  type QuotationLineItem,
-} from "@/infrastructure/mock/data";
+import { quotationNumber } from "@/domain/quotation/model";
+import type {
+  Quotation,
+  QuotationLineItem,
+} from "@/domain/quotation/model";
 import { container } from "@/infrastructure/di/container";
 import { lookupSpecPrice } from "@/infrastructure/domain-support/quotation-utils";
 import { useSpecifications } from "@/presentation/hooks/specifications/useSpecifications";
@@ -80,12 +92,24 @@ const LABELS = {
                   ar: "أضف بندًا واحدًا على الأقل." } as const,
   errIssued:    { en: "This quotation has been issued and cannot be edited.",
                   ar: "تم إصدار هذا العرض ولا يمكن تعديله." } as const,
+  errSave:      { en: "Could not save the draft.",
+                  ar: "تعذّر حفظ المسودة." } as const,
+  errIssue:     { en: "Could not issue the quotation.",
+                  ar: "تعذّر إصدار عرض السعر." } as const,
+  errLoad:      { en: "Could not load the draft.",
+                  ar: "تعذّر تحميل المسودة." } as const,
 };
 
+/**
+ * A fresh, empty working copy.
+ *
+ * The draft NUMBER is not allocated here — the server allocates it when the
+ * draft row is created, and the server's number comes back on the created
+ * record. What lives here is the editable content.
+ */
 function blankQuotation(createdBy: string): Quotation {
   const today = todayIso();
   return {
-    draftId: localUid(),
     clientId: "",
     clientSnapshot: { nameEn: "", nameAr: "" },
     lineItems: [],
@@ -133,6 +157,22 @@ export default function NewQuotation() {
   const [step, setStep] = useState<StepKey>("client");
   const [q, setQ] = useState<Quotation>(() => blankQuotation(createdBy));
   const [issued, setIssued] = useState(false);
+  /**
+   * The server-side draft's reference — its organised draft number
+   * (`QUO-YYYY-DNNNN`).
+   *
+   * `null` until the draft row has been created. The wizard creates it as
+   * soon as there is a client to attach, because a quotation with no
+   * client is meaningless.
+   *
+   * It is held in a REF as well as in state, because `ensureDraft` is
+   * called from event handlers and from a debounced timer — both of which
+   * may run against a render whose `draftRef` closure is stale. Without
+   * the ref, two rapid calls would each see `null` and create TWO draft
+   * rows, burning two draft numbers.
+   */
+  const [draftRef, setDraftRef] = useState<string | null>(null);
+  const draftRefRef = useRef<string | null>(null);
 
   // The specification catalogue the line-item table offers, read through the
   // `SpecificationRepository` port.
@@ -153,16 +193,31 @@ export default function NewQuotation() {
     })();
   }, []);
 
-  // Resume from ?draft=<id>, or seed from ?fromTe=<woId>, if present.
+  // Resume from ?draft=<number>, or seed from ?fromTe=<woId>, if present.
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
 
     // Resume from a saved draft.
-    const draftId = params.get("draft");
-    if (draftId) {
-      const loaded = loadDraft(draftId);
-      if (loaded) setQ(recalc(loaded));
+    const draft = params.get("draft");
+    if (draft) {
+      void (async () => {
+        const result = await container.quotations.get(draft);
+        if (!result.ok) {
+          toast.error(pick(LABELS.errLoad));
+          return;
+        }
+        const loaded = result.value;
+        setQ(recalc(loaded));
+        // The server's draft number IS the reference — the wizard does not
+        // mint one. Both the state and the ref are set: the ref is what
+        // `ensureDraft` reads, and a resumed draft must NOT be created a
+        // second time.
+        const reference = quotationNumber(loaded) || draft;
+        draftRefRef.current = reference;
+        setDraftRef(reference);
+        if (loaded.clientId) setStep("tests");
+      })();
       return;
     }
 
@@ -217,6 +272,12 @@ export default function NewQuotation() {
       setQ(recalc(seeded));
       // Skip the client step when the client is known.
       if (client) setStep("tests");
+      // The draft row is created here too — a TE-seeded quotation never
+      // goes through the client picker, so this is the only place it can
+      // be created. The server allocates its draft number.
+      if (client) {
+        await ensureDraft(seeded);
+      }
       toast.success(
         isRtl
           ? `تم تحميل ${lineItems.length} اختبار من ${wo.id}`
@@ -226,13 +287,102 @@ export default function NewQuotation() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Auto-save debounced. Only persists once the user has picked a client.
+  /**
+   * Create the server-side draft — once.
+   *
+   * Called when the quotation first has a client: a quotation with no
+   * client is meaningless, and there is nothing worth persisting before
+   * that. The server allocates the draft number and returns the created
+   * record.
+   *
+   * THE IN-FLIGHT PROMISE IS SHARED, not just the reference: two callers
+   * that arrive while the create is still in flight must await the SAME
+   * request, or the second one would create a second draft row and burn a
+   * second draft number. `draftPromiseRef` holds the pending promise so
+   * the second caller joins it.
+   */
+  const draftPromiseRef = useRef<Promise<string | null> | null>(null);
+
+  const ensureDraft = async (
+    current: Quotation,
+  ): Promise<string | null> => {
+    // Already created — the common case.
+    if (draftRefRef.current) return draftRefRef.current;
+    if (!current.clientId) return null;
+    // A create is already in flight — join it rather than starting another.
+    if (draftPromiseRef.current) return draftPromiseRef.current;
+
+    const promise = (async (): Promise<string | null> => {
+      const result = await container.quotations.create({
+        clientId: current.clientId,
+        clientSnapshot: current.clientSnapshot,
+        lineItems: current.lineItems,
+        discountType: current.discountType,
+        discountValue: current.discountValue,
+        vatRate: current.vatRate,
+        issueDate: current.issueDate,
+        validUntil: current.validUntil,
+        subject: current.subject,
+        notes: current.notes,
+        terms: current.terms,
+        paymentTerms: current.paymentTerms,
+        ...(current.workOrderId
+          ? { workOrderId: current.workOrderId }
+          : {}),
+      });
+      if (!result.ok) return null;
+      const reference = quotationNumber(result.value);
+      draftRefRef.current = reference;
+      setDraftRef(reference);
+      // Adopt the server's record — it carries the allocated draft number.
+      setQ((prev) => ({ ...prev, ...result.value, status: "draft" }));
+      return reference;
+    })();
+
+    draftPromiseRef.current = promise;
+    try {
+      return await promise;
+    } finally {
+      // Clear the shared promise so a FAILED create can be retried; a
+      // successful one is guarded by `draftRefRef` above.
+      if (draftPromiseRef.current === promise) draftPromiseRef.current = null;
+    }
+  };
+
+  /** The fields the server stores for a quotation. */
+  const quotationPatch = (current: Quotation) => ({
+    clientId: current.clientId,
+    clientSnapshot: current.clientSnapshot,
+    lineItems: current.lineItems,
+    discountType: current.discountType,
+    discountValue: current.discountValue,
+    vatRate: current.vatRate,
+    issueDate: current.issueDate,
+    validUntil: current.validUntil,
+    subject: current.subject,
+    notes: current.notes,
+    terms: current.terms,
+    paymentTerms: current.paymentTerms,
+    workOrderId: current.workOrderId,
+  });
+
+  // Auto-save debounced. It creates the draft if it does not exist yet —
+  // so a quotation seeded from a Technical Evaluation (which never goes
+  // through the client picker) is persisted on the first edit too.
   const saveTimer = useRef<number | null>(null);
   useEffect(() => {
-    if (!q.clientId || !q.draftId || issued) return;
+    if (!q.clientId || issued) return;
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
-      saveDraft(q);
+      void (async () => {
+        const reference = await ensureDraft(q);
+        if (!reference) return;
+        const result = await container.quotations.update(
+          reference,
+          quotationPatch(q),
+        );
+        if (!result.ok) toast.error(pick(LABELS.errSave));
+      })();
     }, 400);
     return () => {
       if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
@@ -265,12 +415,16 @@ export default function NewQuotation() {
     if (idx > 0) setStep(order[idx - 1]);
   };
 
-  const pickClient = (client: ClientLike) => {
-    setQ((prev) => ({
-      ...prev,
+  const pickClient = async (client: ClientLike) => {
+    const next: Quotation = {
+      ...q,
       clientId: client.id,
       clientSnapshot: snapshotOf(client),
-    }));
+    };
+    setQ(next);
+    // The draft row is created here — this is the first moment there is a
+    // client to attach to it.
+    await ensureDraft(next);
   };
 
   const createClient = (client: ClientLike) => {
@@ -279,7 +433,7 @@ export default function NewQuotation() {
     );
   };
 
-  const handleIssue = () => {
+  const handleIssue = async () => {
     if (!q.clientId) {
       toast.error(pick(LABELS.errNoClient));
       setStep("client");
@@ -290,23 +444,45 @@ export default function NewQuotation() {
       setStep("tests");
       return;
     }
-    const next = recalc(q);
-    const id = nextReferenceNumber(mockQuotations);
-    const finalized: Quotation = {
-      ...next,
-      id,
-      status: "issued",
-      updatedAt: new Date().toISOString(),
-    };
-    mockQuotations.unshift(finalized);
-    if (finalized.draftId) deleteDraft(finalized.draftId);
+    // Make sure the server has the latest content before issuing.
+    const reference = await ensureDraft(recalc(q));
+    if (!reference) {
+      toast.error(pick(LABELS.errIssue));
+      return;
+    }
+    const updated = await container.quotations.update(
+      reference,
+      quotationPatch(recalc(q)),
+    );
+    if (!updated.ok) {
+      toast.error(pick(LABELS.errSave));
+      return;
+    }
+    // The server allocates the ISSUED number and retires the draft number.
+    const result = await container.quotations.issue(reference);
+    if (!result.ok) {
+      toast.error(pick(LABELS.errIssue));
+      return;
+    }
     setIssued(true);
     toast.success(pick(LABELS.issued));
-    navigate(`/quotations/${id}`);
+    navigate(`/quotations/${encodeURIComponent(quotationNumber(result.value))}`);
   };
 
-  const handleSaveDraft = () => {
-    saveDraft(recalc(q));
+  const handleSaveDraft = async () => {
+    const reference = await ensureDraft(recalc(q));
+    if (!reference) {
+      toast.error(pick(LABELS.errSave));
+      return;
+    }
+    const result = await container.quotations.update(
+      reference,
+      quotationPatch(recalc(q)),
+    );
+    if (!result.ok) {
+      toast.error(pick(LABELS.errSave));
+      return;
+    }
     toast.success(pick(LABELS.draftSaved));
   };
 
@@ -386,7 +562,7 @@ export default function NewQuotation() {
               <ClientPicker
                 clients={[...clients, ...sessionClients]}
                 selectedId={q.clientId || null}
-                onSelect={pickClient}
+                onSelect={(client) => void pickClient(client)}
                 onCreateClient={createClient}
               />
             </CardContent>
@@ -428,7 +604,11 @@ export default function NewQuotation() {
           {pick(LABELS.back2)}
         </Button>
         <div className="flex gap-2">
-          <Button variant="outline" onClick={handleSaveDraft} disabled={issued}>
+          <Button
+            variant="outline"
+            onClick={() => void handleSaveDraft()}
+            disabled={issued || !q.clientId}
+          >
             <Save className="h-4 w-4 me-2" />
             {pick(LABELS.saveDraft)}
           </Button>
@@ -438,7 +618,7 @@ export default function NewQuotation() {
               <ArrowRight className={`h-4 w-4 ${isRtl ? "me-2 rotate-180" : "ms-2"}`} />
             </Button>
           ) : (
-            <Button onClick={handleIssue} disabled={issued}>
+            <Button onClick={() => void handleIssue()} disabled={issued}>
               <FileText className="h-4 w-4 me-2" />
               {pick(LABELS.issue)}
             </Button>
