@@ -42,7 +42,6 @@ import {
   QuotationPreview,
 } from "@/presentation/components/features/quotations/QuotationPreview";
 import { QuotationActions } from "@/presentation/components/features/quotations/QuotationActions";
-import { useQuotationPdf } from "@/presentation/components/features/quotations/useQuotationPdf";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import { useAuth } from "@/presentation/providers/AuthContext";
 import {
@@ -562,15 +561,16 @@ export default function NewQuotation() {
     toast.success(pick(LABELS.draftSaved));
   };
 
-  // --- PDF / Print ---
+  // --- Print ---
+  //
+  // No PDF download here: this step renders a quotation that has NOT been
+  // issued yet, so its number can still change. The issued-quotation detail
+  // page offers the PDF, where the document is final.
   const previewRef = useRef<HTMLDivElement>(null);
-  const { downloadPdf, downloading } = useQuotationPdf(q);
 
   const handlePrint = () => {
     window.print();
   };
-
-  const handlePdf = () => downloadPdf(previewRef.current);
 
   return (
     <div className="space-y-6 max-w-6xl mx-auto pb-12">
@@ -582,11 +582,7 @@ export default function NewQuotation() {
         </Button>
         <div className="flex gap-2">
           {step === "save" && (
-            <QuotationActions
-              onPrint={handlePrint}
-              onDownload={handlePdf}
-              downloading={downloading}
-            />
+            <QuotationActions onPrint={handlePrint} showDownload={false} />
           )}
         </div>
       </div>

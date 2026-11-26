@@ -52,6 +52,23 @@ function ApiStatusBadge() {
 
   if (!isApiEnabled()) return null;
 
+  // ── Developer diagnostics ──────────────────────────────────────────────
+  // The API status badge is a DEV-ONLY affordance: it is a connectivity
+  // probe for someone wiring the frontend to a backend, not a piece of
+  // application UI. On a deployed server a badge reading "API: 422" in the
+  // top nav looks like a broken system to an operator, and "API: ok" adds
+  // nothing they cannot learn from the page itself.
+  //
+  // `import.meta.env.DEV` is true ONLY under `npm run dev` (Vite's dev
+  // server) and false for ANY build output — `vite build` and
+  // `vite preview` both set it false. It is keyed to the COMMAND, not to an
+  // env file, so no deployment can accidentally switch it back on.
+  //
+  // NOTE: `useHealth()` above MUST stay unconditional — a hook after an
+  // early return changes the hook count between renders, and React unmounts
+  // the whole tree when that happens.
+  if (!import.meta.env.DEV) return null;
+
   const labelEn = "API";
   const labelAr = "API";
 

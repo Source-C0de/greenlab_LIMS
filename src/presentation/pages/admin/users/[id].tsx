@@ -20,6 +20,7 @@ import {
   type SaaSUser,
 } from "@/infrastructure/mock/data/users";
 import { useRoleLabelRecord } from "@/presentation/hooks/useRoleLabels";
+import { useTokenFamily } from "@/presentation/hooks/useTokenFamily";
 
 export default function UserDetail() {
   const params = useParams<{ id: string }>();
@@ -34,10 +35,20 @@ export default function UserDetail() {
   useEffectiveMenuVisibility();
 
   // In API mode the user record comes from the backend.
-  const userQuery = useUser(api ? params.id : null);
-  const overridesQuery = useUserMenuOverridesApi(api ? params.id : null);
-  const replaceMut = useReplaceUserMenuOverrides();
-  const clearMut = useClearUserMenuOverrides();
+  //
+  // The token family must follow the session that serves this page — see
+  // `useTokenFamily.ts`. This route is DUAL-FAMILY, so a laboratory admin
+  // serves it with the TENANT token and the platform console serves it with
+  // the SUPERADMIN token. The three overrides routes below are WRITES
+  // (`require_admin_or_superadmin`), and presenting the wrong family would
+  // execute a laboratory admin's write with platform authority — the
+  // tenant-side `admin` role check would be skipped
+  // (`backend/app/core/deps.py:288-291`).
+  const family = useTokenFamily();
+  const userQuery = useUser(api ? params.id : null, family);
+  const overridesQuery = useUserMenuOverridesApi(api ? params.id : null, family);
+  const replaceMut = useReplaceUserMenuOverrides(family);
+  const clearMut = useClearUserMenuOverrides(family);
 
   // Resolve the user to a SaaSUser-shaped object regardless of mode.
   const user: SaaSUser | null = api

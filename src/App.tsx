@@ -164,8 +164,14 @@ function Router() {
         `require_authenticated_or_superadmin` (reads)
         (`backend/app/core/deps.py:256-330`), which accept EITHER token
         family: a tenant `access` token whose role is `admin`, or a
-        superadmin `superadmin_access` token. The client agrees —
-        `usersApi.authToken()` is `getSuperadminToken() ?? getToken()`.
+        superadmin `superadmin_access` token. The client agrees — the page
+        resolves the family from the session that serves it
+        (`useTokenFamily()`) and passes it down explicitly. It must NOT
+        pick "whichever token is in storage": the backend's
+        `require_admin_or_superadmin` returns early for a platform
+        principal and SKIPS the tenant `admin` role check, so a
+        superadmin token would hand a laboratory admin platform authority
+        over their own writes.
 
         It used to be `platformOnly`, so a laboratory `admin` was bounced to
         `/superadmin` — a login screen they have no credentials for. That is

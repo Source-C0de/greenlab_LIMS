@@ -199,6 +199,7 @@ export function BilingualCard({ title, onAction }: { title: Label; onAction: () 
 - **Use the existing utility**: `import { cn } from "@/shared/lib/utils"` for class merging.
 - **Use the design tokens**: Tailwind v4 CSS variables (`bg-card`, `text-muted-foreground`, `hsl(var(--chart-N))`) — avoid hard-coded hex colors in new code. Hard-coded `COLORS` arrays exist in `src/pages/accounting/dashboard.tsx:34`; don't propagate.
 - **One component per file.** Default-export the page component from each page file.
+- **Developer diagnostics are gated behind `import.meta.env.DEV`.** The "Test backend connection" link (`src/presentation/pages/login.tsx`) and the "API: ok" badge (`ApiStatusBadge` in `src/presentation/components/layout/Header.tsx`) are dev-only and are tree-shaken out of production builds. Do not replace that flag with an env var — Vite derives the mode from the **command** (`npm run dev` → `true`; `npm run build` / `npm run serve` → `false`), so it cannot be switched on by accident in a deployed build. There is no `.env.dev` convention in Vite. Precedent: `src/presentation/components/auth/ProtectedRoute.tsx:156`.
 
 ## 12. Commands
 

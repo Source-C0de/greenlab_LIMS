@@ -15,14 +15,19 @@
  *
  * TOKEN FAMILIES
  * --------------
- * These routes live on the TENANT prefix (`/api/v1/admin/roles`) but are
- * guarded by TWO different token families, split by operation. See
- * `authToken()` below for the full table.
+ * These routes live on the TENANT prefix (`/api/v1/admin/roles`) but the
+ * guard on each one depends on the OPERATION: the READS accept either
+ * family, while every WRITE requires a superadmin token.
+ *
+ * The client therefore does not decide the family — the CALLER does. Every
+ * function takes an explicit `family: TokenFamily`, and the caller states
+ * which session it is acting as. See `authToken()` below for why.
  */
 
 import { apiFetch } from "@/infrastructure/api/api";
 import { getSuperadminToken, getToken } from "@/infrastructure/api/auth";
 import { unwrapData, type SuccessEnvelope } from "@/infrastructure/api/response";
+import type { TokenFamily } from "@/infrastructure/api/auth";
 
 // ---------------------------------------------------------------------------
 // Types — mirror docs/api/users.md §2 + §5
@@ -128,9 +133,13 @@ export interface RoleMenuPermissionsReplace {
 
 async function unwrap<T>(
   path: string,
-  init?: Parameters<typeof apiFetch>[1],
+  init: Parameters<typeof apiFetch>[1] | undefined,
+  family: TokenFamily,
 ): Promise<T> {
-  const env = await apiFetch<SuccessEnvelope<T>>(path, init);
+  const env = await apiFetch<SuccessEnvelope<T>>(path, {
+    ...init,
+    token: authToken(family),
+  });
   return unwrapData(env);
 }
 
@@ -159,11 +168,25 @@ async function unwrap<T>(
  * this client used to send the tenant token on every call. Every request went
  * out unauthenticated and the role table rendered empty.
  *
- * The superadmin token is preferred; the tenant token is the fallback so a
- * tenant admin still reaches the read endpoints (which accept either family).
+ * ── Why the family is an explicit parameter ───────────────────────────────
+ *
+ * The family must follow the session that AUTHENTICATED the current view,
+ * not "whichever token happens to be stored". Presenting the superadmin
+ * token makes the backend treat the caller as a PLATFORM principal, and
+ * every write here is guarded by `require_superadmin_role`
+ * (`backend/app/domains/roles/router.py:133,160,183,212,233,259`) — a
+ * platform principal skips the tenant checks entirely.
+ *
+ * So a laboratory admin who also has a superadmin token in storage must
+ * NOT have that token presented on their behalf: their writes would be
+ * executed with platform authority rather than under the tenant role check.
+ * That is exactly what the two-family split (ADR 0007) exists to prevent.
+ *
+ * The caller therefore states which session it is acting as. This mirrors
+ * `usersApi.ts`.
  */
-function authToken(): string | null {
-  return getSuperadminToken() ?? getToken();
+function authToken(family: TokenFamily): string | null {
+  return family === "superadmin" ? getSuperadminToken() : getToken();
 }
 
 /**
@@ -254,10 +277,14 @@ function normalizeMenuKey(raw: RawMenuKey): AdminMenuKeyResponse {
 }
 
 /** GET /admin/menu-keys */
-export async function listMenuKeys(): Promise<AdminMenuKeyResponse[]> {
-  const raw = await unwrap<RawMenuKey[]>("/admin/menu-keys", {
-    token: authToken(),
-  });
+export async function listMenuKeys(
+  family: TokenFamily = "tenant",
+): Promise<AdminMenuKeyResponse[]> {
+  const raw = await unwrap<RawMenuKey[]>(
+    "/admin/menu-keys",
+    undefined,
+    family,
+  );
   return raw.map(normalizeMenuKey);
 }
 
@@ -266,16 +293,26 @@ export async function listMenuKeys(): Promise<AdminMenuKeyResponse[]> {
 // ---------------------------------------------------------------------------
 
 /** GET /admin/roles */
-export async function listRoles(): Promise<Role[]> {
-  const raw = await unwrap<RawRole[]>("/admin/roles", { token: authToken() });
+export async function listRoles(
+  family: TokenFamily = "tenant",
+): Promise<Role[]> {
+  const raw = await unwrap<RawRole[]>(
+    "/admin/roles",
+    undefined,
+    family,
+  );
   return raw.map(normalizeRole);
 }
 
 /** GET /admin/roles/:role */
-export async function getRole(slug: string): Promise<Role> {
+export async function getRole(
+  slug: string,
+  family: TokenFamily = "tenant",
+): Promise<Role> {
   const raw = await unwrap<RawRole>(
     `/admin/roles/${encodeURIComponent(slug)}`,
-    { token: authToken() },
+    undefined,
+    family,
   );
   return normalizeRole(raw);
 }
@@ -285,6 +322,7 @@ export async function updateRole(
   slug: string,
   body: RoleUpdate,
   updatedAt?: string,
+  family: TokenFamily = "tenant",
 ): Promise<Role> {
   // `if_match` is declared on the backend as a bare parameter — `if_match:
   // str | None = None` with NO `Header(...)` annotation
@@ -299,9 +337,9 @@ export async function updateRole(
     {
       method: "PATCH",
       body,
-      token: authToken(),
       headers: updatedAt ? { "If-Match": updatedAt } : undefined,
     },
+    family,
   );
   return normalizeRole(raw);
 }
@@ -310,22 +348,29 @@ export async function updateRole(
 export async function setRoleStatus(
   slug: string,
   body: RoleStatusUpdate,
+  family: TokenFamily = "tenant",
 ): Promise<Role> {
-  const raw = await unwrap<RawRole>(`/admin/roles/${encodeURIComponent(slug)}/status`, {
-    method: "PATCH",
-    body,
-    token: authToken(),
-  });
+  const raw = await unwrap<RawRole>(
+    `/admin/roles/${encodeURIComponent(slug)}/status`,
+    {
+      method: "PATCH",
+      body,
+    },
+    family,
+  );
   return normalizeRole(raw);
 }
 
 /** POST /admin/roles — create custom role. */
-export async function createRole(body: RoleCreate): Promise<Role> {
-  const raw = await unwrap<RawRole>("/admin/roles", {
-    method: "POST",
-    body,
-    token: authToken(),
-  });
+export async function createRole(
+  body: RoleCreate,
+  family: TokenFamily = "tenant",
+): Promise<Role> {
+  const raw = await unwrap<RawRole>(
+    "/admin/roles",
+    { method: "POST", body },
+    family,
+  );
   return normalizeRole(raw);
 }
 
@@ -340,10 +385,13 @@ export async function createRole(body: RoleCreate): Promise<Role> {
  * error toast and the mutation's `onSuccess` never fired — the row stayed on
  * screen.
  */
-export async function deleteRole(slug: string): Promise<void> {
+export async function deleteRole(
+  slug: string,
+  family: TokenFamily = "tenant",
+): Promise<void> {
   await apiFetch<void>(`/admin/roles/${encodeURIComponent(slug)}`, {
     method: "DELETE",
-    token: authToken(),
+    token: authToken(family),
   });
 }
 
@@ -354,10 +402,12 @@ export async function deleteRole(slug: string): Promise<void> {
 /** GET /admin/roles/:role/menu-permissions */
 export async function getRoleMenuPermissions(
   slug: string,
+  family: TokenFamily = "tenant",
 ): Promise<RoleMenuPermissions> {
   const raw = await unwrap<RawRoleMenuPermissions>(
     `/admin/roles/${encodeURIComponent(slug)}/menu-permissions`,
-    { token: authToken() },
+    undefined,
+    family,
   );
   return { role: raw.role, cells: raw.cells.map(normalizeMenuCell) };
 }
@@ -366,10 +416,12 @@ export async function getRoleMenuPermissions(
 export async function putRoleMenuPermissions(
   slug: string,
   body: RoleMenuPermissionsReplace,
+  family: TokenFamily = "tenant",
 ): Promise<RoleMenuPermissions> {
   const raw = await unwrap<RawRoleMenuPermissions>(
     `/admin/roles/${encodeURIComponent(slug)}/menu-permissions`,
-    { method: "PUT", body, token: authToken() },
+    { method: "PUT", body },
+    family,
   );
   return { role: raw.role, cells: raw.cells.map(normalizeMenuCell) };
 }

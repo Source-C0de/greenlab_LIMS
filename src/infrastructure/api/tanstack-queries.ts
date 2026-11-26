@@ -14,7 +14,7 @@ import {
 } from "@tanstack/react-query";
 import { apiFetch, isApiEnabled, ApiError } from "@/infrastructure/api/api";
 import { unwrapData, type SuccessEnvelope } from "@/infrastructure/api/response";
-import type { AuthUser } from "@/infrastructure/api/auth";
+import type { AuthUser, TokenFamily } from "@/infrastructure/api/auth";
 import {
   type ListFilters,
   type TestParameter,
@@ -409,12 +409,40 @@ export function useDeleteTestListItem(): UseMutationResult<
 // Users — docs/api/users.md §1
 // ---------------------------------------------------------------------------
 
+/**
+ * The query keys for the user directory.
+ *
+ * ── WHY THE FAMILY IS PART OF THE KEY ──────────────────────────────────────
+ *
+ * The token family is not a display concern — it decides WHICH CREDENTIAL the
+ * request presents, and the backend picks its authorization branch by the
+ * IDENTITY that credential resolves to
+ * (`backend/app/core/deps.py:288-291`): a superadmin token makes the request
+ * skip the tenant `admin` role check entirely.
+ *
+ * A React Query key is what decides whether a `queryFn` RE-RUNS. If the
+ * family is not in the key, then when the family changes — which it does on
+ * the very first render of a platform-only session, because the superadmin
+ * restore has not resolved yet and `useTokenFamily()` can only answer
+ * "tenant" until it does — the key is UNCHANGED and the query does NOT
+ * re-run. The request stays bound to the stale "tenant" closure, and the
+ * platform-only superadmin's directory request goes out with the tenant
+ * credential (or with none at all) and comes back 401.
+ *
+ * That is not a test artifact: it is the exact symptom the platform console
+ * reported — an empty user directory behind a superadmin session.
+ *
+ * So the family is part of every key that can issue a request. The
+ * alternative — a `useEffect` that refetches on a family change — would need
+ * the same information in the key anyway, and would double-request.
+ */
 export const userKeys = {
   all: ["api", "users"] as const,
-  list: (filters: ListUsersFilters) =>
+  list: (filters: ListUsersFilters, family: TokenFamily = "tenant") =>
     [
       ...userKeys.all,
       "list",
+      family,
       {
         q: filters.q ?? "",
         role: filters.role ?? "",
@@ -423,17 +451,27 @@ export const userKeys = {
         pageSize: filters.pageSize ?? 25,
       },
     ] as const,
-  detail: (id: string) => [...userKeys.all, "detail", id] as const,
-  overrides: (id: string) => [...userKeys.all, "overrides", id] as const,
+  detail: (id: string, family: TokenFamily = "tenant") =>
+    [...userKeys.all, "detail", family, id] as const,
+  overrides: (id: string, family: TokenFamily = "tenant") =>
+    [...userKeys.all, "overrides", family, id] as const,
 };
 
-/** GET /admin/users — list with filters. */
+/**
+ * GET /admin/users — list with filters.
+ *
+ * `family` selects the token family the request presents. It MUST follow
+ * the session that authenticated the current view — see `usersApi.ts`'s
+ * `authToken` for why presenting the wrong family silently changes which
+ * server-side authorization branch runs.
+ */
 export function useUsers(
   filters: ListUsersFilters = {},
+  family: TokenFamily = "tenant",
 ): UseQueryResult<Page<User>> {
   return useQuery<Page<User>>({
-    queryKey: userKeys.list(filters),
-    queryFn: () => listUsers(filters),
+    queryKey: userKeys.list(filters, family),
+    queryFn: () => listUsers(filters, family),
     enabled: isApiEnabled(),
     refetchOnWindowFocus: false,
     staleTime: 30_000,
@@ -441,10 +479,13 @@ export function useUsers(
 }
 
 /** GET /admin/users/:id — single. */
-export function useUser(id: string | null): UseQueryResult<User> {
+export function useUser(
+  id: string | null,
+  family: TokenFamily = "tenant",
+): UseQueryResult<User> {
   return useQuery<User>({
-    queryKey: userKeys.detail(id ?? ""),
-    queryFn: () => apiGetUser(id as string),
+    queryKey: userKeys.detail(id ?? "", family),
+    queryFn: () => apiGetUser(id as string, family),
     enabled: isApiEnabled() && !!id,
     refetchOnWindowFocus: false,
     staleTime: 30_000,
@@ -452,46 +493,45 @@ export function useUser(id: string | null): UseQueryResult<User> {
 }
 
 /** POST /admin/users — create. */
-export function useCreateUser(): UseMutationResult<
-  User,
-  unknown,
-  UserCreate
-> {
+export function useCreateUser(
+  family: TokenFamily = "tenant",
+): UseMutationResult<User, unknown, UserCreate> {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: UserCreate) => apiCreateUser(body),
+    mutationFn: (body: UserCreate) => apiCreateUser(body, family),
     onSuccess: () => qc.invalidateQueries({ queryKey: userKeys.all }),
   });
 }
 
 /** PATCH /admin/users/:id — partial update. */
-export function useUpdateUser(): UseMutationResult<
+export function useUpdateUser(
+  family: TokenFamily = "tenant",
+): UseMutationResult<
   User,
   unknown,
   { id: string; body: UserUpdate; updatedAt?: string }
 > {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, body, updatedAt }) => apiUpdateUser(id, body, updatedAt),
+    mutationFn: ({ id, body, updatedAt }) =>
+      apiUpdateUser(id, body, updatedAt, family),
     onSuccess: (row) => {
       qc.invalidateQueries({ queryKey: userKeys.all });
-      qc.setQueryData(userKeys.detail(row.id), row);
+      qc.setQueryData(userKeys.detail(row.id, family), row);
     },
   });
 }
 
 /** DELETE /admin/users/:id — hard delete. */
-export function useDeleteUser(): UseMutationResult<
-  void,
-  unknown,
-  { id: string; confirm: string }
-> {
+export function useDeleteUser(
+  family: TokenFamily = "tenant",
+): UseMutationResult<void, unknown, { id: string; confirm: string }> {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, confirm }) => apiDeleteUser(id, confirm),
+    mutationFn: ({ id, confirm }) => apiDeleteUser(id, confirm, family),
     onSuccess: (_void, { id }) => {
       qc.invalidateQueries({ queryKey: userKeys.all });
-      qc.removeQueries({ queryKey: userKeys.detail(id) });
+      qc.removeQueries({ queryKey: userKeys.detail(id, family) });
     },
   });
 }
@@ -502,45 +542,43 @@ export function useDeleteUser(): UseMutationResult<
  *  backend is expected to set the user's password directly. When omitted,
  *  the legacy "mint reset link" semantics apply (server emails a link).
  */
-export function useResetUserPassword(): UseMutationResult<
+export function useResetUserPassword(
+  family: TokenFamily = "tenant",
+): UseMutationResult<
   ResetPasswordResponse,
   unknown,
   { id: string; newPassword: string }
 > {
   return useMutation({
     mutationFn: ({ id, newPassword }) =>
-      apiResetPassword(id, { new_password: newPassword }),
+      apiResetPassword(id, { new_password: newPassword }, family),
   });
 }
 
 /** POST /admin/users/:id/suspend — set status=suspended. */
-export function useSuspendUser(): UseMutationResult<
-  User,
-  unknown,
-  { id: string; updatedAt?: string }
-> {
+export function useSuspendUser(
+  family: TokenFamily = "tenant",
+): UseMutationResult<User, unknown, { id: string; updatedAt?: string }> {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, updatedAt }) => apiSuspendUser(id, updatedAt),
+    mutationFn: ({ id, updatedAt }) => apiSuspendUser(id, updatedAt, family),
     onSuccess: (row) => {
       qc.invalidateQueries({ queryKey: userKeys.all });
-      qc.setQueryData(userKeys.detail(row.id), row);
+      qc.setQueryData(userKeys.detail(row.id, family), row);
     },
   });
 }
 
 /** POST /admin/users/:id/activate — set status=active. */
-export function useActivateUser(): UseMutationResult<
-  User,
-  unknown,
-  { id: string; updatedAt?: string }
-> {
+export function useActivateUser(
+  family: TokenFamily = "tenant",
+): UseMutationResult<User, unknown, { id: string; updatedAt?: string }> {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, updatedAt }) => apiActivateUser(id, updatedAt),
+    mutationFn: ({ id, updatedAt }) => apiActivateUser(id, updatedAt, family),
     onSuccess: (row) => {
       qc.invalidateQueries({ queryKey: userKeys.all });
-      qc.setQueryData(userKeys.detail(row.id), row);
+      qc.setQueryData(userKeys.detail(row.id, family), row);
     },
   });
 }
@@ -550,10 +588,11 @@ export function useActivateUser(): UseMutationResult<
 /** GET /admin/users/:id/menu-overrides */
 export function useUserMenuOverridesApi(
   userId: string | null,
+  family: TokenFamily = "tenant",
 ): UseQueryResult<UserOverridesResponse> {
   return useQuery<UserOverridesResponse>({
-    queryKey: userKeys.overrides(userId ?? ""),
-    queryFn: () => apiGetUserMenuOverrides(userId as string),
+    queryKey: userKeys.overrides(userId ?? "", family),
+    queryFn: () => apiGetUserMenuOverrides(userId as string, family),
     enabled: isApiEnabled() && !!userId,
     refetchOnWindowFocus: false,
     staleTime: 30_000,
@@ -561,16 +600,19 @@ export function useUserMenuOverridesApi(
 }
 
 /** PUT /admin/users/:id/menu-overrides */
-export function useReplaceUserMenuOverrides(): UseMutationResult<
+export function useReplaceUserMenuOverrides(
+  family: TokenFamily = "tenant",
+): UseMutationResult<
   UserOverridesResponse,
   unknown,
   { id: string; body: UserOverridesReplace }
 > {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, body }) => apiReplaceUserMenuOverrides(id, body),
+    mutationFn: ({ id, body }) =>
+      apiReplaceUserMenuOverrides(id, body, family),
     onSuccess: (data, { id }) => {
-      qc.setQueryData(userKeys.overrides(id), data);
+      qc.setQueryData(userKeys.overrides(id, family), data);
       // The affected user's RESOLVED menu set changed on the server.
       // Invalidate it so any mounted consumer (the admin's own sidebar,
       // and the target user's session on another device) refetches.
@@ -580,14 +622,16 @@ export function useReplaceUserMenuOverrides(): UseMutationResult<
 }
 
 /** DELETE /admin/users/:id/menu-overrides */
-export function useClearUserMenuOverrides(): UseMutationResult<
+export function useClearUserMenuOverrides(
+  family: TokenFamily = "tenant",
+): UseMutationResult<
   void,
   unknown,
   string
 > {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => apiClearUserMenuOverrides(id),
+    mutationFn: (id: string) => apiClearUserMenuOverrides(id, family),
     onSuccess: (_void, id) => {
       qc.invalidateQueries({ queryKey: userKeys.overrides(id) });
       // The affected user's RESOLVED menu set changed on the server.
@@ -602,13 +646,24 @@ export function useClearUserMenuOverrides(): UseMutationResult<
 
 export const menuKeyKeys = {
   all: ["api", "admin", "menu-keys"] as const,
+  list: (family: TokenFamily = "tenant") =>
+    [...menuKeyKeys.all, "list", family] as const,
 };
 
-/** GET /admin/menu-keys — the 10 admin menu keys. */
-export function useAdminMenuKeys(): UseQueryResult<AdminMenuKeyResponse[]> {
+/**
+ * GET /admin/menu-keys — the admin menu-key catalogue.
+ *
+ * `family` selects the token family the request presents. It MUST follow
+ * the session that authenticated the current view — see `rolesApi.ts`'s
+ * `authToken` for why presenting the wrong family silently changes which
+ * server-side authorization branch runs.
+ */
+export function useAdminMenuKeys(
+  family: TokenFamily = "tenant",
+): UseQueryResult<AdminMenuKeyResponse[]> {
   return useQuery<AdminMenuKeyResponse[]>({
-    queryKey: menuKeyKeys.all,
-    queryFn: () => apiListMenuKeys(),
+    queryKey: menuKeyKeys.list(family),
+    queryFn: () => apiListMenuKeys(family),
     enabled: isApiEnabled(),
     refetchOnWindowFocus: false,
     staleTime: 5 * 60_000, // catalogue is static
@@ -619,18 +674,38 @@ export function useAdminMenuKeys(): UseQueryResult<AdminMenuKeyResponse[]> {
 // Roles — spec §2
 // ---------------------------------------------------------------------------
 
+/**
+ * The query keys for the role registry.
+ *
+ * The family is part of every key for the same reason it is part of
+ * `userKeys` — the key is what decides whether the `queryFn` RE-RUNS, and a
+ * family change (the platform-only session resolving after the first
+ * render) must re-issue the request with the correct credential.
+ */
 export const roleKeys = {
   all: ["api", "admin", "roles"] as const,
-  list: () => [...roleKeys.all, "list"] as const,
-  detail: (slug: string) => [...roleKeys.all, "detail", slug] as const,
-  matrix: (slug: string) => [...roleKeys.all, "matrix", slug] as const,
+  list: (family: TokenFamily = "tenant") =>
+    [...roleKeys.all, "list", family] as const,
+  detail: (slug: string, family: TokenFamily = "tenant") =>
+    [...roleKeys.all, "detail", family, slug] as const,
+  matrix: (slug: string, family: TokenFamily = "tenant") =>
+    [...roleKeys.all, "matrix", family, slug] as const,
 };
 
-/** GET /admin/roles */
-export function useRoles(): UseQueryResult<Role[]> {
+/**
+ * GET /admin/roles
+ *
+ * `family` selects the token family the request presents. It MUST follow
+ * the session that authenticated the current view — see `rolesApi.ts`'s
+ * `authToken` for why presenting the wrong family silently changes which
+ * server-side authorization branch runs.
+ */
+export function useRoles(
+  family: TokenFamily = "tenant",
+): UseQueryResult<Role[]> {
   return useQuery<Role[]>({
-    queryKey: roleKeys.list(),
-    queryFn: () => apiListRoles(),
+    queryKey: roleKeys.list(family),
+    queryFn: () => apiListRoles(family),
     enabled: isApiEnabled(),
     refetchOnWindowFocus: false,
     staleTime: 30_000,
@@ -638,10 +713,13 @@ export function useRoles(): UseQueryResult<Role[]> {
 }
 
 /** GET /admin/roles/:role */
-export function useRole(slug: string | null): UseQueryResult<Role> {
+export function useRole(
+  slug: string | null,
+  family: TokenFamily = "tenant",
+): UseQueryResult<Role> {
   return useQuery<Role>({
-    queryKey: roleKeys.detail(slug ?? ""),
-    queryFn: () => apiGetRole(slug as string),
+    queryKey: roleKeys.detail(slug ?? "", family),
+    queryFn: () => apiGetRole(slug as string, family),
     enabled: isApiEnabled() && !!slug,
     refetchOnWindowFocus: false,
     staleTime: 30_000,
@@ -649,7 +727,9 @@ export function useRole(slug: string | null): UseQueryResult<Role> {
 }
 
 /** PATCH /admin/roles/:role */
-export function useUpdateRole(): UseMutationResult<
+export function useUpdateRole(
+  family: TokenFamily = "tenant",
+): UseMutationResult<
   Role,
   unknown,
   { slug: string; body: RoleUpdate; updatedAt?: string }
@@ -657,56 +737,62 @@ export function useUpdateRole(): UseMutationResult<
   const qc = useQueryClient();
   return useMutation({
     mutationFn: ({ slug, body, updatedAt }) =>
-      apiUpdateRole(slug, body, updatedAt),
+      apiUpdateRole(slug, body, updatedAt, family),
     onSuccess: (row, { slug }) => {
       qc.invalidateQueries({ queryKey: roleKeys.all });
-      qc.setQueryData(roleKeys.detail(slug), row);
+      qc.setQueryData(roleKeys.detail(slug, family), row);
     },
   });
 }
 
 /** PATCH /admin/roles/:role/status */
-export function useSetRoleStatus(): UseMutationResult<
+export function useSetRoleStatus(
+  family: TokenFamily = "tenant",
+): UseMutationResult<
   Role,
   unknown,
   { slug: string; body: RoleStatusUpdate }
 > {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ slug, body }) => apiSetRoleStatus(slug, body),
+    mutationFn: ({ slug, body }) => apiSetRoleStatus(slug, body, family),
     onSuccess: (row, { slug }) => {
       qc.invalidateQueries({ queryKey: roleKeys.all });
-      qc.setQueryData(roleKeys.detail(slug), row);
+      qc.setQueryData(roleKeys.detail(slug, family), row);
     },
   });
 }
 
 /** POST /admin/roles */
-export function useCreateRole(): UseMutationResult<
+export function useCreateRole(
+  family: TokenFamily = "tenant",
+): UseMutationResult<
   Role,
   unknown,
   RoleCreate
 > {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (body: RoleCreate) => apiCreateRole(body),
+    mutationFn: (body: RoleCreate) => apiCreateRole(body, family),
     onSuccess: () => qc.invalidateQueries({ queryKey: roleKeys.all }),
   });
 }
 
 /** DELETE /admin/roles/:role */
-export function useDeleteRole(): UseMutationResult<
+export function useDeleteRole(
+  family: TokenFamily = "tenant",
+): UseMutationResult<
   void,
   unknown,
   string
 > {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: (slug: string) => apiDeleteRole(slug),
+    mutationFn: (slug: string) => apiDeleteRole(slug, family),
     onSuccess: (_void, slug) => {
       qc.invalidateQueries({ queryKey: roleKeys.all });
-      qc.removeQueries({ queryKey: roleKeys.detail(slug) });
-      qc.removeQueries({ queryKey: roleKeys.matrix(slug) });
+      qc.removeQueries({ queryKey: roleKeys.detail(slug, family) });
+      qc.removeQueries({ queryKey: roleKeys.matrix(slug, family) });
     },
   });
 }
@@ -714,10 +800,11 @@ export function useDeleteRole(): UseMutationResult<
 /** GET /admin/roles/:role/menu-permissions */
 export function useRoleMenuPermissionsApi(
   slug: string | null,
+  family: TokenFamily = "tenant",
 ): UseQueryResult<RoleMenuPermissions> {
   return useQuery<RoleMenuPermissions>({
-    queryKey: roleKeys.matrix(slug ?? ""),
-    queryFn: () => apiGetRoleMenuPermissions(slug as string),
+    queryKey: roleKeys.matrix(slug ?? "", family),
+    queryFn: () => apiGetRoleMenuPermissions(slug as string, family),
     enabled: isApiEnabled() && !!slug,
     // A role's menu assignment can be changed by a superadmin on another
     // device. Refetching on focus is how that reaches the user whose
@@ -729,16 +816,18 @@ export function useRoleMenuPermissionsApi(
 }
 
 /** PUT /admin/roles/:role/menu-permissions */
-export function usePutRoleMenuPermissions(): UseMutationResult<
+export function usePutRoleMenuPermissions(
+  family: TokenFamily = "tenant",
+): UseMutationResult<
   RoleMenuPermissions,
   unknown,
   { slug: string; body: RoleMenuPermissionsReplace }
 > {
   const qc = useQueryClient();
   return useMutation({
-    mutationFn: ({ slug, body }) => apiPutRoleMenuPermissions(slug, body),
+    mutationFn: ({ slug, body }) => apiPutRoleMenuPermissions(slug, body, family),
     onSuccess: (data, { slug }) => {
-      qc.setQueryData(roleKeys.matrix(slug), data);
+      qc.setQueryData(roleKeys.matrix(slug, family), data);
       // Drop every other role's matrix too. The PUT is a full replace for
       // ONE role, but the sidebar reads one role at a time and the
       // TanStack cache keys each role separately — invalidating the

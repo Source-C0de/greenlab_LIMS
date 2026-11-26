@@ -43,6 +43,7 @@ import {
 } from "@/presentation/hooks/useRoleRegistry";
 import { type ToggleableRole } from "@/infrastructure/mock/data/rolePermissions";
 import { isApiEnabled } from "@/infrastructure/api/api";
+import type { TokenFamily } from "@/infrastructure/api/auth";
 import {
   useRoles,
   useUpdateRole,
@@ -123,12 +124,36 @@ export default function RolesAdmin() {
   const localMatrix = useRoleMenuMatrix();
   const localRoleAdmin = useRoleAdmin();
   const localRegistry = useRoleRegistry();
-  const rolesQuery = useRoles();
-  const updateMut = useUpdateRole();
-  const setStatusMut = useSetRoleStatus();
-  const createMut = useCreateRole();
-  const deleteMut = useDeleteRole();
-  const putMatrixMut = usePutRoleMenuPermissions();
+  // ── The token family for this page ──────────────────────────────────────
+  //
+  // `/admin/roles` is declared `platformOnly` (`App.tsx`), so the SUPERADMIN
+  // session is the one that serves it — the guard consults the superadmin
+  // session only, and renders the page whenever one exists.
+  //
+  // So the family here is `"superadmin"` UNCONDITIONALLY. It is NOT
+  // `useTokenFamily()`'s result: that hook resolves "the family of the
+  // session that authenticated the view", and when a superadmin is ALSO
+  // signed into the laboratory app (two independent sessions in two
+  // separate storage slots) it would answer "tenant" — which is wrong for
+  // this route.
+  //
+  // Every WRITE below is guarded by `require_superadmin_role` →
+  // `get_current_superadmin`, which accepts ONLY a `superadmin_access` token
+  // (`backend/app/core/deps.py`). A tenant token gets 401 "Wrong token type".
+  // So the tenant family on this route is not merely wrong — it is always a
+  // 401, and the symptom would be "the role table renders, but no role can
+  // be created, edited, archived or deleted".
+  //
+  // The READS accept either family (`get_current_user_or_superadmin`), but
+  // presenting the superadmin token to them is equally correct: it is the
+  // identity that was actually admitted.
+  const family: TokenFamily = "superadmin";
+  const rolesQuery = useRoles(family);
+  const updateMut = useUpdateRole(family);
+  const setStatusMut = useSetRoleStatus(family);
+  const createMut = useCreateRole(family);
+  const deleteMut = useDeleteRole(family);
+  const putMatrixMut = usePutRoleMenuPermissions(family);
 
   // The list of roles to render. In API mode the server is the source of
   // truth. In mock mode, the registry's seed + custom list.
@@ -241,7 +266,10 @@ export default function RolesAdmin() {
   // API mode: the server is authoritative for this role's cells. Passing
   // `null` when the modal is closed keeps the query disabled, so no
   // wasted request.
-  const permissionsQuery = useRoleMenuPermissionsApi(api ? assignMenusRole : null);
+  const permissionsQuery = useRoleMenuPermissionsApi(
+    api ? assignMenusRole : null,
+    family,
+  );
 
   // ---------------------------------------------------------------------
   // Dialog state.

@@ -65,9 +65,13 @@ interface ProtectedRouteProps {
    * `require_authenticated_or_superadmin` (reads)
    * (`backend/app/core/deps.py:256-330`), which accept a tenant `access`
    * token whose role is `admin` OR a superadmin `superadmin_access` token.
-   * The API client agrees — `usersApi.authToken()` is
-   * `getSuperadminToken() ?? getToken()` — so the page works under either
-   * family.
+   * The API client agrees — the page resolves the family from the session
+   * that serves it (`useTokenFamily()`) and passes it down explicitly — so
+   * the page works under either family. It must NOT pick "whichever token
+   * is in storage": the backend's `require_admin_or_superadmin` returns
+   * early for a platform principal and SKIPS the tenant `admin` role check,
+   * so a superadmin token would hand a laboratory admin platform authority
+   * over their own writes.
    *
    * The page was nevertheless behind `platformOnly`, which consults ONLY the
    * superadmin session. A laboratory `admin` therefore got
@@ -135,6 +139,29 @@ export function ProtectedRoute({
     superadminUser,
   } = useAuth();
 
+  // ── The two platform props are MUTUALLY EXCLUSIVE ──────────────────────
+  //
+  // `platformOnly` means "consult the superadmin session ONLY". `allowPlatform`
+  // means "admit EITHER family". They describe opposite admission policies, and
+  // the dual branch below runs FIRST — so a route declaring both would be
+  // silently served as a DUAL-FAMILY route, and the `platformOnly` intent
+  // would be lost with no warning.
+  //
+  // This is a programming error, not a runtime condition, so it is a hard
+  // failure in development. In production it degrades to the dual branch (the
+  // more permissive one) rather than throwing inside a render — a thrown
+  // error here would blank the page, and the route is still served correctly
+  // by the dual family.
+  if (allowPlatform && platformOnly) {
+    if (import.meta.env.DEV) {
+      throw new Error(
+        "ProtectedRoute: `platformOnly` and `allowPlatform` are mutually " +
+          "exclusive. `platformOnly` = superadmin session only; " +
+          "`allowPlatform` = either family. Declare one.",
+      );
+    }
+  }
+
   // ── Dual-family guard ─────────────────────────────────────────────────
   // A route served by BOTH token families. The tenant session is tried
   // FIRST, because it is the one that can actually serve a TENANT page
@@ -158,6 +185,12 @@ export function ProtectedRoute({
     //    so a tenant session can never fall through to the platform branch
     //    below. That removes the "which family won" ambiguity entirely:
     //    the presence of a tenant session is decisive.
+    //
+    //    `user` is non-null whenever `isAuthenticated` is true — the provider
+    //    derives both from the same `AuthState`, so there is no state in
+    //    which one is set and the other is not. TypeScript cannot express
+    //    that correlation across two separate booleans, so the check below
+    //    is a runtime guard rather than a type assertion.
     if (isAuthenticated) {
       if (!user) return <Redirect to={ANONYMOUS_REDIRECT} />;
       if (roles && !roles.includes(user.role)) {

@@ -200,15 +200,15 @@ export function Sidebar({ isOpen }: SidebarProps) {
     //
     // `/admin/users` is different: the backend guards it with
     // `require_admin_or_superadmin` / `require_authenticated_or_superadmin`
-    // (`backend/app/core/deps.py:256-330`), which accept a tenant `admin`
+    // (in the backend's `app/core/deps.py`), which accept a tenant `admin`
     // token, and the route is now a dual-family route (`allowPlatform`).
     //
     // The `saas_admin` key is deliberately NOT split into a dedicated
     // `admin_users` key. The backend's menu catalogue is generated from
     // THIS registry (`backend/scripts/sync_menu_catalogue.py --check` is a
-    // CI gate), the legacy map collapses `users`/`roles` into
+    // CI gate), the backend's legacy key map collapses `users`/`roles` into
     // `saas_admin` and "cannot be split again"
-    // (`backend/app/domains/roles/menu_catalogue.py:265`), and
+    // (`backend/app/domains/roles/menu_catalogue.py`), and
     // `useEffectiveMenuVisibility` treats a key the server never mentions
     // as DENIED — so a new key would hide the link in API mode.
     items.push(

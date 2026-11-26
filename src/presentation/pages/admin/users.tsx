@@ -30,6 +30,7 @@ import {
   type UserStatus,
 } from "@/infrastructure/mock/data/users";
 import { useRoleLabels } from "@/presentation/hooks/useRoleLabels";
+import { useTokenFamily } from "@/presentation/hooks/useTokenFamily";
 import { isApiEnabled } from "@/infrastructure/api/api";
 import {
   useUsers,
@@ -144,7 +145,6 @@ export default function UsersAdmin() {
   // Data layer — API or mock, depending on VITE_USE_API.
   // ---------------------------------------------------------------------
   const api = isApiEnabled();
-  const usersQuery = useUsers();
 
   // ── Which session serves this page? ─────────────────────────────────────
   //
@@ -162,20 +162,29 @@ export default function UsersAdmin() {
   //   - a laboratory `admin` serves it with the TENANT token;
   //   - the platform console serves it with the SUPERADMIN token.
   //
-  // `usersApi.authToken()` prefers the superadmin token (mirroring
-  // `rolesApi.ts`) and falls back to the tenant token, so the directory
-  // renders under either family and "Add User" works in both.
+  // `family` resolves WHICH token that is. It follows the session that
+  // authenticated the view — NOT "whichever token is in storage".
   //
-  // Note: when BOTH sessions exist, the superadmin token wins, so the
-  // request is attributed to the platform operator. That is the price of
-  // the token precedence the platform console depends on — see
-  // `usersApi.ts:245-271`.
-  const createMut = useCreateUser();
-  const updateMut = useUpdateUser();
-  const deleteMut = useDeleteUser();
-  const resetMut = useResetUserPassword();
-  const suspendMut = useSuspendUser();
-  const activateMut = useActivateUser();
+  // That distinction is an authorization decision, not a convenience: the
+  // backend's `require_admin_or_superadmin` checks
+  // `isinstance(current, SuperadminUser)` FIRST and returns immediately for
+  // a platform principal, SKIPPING the tenant `admin` role check
+  // (`backend/app/core/deps.py:288-291`). Presenting the superadmin token
+  // to a laboratory admin would therefore execute their write with
+  // platform authority — the tenant-side check silently bypassed. See
+  // `useTokenFamily.ts` for the full reasoning.
+  //
+  // When BOTH sessions exist the TENANT session governs (it is the one
+  // that can serve a laboratory page), so the request is attributed to the
+  // laboratory admin — which is the correct attribution.
+  const family = useTokenFamily();
+  const usersQuery = useUsers({}, family);
+  const createMut = useCreateUser(family);
+  const updateMut = useUpdateUser(family);
+  const deleteMut = useDeleteUser(family);
+  const resetMut = useResetUserPassword(family);
+  const suspendMut = useSuspendUser(family);
+  const activateMut = useActivateUser(family);
 
   // Local (mock) state — used only when the API is disabled.
   const [mockList, setMockList] = useState<SaaSUser[]>(mockUsers);

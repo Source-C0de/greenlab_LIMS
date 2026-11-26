@@ -33,6 +33,33 @@ export function installLocalStorage(): void {
       return store.size;
     },
   };
+
+  // ── Preserve the REAL `window` when there is one ───────────────────────
+  //
+  // This helper was written for the `node` environment, where there is no
+  // `window` at all — so it replaced the global wholesale. In a jsdom
+  // environment that DESTROYS jsdom's window: React DOM reads
+  // `window.document` during commit, and a window without it makes
+  // `getActiveElementDeep` throw "Right-hand side of 'instanceof' is not an
+  // object" — every render fails.
+  //
+  // So in jsdom we install the shim onto the EXISTING window, which keeps
+  // `document`, `HTMLElement`, and everything else React depends on. Only
+  // `localStorage` (and the event listeners) are replaced.
+  const existing = (globalThis as unknown as { window?: Record<string, unknown> }).window;
+  if (existing && typeof existing === "object") {
+    try {
+      Object.defineProperty(existing, "localStorage", {
+        value: shim,
+        configurable: true,
+        writable: true,
+      });
+      return;
+    } catch {
+      // Fall through to the wholesale replacement below.
+    }
+  }
+
   vi.stubGlobal("window", {
     localStorage: shim,
     addEventListener: () => {},

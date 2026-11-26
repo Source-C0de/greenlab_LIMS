@@ -111,6 +111,31 @@ interface ApiFetchInit extends Omit<RequestInit, "body"> {
    * must present the superadmin token, or it is rejected with 401 "Wrong
    * token type". See `api/auth.ts` for the full description of the two
    * families.
+   *
+   * ── `null` vs `undefined` ───────────────────────────────────────────────
+   * `undefined` means "no opinion" → fall back to the tenant token (the
+   * legacy default for every caller that never opted in).
+   *
+   * `null` means "THIS FAMILY HAS NO TOKEN — send none". It must NOT fall
+   * back to the other family. The token families are mutually exclusive and
+   * the backend decides its authorization branch by the IDENTITY the token
+   * resolves to (`backend/app/core/deps.py:288-291`):
+   *
+   *     async def _check(current = Depends(get_current_user_or_superadmin)):
+   *         if isinstance(current, SuperadminUser):
+   *             return current          # ← tenant role check SKIPPED
+   *         if current.role != UserRole.admin:
+   *             raise HTTPException(403, ...)
+   *
+   * So substituting the tenant token for a requested superadmin one (or
+   * vice versa) is not a cosmetic fallback — it changes which server-side
+   * authorization branch runs. A caller that declares a family and has no
+   * token for it must send NOTHING and get a clean 401, never the other
+   * family's credential.
+   *
+   * This distinction is what makes the explicit-family guarantee in
+   * `usersApi`/`rolesApi` hold end-to-end rather than only at the call
+   * site.
    */
   token?: string | null;
   /**
@@ -255,8 +280,35 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
   //
   // An explicit `token` overrides the default tenant token — that is how the
   // superadmin surface presents its own token family.
-  const runtimeToken = skipAuth ? null : (tokenOverride ?? getToken());
-  const envToken = skipAuth ? null : import.meta.env.VITE_API_TOKEN?.trim();
+  //
+  // ── The three-way distinction ───────────────────────────────────────────
+  //   token === undefined → "no opinion" → use the TENANT token (the legacy
+  //                        default for every caller that never opted in).
+  //   token === null      → "THIS FAMILY HAS NO TOKEN" → send NOTHING.
+  //   token === "<jwt>"   → send exactly this token.
+  //
+  // The `null` case must NOT fall through to `getToken()`. The two families
+  // are mutually exclusive and the backend picks its authorization branch by
+  // the identity the token resolves to — so substituting the other family's
+  // credential silently changes WHICH authorization runs
+  // (`backend/app/core/deps.py:288-291`). It would also mis-route the 401
+  // refresher: `tokenFamilyOf(token)` matches by storage slot, so a
+  // substituted token is classified as the other family, and refreshing
+  // that family cannot recover the request AND destroys the other session
+  // (see the note at `api.ts:186-194`).
+  //
+  // The `envToken` fallback is suppressed for an explicit `null` for the
+  // same reason — `VITE_API_TOKEN` is a TENANT token, so resurrecting it
+  // would hand a tenant credential to a platform route.
+  const runtimeToken = skipAuth
+    ? null
+    : tokenOverride !== undefined
+      ? tokenOverride
+      : getToken();
+  const envToken =
+    skipAuth || tokenOverride === null
+      ? null
+      : import.meta.env.VITE_API_TOKEN?.trim();
   const token = runtimeToken ?? envToken;
   if (token && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`);

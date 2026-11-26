@@ -96,15 +96,45 @@ afterEach(() => {
 });
 
 describe("rolesApi token family", () => {
-  it("sends the SUPERADMIN token on the reads (they accept either family)", async () => {
-    // The platform console holds ONLY a superadmin token, so the reads must
-    // present it. The backend's read guard is dual-family
-    // (`get_current_user_or_superadmin`) precisely because the Roles page
-    // is behind `<ProtectedRoute platformOnly>`.
+  // ── The contract ────────────────────────────────────────────────────────
+  //
+  // The token family is an EXPLICIT parameter, and it must follow the
+  // session that authenticated the current view:
+  //
+  //   family="tenant"     → present the TENANT access token
+  //   family="superadmin" → present the SUPERADMIN access token
+  //
+  // It is NOT "whichever token happens to be in storage". The backend's
+  // `require_admin_or_superadmin` checks `isinstance(current, SuperadminUser)`
+  // FIRST and returns immediately for a platform principal, SKIPPING the
+  // tenant `admin` role check (`backend/app/core/deps.py:288-291`). So
+  // presenting the superadmin token to a laboratory admin would execute
+  // their write with platform authority — the tenant-side authorization
+  // silently bypassed. That is exactly what the two-family split
+  // (ADR 0007) exists to prevent.
+  //
+  // The default is `"tenant"`, so a caller that does not state a family
+  // gets the tenant token — the family that CANNOT grant platform
+  // authority.
+
+  it("sends the TENANT token when the family is 'tenant' and BOTH sessions exist", async () => {
+    // THE REGRESSION THIS FIX ADDRESSES. Under the old
+    // `getSuperadminToken() ?? getToken()` precedence, this sent
+    // "sa-access" — a laboratory admin's request was attributed to the
+    // platform operator.
     setToken("tenant-access");
     setSuperadminToken("sa-access");
 
-    await listRoles();
+    await listRoles("tenant");
+
+    expect(authHeader()).toBe("Bearer tenant-access");
+  });
+
+  it("sends the SUPERADMIN token when the family is 'superadmin' and BOTH sessions exist", async () => {
+    setToken("tenant-access");
+    setSuperadminToken("sa-access");
+
+    await listRoles("superadmin");
 
     expect(authHeader()).toBe("Bearer sa-access");
   });
@@ -119,10 +149,13 @@ describe("rolesApi token family", () => {
   });
 
   it("uses the superadmin token on the reads when ONLY a superadmin session exists", async () => {
+    // A superadmin-only session has NO tenant token. The old client sent no
+    // Authorization header at all and the backend answered 401 "Not
+    // authenticated" — the role table rendered with headers and no rows.
     clearToken();
     setSuperadminToken("sa-access");
 
-    await listMenuKeys();
+    await listMenuKeys("superadmin");
 
     expect(authHeader()).toBe("Bearer sa-access");
   });
@@ -131,7 +164,7 @@ describe("rolesApi token family", () => {
     setToken("tenant-access");
     setSuperadminToken("sa-access");
 
-    await createRole(CREATE_BODY);
+    await createRole(CREATE_BODY, "superadmin");
 
     expect(authHeader()).toBe("Bearer sa-access");
   });
@@ -140,7 +173,7 @@ describe("rolesApi token family", () => {
     setToken("tenant-access");
     setSuperadminToken("sa-access");
 
-    await updateRole("analyst", { labelEn: "Lab Analyst" });
+    await updateRole("analyst", { labelEn: "Lab Analyst" }, undefined, "superadmin");
 
     expect(authHeader()).toBe("Bearer sa-access");
   });
@@ -149,7 +182,7 @@ describe("rolesApi token family", () => {
     setToken("tenant-access");
     setSuperadminToken("sa-access");
 
-    await setRoleStatus("analyst", { isActive: false });
+    await setRoleStatus("analyst", { isActive: false }, "superadmin");
 
     expect(authHeader()).toBe("Bearer sa-access");
   });
@@ -161,7 +194,7 @@ describe("rolesApi token family", () => {
       jsonResponse(envelope({ role: "analyst", cells: [] })),
     );
 
-    await getRoleMenuPermissions("analyst");
+    await getRoleMenuPermissions("analyst", "superadmin");
 
     expect(authHeader()).toBe("Bearer sa-access");
   });
@@ -173,7 +206,7 @@ describe("rolesApi token family", () => {
       jsonResponse(envelope({ role: "analyst", cells: [] })),
     );
 
-    await putRoleMenuPermissions("analyst", { cells: [] });
+    await putRoleMenuPermissions("analyst", { cells: [] }, "superadmin");
 
     expect(authHeader()).toBe("Bearer sa-access");
   });
@@ -197,9 +230,39 @@ describe("rolesApi token family", () => {
     clearToken();
     setSuperadminToken("sa-access");
 
-    await createRole(CREATE_BODY);
+    await createRole(CREATE_BODY, "superadmin");
 
     expect(authHeader()).toBe("Bearer sa-access");
+  });
+
+  it("sends NO Authorization header when the requested family has no token", async () => {
+    // THE CROSS-FAMILY FALLBACK GUARD.
+    //
+    // The caller declared "superadmin" but only a tenant token is stored.
+    // The request must go out with NO credential, and the backend must
+    // answer a clean 401 — it must NOT borrow the tenant token.
+    //
+    // The families are mutually exclusive and the backend picks its
+    // authorization branch by the identity the token resolves to. A
+    // substituted token would silently change WHICH branch runs, and it
+    // would also mis-route the 401 refresher (`tokenFamilyOf` matches by
+    // storage slot), so refreshing that family cannot recover the request
+    // AND destroys the other session.
+    setToken("tenant-access");
+    clearSuperadminToken();
+
+    await createRole(CREATE_BODY, "superadmin");
+
+    expect(authHeader()).toBeNull();
+  });
+
+  it("sends NO Authorization header when the TENANT family has no token", async () => {
+    clearToken();
+    setSuperadminToken("sa-access");
+
+    await createRole(CREATE_BODY, "tenant");
+
+    expect(authHeader()).toBeNull();
   });
 });
 
@@ -261,7 +324,7 @@ describe("rolesApi DELETE", () => {
     setToken("tenant-access");
     setSuperadminToken("sa-access");
 
-    await deleteRole("qa_supervisor");
+    await deleteRole("qa_supervisor", "superadmin");
 
     expect(authHeader()).toBe("Bearer sa-access");
   });

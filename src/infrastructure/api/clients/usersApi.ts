@@ -7,7 +7,11 @@
  */
 
 import { apiFetch } from "@/infrastructure/api/api";
-import { getSuperadminToken, getToken } from "@/infrastructure/api/auth";
+import {
+  getSuperadminToken,
+  getToken,
+  type TokenFamily,
+} from "@/infrastructure/api/auth";
 import {
   getApiErrorCode as sharedGetApiErrorCode,
   unwrapData,
@@ -233,11 +237,12 @@ export interface ApiErrorEnvelope {
  */
 async function unwrap<T>(
   path: string,
-  init?: Parameters<typeof apiFetch>[1],
+  init: Parameters<typeof apiFetch>[1] | undefined,
+  family: TokenFamily,
 ): Promise<T> {
   const env = await apiFetch<SuccessEnvelope<T>>(path, {
     ...init,
-    token: authToken(),
+    token: authToken(family),
   });
   return unwrapData(env);
 }
@@ -251,23 +256,30 @@ async function unwrap<T>(
  * token family — a tenant `access` token or a superadmin
  * `superadmin_access` token.
  *
- * The Users page is behind `<ProtectedRoute platformOnly>`
- * (`App.tsx:159`), so the SPA's platform console holds a **superadmin**
- * token and normally has NO tenant token. This client used to send the
- * tenant token on every call, so every request went out unauthenticated
- * and the directory rendered empty behind a "not available to a platform
- * session" notice.
+ * ── Why the family is an explicit parameter ───────────────────────────────
  *
- * The superadmin token is preferred; the tenant token is the fallback so
- * a tenant admin still reaches the routes. This mirrors `rolesApi.ts`.
+ * The family must follow the session that AUTHENTICATED the current view,
+ * not "whichever token happens to be stored". The backend's
+ * `require_admin_or_superadmin` checks `isinstance(current, SuperadminUser)`
+ * FIRST and returns immediately for a platform principal, SKIPPING the
+ * tenant `admin` role check (`backend/app/core/deps.py:288-291`).
+ *
+ * So if a laboratory `admin` who also has a superadmin token in storage
+ * sent the superadmin token, their write would be executed as a platform
+ * operator — the tenant-side authorization would be silently bypassed.
+ * That is exactly what the two-family split (ADR 0007) exists to prevent,
+ * and it must not be re-introduced by client-side token choice.
+ *
+ * The caller therefore states which session it is acting as. This mirrors
+ * `rolesApi.ts`.
  *
  * The token is passed EXPLICITLY rather than left to `apiFetch`'s implicit
  * `getToken()` lookup, so the token family is unambiguous for `apiFetch`'s
  * 401 handler, which picks its refresher by the family of the token it
  * actually sent (`api.ts` → `tokenFamilyOf`).
  */
-function authToken(): string | null {
-  return getSuperadminToken() ?? getToken();
+function authToken(family: TokenFamily): string | null {
+  return family === "superadmin" ? getSuperadminToken() : getToken();
 }
 
 function buildListQuery(filters: ListUsersFilters): string {
@@ -309,19 +321,25 @@ export function getApiErrorCode(err: unknown): string | null {
  */
 export async function listUsers(
   filters: ListUsersFilters = {},
+  family: TokenFamily = "tenant",
 ): Promise<Page<User>> {
   const env = await apiFetch<SuccessEnvelope<RawUser[]>>(
     `/admin/users${buildListQuery(filters)}`,
-    { token: authToken() },
+    { token: authToken(family) },
   );
   const { items, pagination } = unwrapPage(env);
   return { items: items.map(normalizeUser), pagination };
 }
 
 /** GET /admin/users/:id — fetch one. */
-export function getUser(id: string): Promise<User> {
+export function getUser(
+  id: string,
+  family: TokenFamily = "tenant",
+): Promise<User> {
   return unwrap<RawUser | User>(
     `/admin/users/${encodeURIComponent(id)}`,
+    undefined,
+    family,
   ).then((u) => normalizeUser(u as RawUser));
 }
 
@@ -350,10 +368,15 @@ export function normalizeUser(raw: RawUser): User {
 }
 
 /** POST /admin/users — create. Returns the new user + one-time tempPassword. */
-export function createUser(body: UserCreate): Promise<User> {
-  return unwrap<RawUser | User>("/admin/users", { method: "POST", body }).then(
-    normalizeUser,
-  );
+export function createUser(
+  body: UserCreate,
+  family: TokenFamily = "tenant",
+): Promise<User> {
+  return unwrap<RawUser | User>(
+    "/admin/users",
+    { method: "POST", body },
+    family,
+  ).then(normalizeUser);
 }
 
 /** PATCH /admin/users/:id — partial update. Pass `updatedAt` for `If-Match`. */
@@ -361,6 +384,7 @@ export function updateUser(
   id: string,
   body: UserUpdate,
   updatedAt?: string,
+  family: TokenFamily = "tenant",
 ): Promise<User> {
   return unwrap<RawUser | User>(
     `/admin/users/${encodeURIComponent(id)}`,
@@ -369,15 +393,22 @@ export function updateUser(
       body,
       headers: updatedAt ? { "If-Match": updatedAt } : undefined,
     },
+    family,
   ).then(normalizeUser);
 }
 
 /** DELETE /admin/users/:id?confirm=<username> — hard delete. */
-export function deleteUser(id: string, confirm: string): Promise<void> {
+export function deleteUser(
+  id: string,
+  confirm: string,
+  family: TokenFamily = "tenant",
+): Promise<void> {
   const qs = new URLSearchParams({ confirm }).toString();
-  return unwrap<void>(`/admin/users/${encodeURIComponent(id)}?${qs}`, {
-    method: "DELETE",
-  });
+  return unwrap<void>(
+    `/admin/users/${encodeURIComponent(id)}?${qs}`,
+    { method: "DELETE" },
+    family,
+  );
 }
 
 /** POST /admin/users/:id/reset-password.
@@ -390,41 +421,56 @@ export function deleteUser(id: string, confirm: string): Promise<void> {
 export function resetUserPassword(
   id: string,
   body: { new_password: string },
+  family: TokenFamily = "tenant",
 ): Promise<ResetPasswordResponse> {
   return unwrap<ResetPasswordResponse>(
     `/admin/users/${encodeURIComponent(id)}/reset-password`,
     { method: "POST", body },
+    family,
   );
 }
 
 /** POST /admin/users/:id/suspend — set status=suspended. */
-export function suspendUser(id: string, updatedAt?: string): Promise<User> {
+export function suspendUser(
+  id: string,
+  updatedAt?: string,
+  family: TokenFamily = "tenant",
+): Promise<User> {
   return unwrap<RawUser | User>(
     `/admin/users/${encodeURIComponent(id)}/suspend`,
     {
       method: "POST",
       headers: updatedAt ? { "If-Match": updatedAt } : undefined,
     },
+    family,
   ).then(normalizeUser);
 }
 
 /** POST /admin/users/:id/activate — set status=active. */
-export function activateUser(id: string, updatedAt?: string): Promise<User> {
+export function activateUser(
+  id: string,
+  updatedAt?: string,
+  family: TokenFamily = "tenant",
+): Promise<User> {
   return unwrap<RawUser | User>(
     `/admin/users/${encodeURIComponent(id)}/activate`,
     {
       method: "POST",
       headers: updatedAt ? { "If-Match": updatedAt } : undefined,
     },
+    family,
   ).then(normalizeUser);
 }
 
 /** GET /admin/users/:id/menu-overrides — read overrides. */
 export function getUserMenuOverrides(
   id: string,
+  family: TokenFamily = "tenant",
 ): Promise<UserOverridesResponse> {
   return unwrap<RawUserOverridesResponse>(
     `/admin/users/${encodeURIComponent(id)}/menu-overrides`,
+    undefined,
+    family,
   ).then(normalizeUserOverrides);
 }
 
@@ -432,17 +478,23 @@ export function getUserMenuOverrides(
 export function replaceUserMenuOverrides(
   id: string,
   body: UserOverridesReplace,
+  family: TokenFamily = "tenant",
 ): Promise<UserOverridesResponse> {
   return unwrap<RawUserOverridesResponse>(
     `/admin/users/${encodeURIComponent(id)}/menu-overrides`,
     { method: "PUT", body },
+    family,
   ).then(normalizeUserOverrides);
 }
 
 /** DELETE /admin/users/:id/menu-overrides — clear all. */
-export function clearUserMenuOverrides(id: string): Promise<void> {
+export function clearUserMenuOverrides(
+  id: string,
+  family: TokenFamily = "tenant",
+): Promise<void> {
   return unwrap<void>(
     `/admin/users/${encodeURIComponent(id)}/menu-overrides`,
     { method: "DELETE" },
+    family,
   );
 }

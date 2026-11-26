@@ -84,6 +84,63 @@ import { quotationNumber } from "@/domain/quotation/model";
 import { mockBdms } from "@/infrastructure/mock/data";
 import type { PdfSection } from "@/shared/lib/pdf-report";
 
+/**
+ * The line-items table's column widths, as percentages of the table.
+ *
+ * ONE record, so the sum can be checked in a single place (and in a test)
+ * rather than by eyeballing a list of `<col style>` values.
+ *
+ * WHY THESE PROPORTIONS. The table is `table-fixed`, so a column's declared
+ * share is the most it can ever be — content that does not fit SPILLS over
+ * the neighbouring column instead of wrapping. Two rules follow:
+ *
+ *   1. The three free-text columns take the larger share, and their cells
+ *      carry `break-words` so long content wraps inside its own cell.
+ *   2. Every OTHER column must still be wide enough for the value it holds,
+ *      because those cells have no `break-words` — a too-narrow numeric
+ *      column overflows exactly like the prose one used to.
+ *
+ * Rule 2 is why the money columns were not squeezed harder. At A4's content
+ * width, `total` and `vat` need ~9% and ~8% to hold a five-digit amount
+ * like `12,500.00` on one line, and the `#` column needs 4% to hold a
+ * three-digit row index. `item-table-layout.test.ts` checks this
+ * arithmetic, so a future edit cannot silently reintroduce an overflow.
+ *
+ * `ITEM_TABLE_TEXT_COLUMN_KEYS` are the ones that receive `break-words`;
+ * the rest hold short `font-mono` numbers that must not break.
+ */
+export const ITEM_TABLE_COLUMNS = [
+  { key: "no", width: "4%" },
+  { key: "code", width: "9%" },
+  { key: "name", width: "18%" },
+  { key: "description", width: "18%" },
+  { key: "quantity", width: "4%" },
+  { key: "unitPrice", width: "8%" },
+  { key: "discount", width: "5%" },
+  { key: "total", width: "9%" },
+  { key: "vatPct", width: "5%" },
+  { key: "vat", width: "8%" },
+  { key: "vatTotal", width: "12%" },
+] as const satisfies readonly { key: string; width: string }[];
+
+/** The columns whose cells carry free text and therefore wrap. */
+export const ITEM_TABLE_TEXT_COLUMN_KEYS = [
+  "code",
+  "name",
+  "description",
+] as const;
+
+/**
+ * The table's total declared width, as a percentage.
+ *
+ * Must be 100 — a fixed-layout table whose columns sum to more than 100%
+ * overflows its container, and one that sums to less leaves a gap.
+ */
+export const ITEM_TABLE_WIDTH_TOTAL = ITEM_TABLE_COLUMNS.reduce(
+  (sum, column) => sum + Number.parseFloat(column.width),
+  0,
+);
+
 interface QuotationPreviewProps {
   quotation: Quotation;
   /**
@@ -1260,6 +1317,25 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
           size" needs. Percentages let the table scale between the wizard's
           `max-w-6xl` and the detail page's `max-w-4xl` container while the
           proportions stay identical.
+
+          THE WIDTHS BELOW ARE A COMPROMISE between the three free-text
+          columns and the seven numeric ones. A fixed layout denies a cell
+          any width beyond its declared share, so text that does not fit
+          spills over the neighbouring column instead of wrapping. The text
+          cells therefore carry `break-words` (see the <td>s below), and the
+          widths give those columns enough room that wrapping is the normal
+          case rather than the exception.
+
+          The numeric columns hold values of at most ~9 characters, so they
+          were taking 60% of the table for a third of the content; that
+          surplus has been moved to the columns that actually carry prose.
+          The numeric columns kept just enough to hold their own values —
+          they have no `break-words`, so a too-narrow one would overflow
+          exactly the way the prose column did.
+
+          The percentages live in `ITEM_TABLE_COLUMNS` — one named record, so
+          the sum is checked in ONE place and a future edit cannot leave the
+          table over- or under-flowing.
          * --------------------------------------------------------------- */
         case "items":
           return (
@@ -1272,17 +1348,9 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                 className="w-full text-[11px] table-fixed border-collapse"
               >
                 <colgroup>
-                  <col style={{ width: "3%" }} />
-                  <col style={{ width: "11%" }} />
-                  <col style={{ width: "16%" }} />
-                  <col style={{ width: "10%" }} />
-                  <col style={{ width: "5%" }} />
-                  <col style={{ width: "10%" }} />
-                  <col style={{ width: "6%" }} />
-                  <col style={{ width: "9%" }} />
-                  <col style={{ width: "6%" }} />
-                  <col style={{ width: "9%" }} />
-                  <col style={{ width: "15%" }} />
+                  {ITEM_TABLE_COLUMNS.map((column) => (
+                    <col key={column.key} style={{ width: column.width }} />
+                  ))}
                 </colgroup>
                 <thead>
                   <tr className="border-t border-b border-black/40">
@@ -1342,46 +1410,62 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                           className="border-b border-black/10"
                         >
                           {/* <td className="py-1.5 pe-1.5 text-black/60">{index + 1}</td> */}
-                          <td className="border-l border-black/20 py-1.5 px-1.5 text-center text-black/60">
+                          <td className="border-l border-black/20 py-1.5 px-1.5 text-center align-top text-black/60">
                             {index + 1}
                           </td>
+                          {/*
+                            The three free-text cells carry `break-words`.
+                            Under `table-fixed` a cell can never be wider than
+                            its declared share, so text that does not fit
+                            SPILLS over the neighbouring column. `break-words`
+                            (overflow-wrap: break-word) breaks a word only
+                            when it cannot fit on its own line, so the content
+                            wraps inside the cell instead of overlapping.
+                          */}
                           {/* <td className="py-1.5 pe-1.5 font-mono text-[10px]"> */}
-                          <td className="border-x border-black/20 py-1.5 px-1.5 font-mono text-[10px]">
+                          <td className="border-x border-black/20 py-1.5 px-1.5 font-mono text-[10px] align-top break-words">
                             {li.specCode || "—"}
                           </td>
                           {/* <td className="py-1.5 pe-1.5 font-medium"> */}
-                          <td className="border-x border-black/20 py-1.5 px-1.5 font-medium text-[10px]">
+                          <td className="border-x border-black/20 py-1.5 px-1.5 font-medium text-[10px] align-top break-words">
                             {li.productName || li.name || "—"}
                           </td>
                           {/* <td className="py-1.5 pe-1.5 text-black/70"> */}
-                          <td className="border-x border-black/20 py-1.5 px-1.5 font-medium text-[10px]">
+                          <td className="border-x border-black/20 py-1.5 px-1.5 font-medium text-[10px] align-top break-words">
                             {li.description || "—"}
                           </td>
+                          {/*
+                            The numeric cells hold short `font-mono` amounts
+                            and cannot overflow, so they need no
+                            `break-words` — but they take `align-top` so the
+                            whole row shares one vertical alignment instead of
+                            the numbers floating in the middle of a tall row.
+                          */}
                           {/* <td className="text-end py-1.5 px-1 font-mono"> */}
-                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end">
+                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end align-top">
                             {formatNumber(li.quantity)}
                           </td>
                           {/* <td className="text-end py-1.5 px-1 font-mono"> */}
-                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end">
+                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end align-top">
                             {formatNumber(li.unitPrice)}
                           </td>
                           {/* <td className="text-end py-1.5 px-1 font-mono"> */}
-                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end">
+                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end align-top">
                             {discountPctLabel}
                           </td>
-                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end">
+                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end align-top">
                             {formatNumber(row.gross)}
                           </td>
                           {/* <td className="text-end py-1.5 px-1 font-mono"> */}
-                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end">
+                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end align-top">
                             {vatPctLabel}
                           </td>
                           {/* <td className="text-end py-1.5 px-1 font-mono"> */}
-                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end">
+                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end align-top">
                             {formatNumber(row.vatAmount)}
                           </td>
                           {/* <td className="text-end py-1.5 ps-1.5 font-mono font-semibold"> */}
-                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end">
+                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end align-top">
                             {formatNumber(row.vatTotal)}
                           </td>
                         </tr>

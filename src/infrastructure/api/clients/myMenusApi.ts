@@ -20,9 +20,9 @@
  * ── Token family ──────────────────────────────────────────────────────────
  * This route is guarded by `get_current_user`, which accepts **only** the
  * tenant `access` token (`backend/app/core/deps.py:196-222`). It must
- * therefore NOT use the superadmin-first `authToken()` helper from
- * `rolesApi.ts` — that helper prefers the superadmin token, and presenting
- * it here would trade one "Wrong token type" 401 for another.
+ * therefore NOT use the explicit-family `authToken()` helper from
+ * `rolesApi.ts` with a `"superadmin"` family — presenting that token here
+ * would trade one "Wrong token type" 401 for another.
  *
  * `apiFetch` already defaults to the tenant token (`getToken()`) when no
  * explicit token is supplied, so this client deliberately passes none. That

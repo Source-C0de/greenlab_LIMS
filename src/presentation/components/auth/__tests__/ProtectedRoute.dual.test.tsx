@@ -323,6 +323,63 @@ describe("ProtectedRoute — dual-family (allowPlatform)", () => {
     expect(screen.getByText("users page")).toBeTruthy();
   });
 
+  it("rejects a TENANT analyst EVEN WHEN a superadmin session is live", async () => {
+    // The tenant session governs a dual-family route — so a live platform
+    // session must NOT rescue a tenant analyst. If the platform branch were
+    // reached first, the analyst would be admitted on the strength of
+    // somebody ELSE's session — the platform branch would be answering for
+    // an identity that is not the visitor's.
+    (container as { auth: AuthSession }).auth = stubSession(TENANT_ANALYST);
+    (container as { superadminAuth: AuthSession }).superadminAuth =
+      stubSession(PLATFORM_ADMIN);
+
+    const landed = await guardLandsOn(dualGuard(), "/admin/users");
+
+    expect(landed).toBe("/dashboard");
+  });
+
+  it("does NOT render the page for a TENANT analyst even with a live superadmin session", async () => {
+    (container as { auth: AuthSession }).auth = stubSession(TENANT_ANALYST);
+    (container as { superadminAuth: AuthSession }).superadminAuth =
+      stubSession(PLATFORM_ADMIN);
+
+    await renderGuard(dualGuard());
+
+    expect(screen.queryByText("users page")).toBeNull();
+  });
+
+  it("throws when `platformOnly` and `allowPlatform` are declared together", async () => {
+    // The two props describe OPPOSITE admission policies. The dual branch
+    // runs first, so declaring both would silently serve the route as
+    // dual-family and lose the `platformOnly` intent with no warning. In
+    // development that is a hard failure; in production it degrades to the
+    // dual branch rather than throwing inside a render.
+    (container as { auth: AuthSession }).auth = stubSession(TENANT_ADMIN);
+    (container as { superadminAuth: AuthSession }).superadminAuth =
+      stubSession(PLATFORM_ADMIN);
+
+    // The guard throws during render. React logs the error and re-throws it
+    // from `render`, so silence it for the duration of the assertion.
+    const spy = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(() =>
+        render(
+          <QueryClientProvider client={new QueryClient()}>
+            <AppProvider>
+              <AuthProvider>
+                <ProtectedRoute platformOnly allowPlatform={PLATFORM_ROLES}>
+                  <div>users page</div>
+                </ProtectedRoute>
+              </AuthProvider>
+            </AppProvider>
+          </QueryClientProvider>,
+        ),
+      ).toThrow(/mutually exclusive/i);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it("rejects a platform role OUTSIDE the allowPlatform list", async () => {
     (container as { auth: AuthSession }).auth = stubSession(null);
     (container as { superadminAuth: AuthSession }).superadminAuth =

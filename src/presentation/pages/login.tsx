@@ -283,7 +283,24 @@ export default function Login() {
               </div>
             )}
 
-            <TestBackendButton />
+            {/* ── Developer diagnostics ──────────────────────────────────────
+             * The connectivity test is a DEV-ONLY affordance. It exists to
+             * answer "is the backend up?" while wiring a frontend to a
+             * backend for the first time — it POSTs an empty body to
+             * /auth/login and reports the resulting 422 as a success.
+             *
+             * On a deployed server it is noise: a "422" in the UI reads like
+             * an error to an operator, and it invites the user to poke at
+             * the auth endpoint. `import.meta.env.DEV` is true ONLY under
+             * `npm run dev` (Vite's dev server) and false for ANY build
+             * output — `vite build` and `vite preview` both set it false.
+             *
+             * Note this is a COMMAND-based flag, not an env-file one: Vite
+             * ties its mode to the command being run, so no env file can
+             * accidentally switch the diagnostics back on in a deployed
+             * build.
+             */}
+            {import.meta.env.DEV && <TestBackendButton />}
           </form>
 
           <p className="text-center text-sm text-muted-foreground">
