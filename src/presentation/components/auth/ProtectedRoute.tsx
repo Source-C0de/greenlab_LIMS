@@ -38,7 +38,7 @@ import type { ReactNode } from "react";
 import { Redirect } from "wouter";
 
 import { useAuth } from "@/presentation/providers/AuthContext";
-import type { Role } from "@/presentation/providers/AppContext";
+import { PLATFORM_ROLES, type PlatformRole, type Role } from "@/shared/lib/types";
 
 interface ProtectedRouteProps {
   /** When omitted, any authenticated user may enter. */
@@ -56,6 +56,39 @@ interface ProtectedRouteProps {
    * the tenant session entirely.
    */
   platformOnly?: boolean;
+  /**
+   * DUAL-FAMILY: admit EITHER a tenant session OR a platform session.
+   *
+   * Some routes are served by BOTH token families. `/admin/users` is the
+   * canonical example: the backend guards it with
+   * `require_admin_or_superadmin` (writes) and
+   * `require_authenticated_or_superadmin` (reads)
+   * (`backend/app/core/deps.py:256-330`), which accept a tenant `access`
+   * token whose role is `admin` OR a superadmin `superadmin_access` token.
+   * The API client agrees — `usersApi.authToken()` is
+   * `getSuperadminToken() ?? getToken()` — so the page works under either
+   * family.
+   *
+   * The page was nevertheless behind `platformOnly`, which consults ONLY the
+   * superadmin session. A laboratory `admin` therefore got
+   * `<Redirect to="/superadmin" />` — a login screen they have no
+   * credentials for. That is the bug this prop fixes.
+   *
+   * TWO DIFFERENT ROLE LISTS, because the families have disjoint
+   * vocabularies:
+   *
+   *   - `roles`      → checked against `user.role`          (TENANT side)
+   *   - this prop   → checked against `superadminUser.role` (PLATFORM side)
+   *
+   * Passing `true` admits any platform role; passing a list narrows it to
+   * those platform roles. The tenant check is unchanged and still fires
+   * first for a tenant session.
+   *
+   * It also lifts the tenant branch's platform→console redirect (see
+   * `PLATFORM_SESSION_TENANT_ROUTE_REDIRECT` below): a superadmin with no
+   * tenant session is ADMITTED here, because the route can serve them.
+   */
+  allowPlatform?: boolean | readonly PlatformRole[];
   children: ReactNode;
 }
 
@@ -74,9 +107,23 @@ const ANONYMOUS_PLATFORM_REDIRECT = "/superadmin";
  */
 const PLATFORM_SESSION_TENANT_ROUTE_REDIRECT = "/admin";
 
+/**
+ * Narrow a `Role` to a `PlatformRole`.
+ *
+ * `AuthUser.role` is typed as the full `Role` union because the same model
+ * carries both tenant and platform identities. A platform session can only
+ * ever carry a platform role, so this check is always true in practice — but
+ * making it a real runtime test means a malformed payload is denied rather
+ * than admitted by a cast.
+ */
+function isPlatformRole(role: Role): role is PlatformRole {
+  return (PLATFORM_ROLES as readonly Role[]).includes(role);
+}
+
 export function ProtectedRoute({
   roles,
   platformOnly = false,
+  allowPlatform,
   children,
 }: ProtectedRouteProps) {
   const {
@@ -87,6 +134,62 @@ export function ProtectedRoute({
     isSuperadminLoading,
     superadminUser,
   } = useAuth();
+
+  // ── Dual-family guard ─────────────────────────────────────────────────
+  // A route served by BOTH token families. The tenant session is tried
+  // FIRST, because it is the one that can actually serve a TENANT page
+  // (the tenant pages present the tenant token). A superadmin who ALSO
+  // holds a tenant session therefore keeps working in the lab.
+  //
+  // Unlike the plain tenant branch below, a platform-only session is NOT
+  // bounced to `/admin`: this route can serve it, and the API client
+  // presents the superadmin token for it.
+  if (allowPlatform) {
+    // Bootstrap in flight — render NOTHING. See the `pending` note in
+    // `AuthContext` for why a navigation issued right after the login
+    // resolves can land before the provider has re-rendered, and why
+    // rendering nothing (rather than redirecting on a stale value) is the
+    // fix.
+    if (isLoading || isSuperadminLoading) return null;
+
+    // 1. A tenant session, if there is one, governs the route.
+    //
+    //    The test is `isAuthenticated` ALONE, not `isAuthenticated && user`,
+    //    so a tenant session can never fall through to the platform branch
+    //    below. That removes the "which family won" ambiguity entirely:
+    //    the presence of a tenant session is decisive.
+    if (isAuthenticated) {
+      if (!user) return <Redirect to={ANONYMOUS_REDIRECT} />;
+      if (roles && !roles.includes(user.role)) {
+        return <Redirect to={ROLE_DENIED_REDIRECT} />;
+      }
+      return <>{children}</>;
+    }
+
+    // 2. Otherwise, a platform session may serve it.
+    if (isSuperadminAuthenticated && superadminUser) {
+      const platformRoles =
+        allowPlatform === true ? PLATFORM_ROLES : allowPlatform;
+      // `AuthUser.role` is typed as the full `Role` union, so it must be
+      // NARROWED to a `PlatformRole` before it can be matched against the
+      // platform list. The narrowing is a real runtime check: a role
+      // outside the platform vocabulary (a tenant role, which a platform
+      // session can never legitimately carry) falls through to the
+      // denial below rather than being admitted by a cast.
+      if (!isPlatformRole(superadminUser.role)) {
+        return <Redirect to={ROLE_DENIED_REDIRECT} />;
+      }
+      if (!platformRoles.includes(superadminUser.role)) {
+        return <Redirect to={ROLE_DENIED_REDIRECT} />;
+      }
+      return <>{children}</>;
+    }
+
+    // 3. Neither family → the login screen. A dual-family route has no
+    //    platform console to fall back to, and `/superadmin` would be a
+    //    dead end for a visitor who came here to sign in as a lab user.
+    return <Redirect to={ANONYMOUS_REDIRECT} />;
+  }
 
   // ── Platform guard ────────────────────────────────────────────────────
   // A separate branch because the superadmin session is a separate identity:
@@ -137,6 +240,9 @@ export function ProtectedRoute({
   //    the tenant branch below wins and the superadmin keeps working in the
   //    lab app they are also signed into. Only a visitor whose ONLY session is
   //    a platform session is sent to the console.
+  //
+  //    NOT REACHED BY A DUAL-FAMILY ROUTE — the `allowPlatform` branch above
+  //    returns first, because such a route can serve a platform session.
   if (isSuperadminAuthenticated && superadminUser && !isAuthenticated) {
     return <Redirect to={PLATFORM_SESSION_TENANT_ROUTE_REDIRECT} />;
   }

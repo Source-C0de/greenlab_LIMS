@@ -263,6 +263,29 @@ describe("Users page — platform-only session", () => {
     expect((addButton as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it("renders the laboratory directory for a TENANT admin session", async () => {
+    // The page-level half of the fix. The PAGE already worked for a tenant
+    // session — the ROUTE was the blocker (`platformOnly` bounced the lab
+    // admin to `/superadmin`). Now that the route is dual-family, the
+    // un-gated route exposes this working page.
+    (container as { auth: AuthSession }).auth = stubSession(TENANT_ADMIN);
+    (container as { superadminAuth: AuthSession }).superadminAuth =
+      stubSession(null);
+
+    renderPage();
+
+    await waitFor(() => {
+      expect(
+        screen.getAllByText(/lab\.user@example\.com|lab user/i).length,
+      ).toBeGreaterThan(0);
+    }, { timeout: 3000 });
+
+    const addButton = await screen.findByRole("button", {
+      name: /add user|إضافة مستخدم/i,
+    });
+    expect((addButton as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it("shows no raw error string for a platform-only session", async () => {
     (container as { auth: AuthSession }).auth = stubSession(null);
     (container as { superadminAuth: AuthSession }).superadminAuth =

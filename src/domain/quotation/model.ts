@@ -36,11 +36,23 @@ export interface QuotationLineItem {
   /** Local uid. */
   readonly id: string;
   readonly source: "catalog" | "custom";
-  /** Specification id when `source === "catalog"`; null for custom lines. */
+  /**
+   * Specification id when `source === "catalog"`; null for custom lines.
+   *
+   * NULL for lines picked from the TEST LIST — the Test List's `spec` field
+   * is free text (e.g. "Drinking Water"), not a specification id, and the
+   * backend has no quotation domain to enforce a foreign key either way.
+   */
   readonly specificationId: string | null;
   /** Display name — copied from the spec at add time, typed for custom. */
   readonly name: string;
-  /** Catalog code of the source specification. Catalog only. */
+  /**
+   * Catalog code of the source. Catalog only.
+   *
+   * For a line picked from the TEST LIST this carries the TEST's code
+   * (e.g. `TC-MB-001`), not a specification code — the wire contract has no
+   * `test_code` column, and `spec_code` is the field that round-trips.
+   */
   readonly specCode?: string;
   /** Human-readable product name from the source specification. Catalog only. */
   readonly productName?: string;

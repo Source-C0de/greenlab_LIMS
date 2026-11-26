@@ -156,8 +156,27 @@ function Router() {
         routes. See `ProtectedRoute`'s `platformOnly` prop.
       */}
       <Route path="/admin"><ProtectedRoute platformOnly roles={PLATFORM_ROLES}><LayoutWrapper component={AdminPanel} /></ProtectedRoute></Route>
-      <Route path="/admin/users"><ProtectedRoute platformOnly roles={PLATFORM_ROLES}><LayoutWrapper component={UsersAdmin} /></ProtectedRoute></Route>
-      <Route path="/admin/users/:id"><ProtectedRoute platformOnly roles={PLATFORM_ROLES}><LayoutWrapper component={UserDetail} /></ProtectedRoute></Route>
+      {/*
+        The LABORATORY USER DIRECTORY — a DUAL-FAMILY route.
+
+        The backend serves it from `/api/v1/admin/users`, guarded by
+        `require_admin_or_superadmin` (writes) and
+        `require_authenticated_or_superadmin` (reads)
+        (`backend/app/core/deps.py:256-330`), which accept EITHER token
+        family: a tenant `access` token whose role is `admin`, or a
+        superadmin `superadmin_access` token. The client agrees —
+        `usersApi.authToken()` is `getSuperadminToken() ?? getToken()`.
+
+        It used to be `platformOnly`, so a laboratory `admin` was bounced to
+        `/superadmin` — a login screen they have no credentials for. That is
+        the bug this route fixes.
+
+        `roles={["admin"]}` is checked against the TENANT role (this is what
+        keeps an `analyst` out — the backend's READ guard admits ANY
+        authenticated tenant user); `allowPlatform` against the PLATFORM role.
+      */}
+      <Route path="/admin/users"><ProtectedRoute roles={["admin"]} allowPlatform={PLATFORM_ROLES}><LayoutWrapper component={UsersAdmin} /></ProtectedRoute></Route>
+      <Route path="/admin/users/:id"><ProtectedRoute roles={["admin"]} allowPlatform={PLATFORM_ROLES}><LayoutWrapper component={UserDetail} /></ProtectedRoute></Route>
       <Route path="/admin/roles"><ProtectedRoute platformOnly roles={PLATFORM_ROLES}><LayoutWrapper component={RolesAdmin} /></ProtectedRoute></Route>
       {/*
         The platform console's OWN settings route.

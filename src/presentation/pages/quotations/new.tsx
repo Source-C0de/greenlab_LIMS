@@ -64,6 +64,15 @@ import type {
 import { container } from "@/infrastructure/di/container";
 import { lookupSpecPrice } from "@/infrastructure/domain-support/quotation-utils";
 import { useSpecifications } from "@/presentation/hooks/specifications/useSpecifications";
+import { isApiEnabled } from "@/infrastructure/api/api";
+import { useTestList } from "@/infrastructure/api/tanstack-queries";
+import { testMasterData } from "@/infrastructure/mock/data/specifications";
+import {
+  apiToPickerRow,
+  mockToPickerRow,
+  pickerRowMatches,
+  type TestPickerRow,
+} from "@/presentation/components/features/quotations/test-picker-rows";
 
 const STEPS = [
   { key: "client",  en: "Client",  ar: "العميل" },
@@ -176,7 +185,74 @@ export default function NewQuotation() {
 
   // The specification catalogue the line-item table offers, read through the
   // `SpecificationRepository` port.
+  //
+  // NOTE: this is NOT the picker catalogue — the picker lists TESTS (see
+  // below). These specifications are still needed here to PRICE the lines
+  // seeded from a Technical Evaluation, via `lookupSpecPrice`.
   const { specs: specifications } = useSpecifications();
+
+  // ---------------------------------------------------------------------------
+  // The Test List — the catalogue the "Add from catalog" picker offers.
+  //
+  // This is the test-method catalogue behind `/specifications/test-master`, not
+  // the specification catalogue. Two sources, one branch:
+  //
+  //   - mock mode : the local `testMasterData` seed collection, filtered
+  //                 client-side over the whole set
+  //   - API mode  : GET /api/v1/test-list, filtered SERVER-side
+  //
+  // The branch on `isApiEnabled()` mirrors the one already used by
+  // `technical-evaluation/[id].tsx` and `specifications/test-master.tsx` —
+  // `useTestList` is gated on `isApiEnabled()`, so in mock mode its `data` is
+  // permanently undefined and the query never runs.
+  // ---------------------------------------------------------------------------
+  const apiMode = isApiEnabled();
+
+  const [testSearch, setTestSearch] = useState("");
+  const [debouncedTestSearch, setDebouncedTestSearch] = useState("");
+
+  // Debounce the picker search so a fast typist does not fire a request per
+  // keystroke (same pattern as the TE page and the test-parameters catalogue).
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedTestSearch(testSearch), 300);
+    return () => clearTimeout(t);
+  }, [testSearch]);
+
+  const testListQuery = useTestList({
+    limit: 200,
+    offset: 0,
+    search: debouncedTestSearch.trim() || undefined,
+  });
+
+  /**
+   * The rows the picker lists.
+   *
+   * API mode: the server already filtered by `search` (which covers `code`,
+   * `parameter` and `spec` — but NOT `reference`), so the client only adds
+   * the `reference` containment test the backend cannot do, and only WITHIN
+   * the page the server returned. It never replaces the server-side filter:
+   * the catalogue is ~660 rows and the endpoint caps `limit` at 200, so a
+   * client-side-only filter would hide most of it.
+   *
+   * Mock mode: the local seed collection, filtered client-side over the same
+   * five fields — the whole set is available, so the filter is complete.
+   */
+  const testRows = useMemo<TestPickerRow[]>(() => {
+    const query = debouncedTestSearch;
+    if (apiMode) {
+      const rows = (testListQuery.data?.items ?? []).map(apiToPickerRow);
+      return rows.filter((r) => pickerRowMatches(r, query));
+    }
+    return testMasterData
+      .map(mockToPickerRow)
+      .filter((r) => pickerRowMatches(r, query));
+  }, [apiMode, debouncedTestSearch, testListQuery.data]);
+
+  const testRowsLoading = apiMode && testListQuery.isLoading;
+  const testRowsError = apiMode && testListQuery.isError ? testListQuery.error : null;
+  const testRowsTotal = apiMode
+    ? (testListQuery.data?.pagination.total ?? testRows.length)
+    : testMasterData.length;
 
   // The client list comes through the `ClientRepository` port, so the wizard
   // works the same in mock mode and API mode. Inline-added clients are held
@@ -574,7 +650,13 @@ export default function NewQuotation() {
             <CardContent className="p-6">
               <LineItemTable
                 quotation={q}
-                catalog={specifications}
+                testRows={testRows}
+                testSearch={testSearch}
+                onTestSearchChange={setTestSearch}
+                testRowsLoading={testRowsLoading}
+                testRowsError={testRowsError}
+                testRowsTotal={testRowsTotal}
+                onTestRowsRetry={() => void testListQuery.refetch()}
                 onChange={(next) => setQ(recalc(next))}
               />
             </CardContent>

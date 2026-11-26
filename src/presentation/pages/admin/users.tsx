@@ -146,7 +146,7 @@ export default function UsersAdmin() {
   const api = isApiEnabled();
   const usersQuery = useUsers();
 
-  // ── The platform session ────────────────────────────────────────────────
+  // ── Which session serves this page? ─────────────────────────────────────
   //
   // This page manages the LABORATORY user directory, and the backend serves
   // it from `/api/v1/admin/users`. Those routes are guarded by
@@ -156,15 +156,20 @@ export default function UsersAdmin() {
   // token family — a tenant `access` token or a superadmin
   // `superadmin_access` token.
   //
-  // The page is behind `<ProtectedRoute platformOnly>` (`App.tsx:159`), so
-  // the platform console holds a SUPERADMIN token and normally no tenant
-  // token. It previously sent only the tenant token, so every request went
-  // out unauthenticated and this screen showed a "not available to a
-  // platform session" notice with the Add User button disabled.
+  // The route is therefore DUAL-FAMILY
+  // (`<ProtectedRoute roles={["admin"]} allowPlatform={PLATFORM_ROLES}>`):
   //
-  // `usersApi.authToken()` now prefers the superadmin token (mirroring
-  // `rolesApi.ts`), and the backend accepts it — so the directory renders
-  // for the platform console and "Add User" works.
+  //   - a laboratory `admin` serves it with the TENANT token;
+  //   - the platform console serves it with the SUPERADMIN token.
+  //
+  // `usersApi.authToken()` prefers the superadmin token (mirroring
+  // `rolesApi.ts`) and falls back to the tenant token, so the directory
+  // renders under either family and "Add User" works in both.
+  //
+  // Note: when BOTH sessions exist, the superadmin token wins, so the
+  // request is attributed to the platform operator. That is the price of
+  // the token precedence the platform console depends on — see
+  // `usersApi.ts:245-271`.
   const createMut = useCreateUser();
   const updateMut = useUpdateUser();
   const deleteMut = useDeleteUser();

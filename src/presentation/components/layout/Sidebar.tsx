@@ -190,10 +190,29 @@ export function Sidebar({ isOpen }: SidebarProps) {
     );
 
     // Administration.
+    //
+    // ONLY "Users" survives for a laboratory admin. `/admin` (the SaaS
+    // console — tenant list, pricing, global feature flags) and
+    // `/admin/roles` (the role matrix, whose every WRITE is
+    // superadmin-only server-side) are PLATFORM-ONLY routes: they are
+    // guarded by `platformOnly`, so a tenant admin would be bounced to
+    // `/superadmin` — a login screen they have no credentials for.
+    //
+    // `/admin/users` is different: the backend guards it with
+    // `require_admin_or_superadmin` / `require_authenticated_or_superadmin`
+    // (`backend/app/core/deps.py:256-330`), which accept a tenant `admin`
+    // token, and the route is now a dual-family route (`allowPlatform`).
+    //
+    // The `saas_admin` key is deliberately NOT split into a dedicated
+    // `admin_users` key. The backend's menu catalogue is generated from
+    // THIS registry (`backend/scripts/sync_menu_catalogue.py --check` is a
+    // CI gate), the legacy map collapses `users`/`roles` into
+    // `saas_admin` and "cannot be split again"
+    // (`backend/app/domains/roles/menu_catalogue.py:265`), and
+    // `useEffectiveMenuVisibility` treats a key the server never mentions
+    // as DENIED — so a new key would hide the link in API mode.
     items.push(
-      { href: "/admin", labelEn: "SaaS Admin", labelAr: "إدارة النظام", icon: ShieldCheck, roles: ["admin"], key: "saas_admin" },
-      { href: "/admin/users", labelEn: "Users", labelAr: "المستخدمون", icon: UserCog, roles: ["admin"], key: "saas_admin" },
-      { href: "/admin/roles", labelEn: "Role Permissions", labelAr: "صلاحيات الأدوار", icon: ShieldCheck, roles: ["admin"], key: "saas_admin" }
+      { href: "/admin/users", labelEn: "Users", labelAr: "المستخدمون", icon: UserCog, roles: ["admin"], key: "saas_admin" }
     );
 
     // Specifications.

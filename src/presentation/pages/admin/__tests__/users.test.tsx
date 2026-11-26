@@ -187,8 +187,17 @@ interface FetchCall {
 /**
  * Stub `fetch` with the three endpoints the Users page reads:
  * `GET /admin/roles`, `GET /admin/users`, `PATCH /admin/users/:id`.
+ *
+ * `roles` overrides the registry the `/admin/roles` endpoint returns. It
+ * exists so a test can inject a registry row that the REAL registry does
+ * not have — that is how the "superadmin is not offered" guarantee is
+ * proven to be a property of the SERVER's registry rather than of a
+ * client-side filter (there is none).
  */
-function installFetchStub(calls: FetchCall[]) {
+function installFetchStub(
+  calls: FetchCall[],
+  roles: unknown[] = [...FIXED_ROLES, CUSTOM_ROLE],
+) {
   const stub = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input : input.toString();
     const method = (init?.method ?? "GET").toUpperCase();
@@ -196,7 +205,7 @@ function installFetchStub(calls: FetchCall[]) {
     calls.push({ url, method, body });
 
     if (url.includes("/admin/roles")) {
-      return jsonResponse(envelope([...FIXED_ROLES, CUSTOM_ROLE]));
+      return jsonResponse(envelope(roles));
     }
     if (url.includes("/admin/users") && method === "PATCH") {
       return jsonResponse(
@@ -374,8 +383,58 @@ describe("Users page — role assignment", () => {
     const options = await openRoleSelect();
 
     // `superadmin` has no `roles` registry row, so assigning it to a
-    // tenant user always 422s. Offering it was a dead option.
+    // tenant user always 422s (`resolve_role_slug` in
+    // `app/domains/users/role_resolution.py`). Offering it was a dead
+    // option.
+    //
+    // The dropdown renders the registry VERBATIM (`users.tsx:812-816`),
+    // so the exclusion is a property of the SERVER's registry, not of a
+    // client-side filter. This test therefore pins the CONTRACT: the
+    // dropdown offers exactly the registry's slugs, and the registry has
+    // no `superadmin` row.
     expect(options).not.toContain("Super Admin");
+    expect(options).not.toContain("superadmin");
+    // The dropdown is not empty — it offered the registry's real rows. An
+    // empty dropdown would make the assertions above vacuous.
+    expect(options.length).toBeGreaterThan(0);
+    expect(options).toContain("Admin");
+  });
+
+  it("WOULD offer superadmin if the registry contained it", async () => {
+    // THE CANARY. The dropdown has NO client-side filter: it renders every
+    // row the registry returns (`users.tsx:812-816`). The `superadmin`
+    // exclusion is therefore entirely a property of the SERVER's registry
+    // — the `roles` table has no `superadmin` row
+    // (`app/domains/users/role_resolution.py::resolve_role_slug`).
+    //
+    // This test proves the dropdown is not hiding `superadmin` on its own,
+    // by injecting a registry that DOES contain one and showing that it
+    // surfaces. That is what makes the test above a real guarantee rather
+    // than an accident of the fixture.
+    installFetchStub(calls, [
+      ...FIXED_ROLES,
+      CUSTOM_ROLE,
+      {
+        role: "superadmin",
+        label_en: "Super Admin",
+        label_ar: "مدير عام",
+        description_en: "Platform operator.",
+        description_ar: "مشغّل المنصة.",
+        icon_name: "ShieldCheck",
+        is_active: true,
+        is_custom: false,
+        updated_at: "2026-01-01T00:00:00.000Z",
+      },
+    ]);
+    renderPage();
+    await openDialog();
+
+    const options = await openRoleSelect();
+
+    // Proven: a registry row reaches the dropdown verbatim. So the real
+    // registry must NOT contain a `superadmin` row — and the server
+    // guarantees it does not.
+    expect(options).toContain("Super Admin");
   });
 
   it("sends the custom role's slug in the PATCH body", async () => {
