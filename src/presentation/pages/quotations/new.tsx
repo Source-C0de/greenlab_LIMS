@@ -181,6 +181,19 @@ export default function NewQuotation() {
    */
   const [draftRef, setDraftRef] = useState<string | null>(null);
   const draftRefRef = useRef<string | null>(null);
+  /**
+   * `true` when the draft this page was asked to resume no longer EXISTS on
+   * the server — it was deleted, or it was issued and re-numbered.
+   *
+   * The `?draft=` URL carries a STRING, and nothing refreshes it. Once the
+   * row behind it is gone the URL is stale, and every visit would 404.
+   *
+   * Without this flag the autosave would treat the missing draft as "not
+   * created yet" and CREATE a replacement — burning a fresh draft number on
+   * every visit and leaving an orphan row behind. This flag makes a failed
+   * resume TERMINAL: the autosave stops, and no replacement is created.
+   */
+  const draftMissingRef = useRef(false);
 
   // The specification catalogue the line-item table offers, read through the
   // `SpecificationRepository` port.
@@ -276,9 +289,20 @@ export default function NewQuotation() {
     // Resume from a saved draft.
     const draft = params.get("draft");
     if (draft) {
+      // The URL IS the reference. Set it SYNCHRONOUSLY, before the GET
+      // settles, so the autosave can never race ahead of this request and
+      // create a duplicate draft for a draft that already exists.
+      draftRefRef.current = draft;
       void (async () => {
         const result = await container.quotations.get(draft);
         if (!result.ok) {
+          // The draft is GONE (deleted, or issued and re-numbered). This
+          // URL is stale. Mark the draft as missing so the autosave stops
+          // trying to PATCH it — and, critically, does not CREATE a
+          // replacement. Creating one here is what burned a draft number
+          // on every visit to a stale URL.
+          draftMissingRef.current = true;
+          draftRefRef.current = null;
           toast.error(pick(LABELS.errLoad));
           return;
         }
@@ -384,6 +408,10 @@ export default function NewQuotation() {
     // Already created — the common case.
     if (draftRefRef.current) return draftRefRef.current;
     if (!current.clientId) return null;
+    // The draft this page was asked to resume no longer exists. Creating a
+    // replacement would silently paper over the fact that the record the
+    // user was editing is gone — and burn a draft number doing it.
+    if (draftMissingRef.current) return null;
     // A create is already in flight — join it rather than starting another.
     if (draftPromiseRef.current) return draftPromiseRef.current;
 
@@ -441,17 +469,27 @@ export default function NewQuotation() {
     workOrderId: current.workOrderId,
   });
 
-  // Auto-save debounced. It creates the draft if it does not exist yet —
-  // so a quotation seeded from a Technical Evaluation (which never goes
-  // through the client picker) is persisted on the first edit too.
+  // Auto-save debounced.
+  //
+  // It PATCHES an existing draft — it NEVER creates one. Creation is the
+  // job of the two paths that genuinely mean "the user started a
+  // quotation": `pickClient` and the `?fromTe=` seed. When the autosave
+  // created, every visit to a page with a stale `?draft=` URL minted a
+  // fresh draft number and left an orphan row behind.
+  //
+  // A quotation whose draft is missing is left alone — the resume path
+  // already reported it, and silently creating a replacement would hide
+  // that the record the user was editing no longer exists.
   const saveTimer = useRef<number | null>(null);
   useEffect(() => {
     if (!q.clientId || issued) return;
+    // No draft row yet (nothing was created), or the draft is gone.
+    if (!draftRefRef.current || draftMissingRef.current) return;
     if (saveTimer.current !== null) window.clearTimeout(saveTimer.current);
     saveTimer.current = window.setTimeout(() => {
       void (async () => {
-        const reference = await ensureDraft(q);
-        if (!reference) return;
+        const reference = draftRefRef.current;
+        if (!reference || draftMissingRef.current) return;
         const result = await container.quotations.update(
           reference,
           quotationPatch(q),
