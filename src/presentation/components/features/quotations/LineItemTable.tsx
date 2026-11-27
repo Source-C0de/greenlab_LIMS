@@ -423,12 +423,16 @@ export function LineItemTable({
             <TotalsRow
               label={`- ${pick(LABELS.discountLine)}`}
               value={SAR(totals.discountAmount)}
-              muted
+              variant="muted"
             />
           )}
           <TotalsRow label={pick(LABELS.vat)} value={SAR(totals.vatAmount)} />
           <div className="border-t pt-2 mt-2">
-            <TotalsRow label={pick(LABELS.total)} value={SAR(totals.total)} bold large />
+            <TotalsRow
+            label={pick(LABELS.total)}
+            value={SAR(totals.total)}
+            variant="total"
+          />
           </div>
         </div>
       </div>
@@ -436,25 +440,31 @@ export function LineItemTable({
   );
 }
 
+/**
+ * A row in the totals block. `variant` picks the emphasis:
+ *
+ *   * `plain`  — an ordinary line (subtotal, VAT).
+ *   * `muted`  — a deduction (discount), visually recessed.
+ *   * `total`  — the grand total, emphasised.
+ */
 function TotalsRow({
   label,
   value,
-  muted,
-  bold,
-  large,
+  variant = "plain",
 }: {
   label: string;
   value: string;
-  muted?: boolean;
-  bold?: boolean;
-  large?: boolean;
+  variant?: "plain" | "muted" | "total";
 }) {
+  const emphasis =
+    variant === "muted"
+      ? "text-muted-foreground"
+      : variant === "total"
+        ? "font-semibold text-base"
+        : "";
+
   return (
-    <div
-      className={`flex justify-between items-baseline ${
-        muted ? "text-muted-foreground" : ""
-      } ${bold ? "font-semibold" : ""} ${large ? "text-base" : ""}`}
-    >
+    <div className={`flex justify-between items-baseline ${emphasis}`}>
       <span>{label}</span>
       <span className="font-mono">{value}</span>
     </div>

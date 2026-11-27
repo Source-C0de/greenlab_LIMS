@@ -48,13 +48,6 @@ interface TestRowExpandableProps {
   /** Show Edit + Delete buttons only when true. Caller (TestTable) gates
    *  by the current user's role. */
   canModifyTest?: boolean;
-  analystPickerOpen?: boolean;
-  onAnalystPickerOpenChange?: (open: boolean) => void;
-  analystSearch?: string;
-  onAnalystSearchChange?: (s: string) => void;
-  filteredAnalysts?: any[];
-  onAssignAnalyst?: (analyst: any | null) => void;
-  canEditAnalyst?: boolean;
 }
 
 // Format the Limit column to show "<min> – <max> <unit>". When only one side

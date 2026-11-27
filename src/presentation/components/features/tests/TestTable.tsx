@@ -1,4 +1,3 @@
-import { useState } from "react";
 import {
   Table,
   TableBody,
@@ -15,19 +14,9 @@ import {
   Filter,
   Search,
   LayoutGrid,
-  UserCircle,
-  Check,
 } from "lucide-react";
-import {
-  Popover,
-  PopoverContent,
-  PopoverTrigger,
-} from "@/shared/ui/popover";
 import { TestRowExpandable, type TestTableTest } from "./TestRowExpandable";
-import { mockAnalysts } from "@/infrastructure/mock/data";
 import { useAppContext } from "@/presentation/providers/AppContext";
-import { cn } from "@/shared/lib/utils";
-import { ScrollArea } from "@/shared/ui/scroll-area";
 
 export type { TestTableTest };
 
@@ -48,20 +37,12 @@ export function TestTable({
 }: TestTableProps) {
   const { language, currentRole } = useAppContext();
   const isRtl = language === "ar";
-  const [analystPickerFor, setAnalystPickerFor] = useState<string | null>(null);
-  const [analystSearch, setAnalystSearch] = useState("");
 
   // Edit / Delete buttons show only for admins / lab managers / superadmin.
   const canModifyTest =
     currentRole === "admin" ||
     currentRole === "lab_manager" ||
     currentRole === "superadmin";
-
-  const filteredAnalysts = mockAnalysts.filter(
-    (a) =>
-      a.name.toLowerCase().includes(analystSearch.toLowerCase()) ||
-      a.nameAr.includes(analystSearch)
-  );
 
   return (
     <div className="space-y-4">
@@ -137,28 +118,6 @@ export function TestTable({
                       onEdit={canModifyTest ? onEditTest : undefined}
                       onDelete={canModifyTest ? onDeleteTest : undefined}
                       canModifyTest={canModifyTest}
-                      onAssignAnalyst={
-                        onUpdateTest
-                          ? (analyst) => {
-                              if (analyst === null) {
-                                onUpdateTest(test.id, { assignedTo: null });
-                              } else {
-                                onUpdateTest(test.id, {
-                                  assignedTo: analyst.name,
-                                });
-                              }
-                            }
-                          : undefined
-                      }
-                      analystPickerOpen={analystPickerFor === test.id}
-                      onAnalystPickerOpenChange={(open) => {
-                        setAnalystPickerFor(open ? test.id : null);
-                        if (!open) setAnalystSearch("");
-                      }}
-                      analystSearch={analystSearch}
-                      onAnalystSearchChange={setAnalystSearch}
-                      filteredAnalysts={filteredAnalysts}
-                      canEditAnalyst={currentRole !== "client"}
                     />,
                   ];
                 }
@@ -171,26 +130,6 @@ export function TestTable({
                     onEdit={canModifyTest ? onEditTest : undefined}
                     onDelete={canModifyTest ? onDeleteTest : undefined}
                     canModifyTest={canModifyTest}
-                    onAssignAnalyst={
-                      onUpdateTest
-                        ? (analyst) => {
-                            if (analyst === null) {
-                              onUpdateTest(test.id, { assignedTo: null });
-                            } else {
-                              onUpdateTest(test.id, { assignedTo: analyst.name });
-                            }
-                          }
-                        : undefined
-                    }
-                    analystPickerOpen={analystPickerFor === test.id}
-                    onAnalystPickerOpenChange={(open) => {
-                      setAnalystPickerFor(open ? test.id : null);
-                      if (!open) setAnalystSearch("");
-                    }}
-                    analystSearch={analystSearch}
-                    onAnalystSearchChange={setAnalystSearch}
-                    filteredAnalysts={filteredAnalysts}
-                    canEditAnalyst={currentRole !== "client"}
                   />
                 ));
               })}

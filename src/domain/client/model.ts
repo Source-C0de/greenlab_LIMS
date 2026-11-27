@@ -41,12 +41,3 @@ export interface Client {
   /** Country name. */
   readonly country?: string;
 }
-
-/**
- * Display name for the active language. Kept as a function rather than a
- * precomputed field so a client can't be cached with the wrong language baked
- * in — a real bug class in a bilingual app.
- */
-export function clientDisplayName(client: Client, language: "en" | "ar"): string {
-  return language === "ar" ? client.nameAr : client.nameEn;
-}

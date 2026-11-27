@@ -74,7 +74,7 @@ export interface User {
 
 /** Snake-case shape that FastAPI actually emits for `User`.
  *  `normalizeUser` (below) promotes it to the camelCase `User` above. */
-export interface RawUser extends Partial<User> {
+interface RawUser extends Partial<User> {
   full_name?: string;
   full_name_ar?: string | null;
   position_title?: string | null;
@@ -146,9 +146,9 @@ export interface ResetPasswordResponse {
   message: string;
 }
 
-export type MenuEffect = "grant" | "deny";
+type MenuEffect = "grant" | "deny";
 
-export interface UserOverrideCell {
+interface UserOverrideCell {
   menuKey: string;
   effect: MenuEffect;
 }
@@ -160,7 +160,7 @@ export interface UserOverrideCell {
  * (`legacy_field("menu_key")` in `app/domains/roles/schemas.py`), but
  * snake_case is the documented Phase-B format — so that is what is sent.
  */
-export interface UserOverrideCellPut {
+interface UserOverrideCellPut {
   menu_key: string;
   effect: MenuEffect;
 }
@@ -218,11 +218,6 @@ export interface ApiErrorBody {
   details?: unknown;
   /** Only present under the `modern` contract; `enveloped` puts it in `meta`. */
   requestId?: string;
-}
-
-export interface ApiErrorEnvelope {
-  error: ApiErrorBody;
-  meta?: { request_id?: string };
 }
 
 // ---------------------------------------------------------------------------
@@ -297,11 +292,6 @@ function buildListQuery(filters: ListUsersFilters): string {
   }
   const qs = params.toString();
   return qs ? `?${qs}` : "";
-}
-
-/** Extract the error code string from a thrown ApiError, when present. */
-export function getApiErrorCode(err: unknown): string | null {
-  return sharedGetApiErrorCode(err);
 }
 
 // ---------------------------------------------------------------------------

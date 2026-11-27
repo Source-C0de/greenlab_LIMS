@@ -87,7 +87,7 @@ export interface RoleStatusUpdate {
   isActive: boolean;
 }
 
-export interface RoleMenuCell {
+interface RoleMenuCell {
   menuKey: string;
   enabled: boolean;
 }
@@ -101,7 +101,7 @@ export interface RoleMenuCell {
  * snake_case is the documented Phase-B format and the one every other role
  * route uses — so that is what the client sends.
  */
-export interface RoleMenuCellPut {
+interface RoleMenuCellPut {
   menu_key: string;
   enabled: boolean;
 }

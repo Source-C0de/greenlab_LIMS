@@ -106,12 +106,5 @@ export function useUserMenuOverrides() {
       delete next[userId];
       persist(next);
     },
-
-    /** Read-only snapshot of all overrides for one user. */
-    getUserOverrides: (
-      userId: string,
-    ): Partial<Record<MenuKey, OverrideEffect>> => {
-      return { ...(state[userId] ?? {}) };
-    },
   };
 }

@@ -15,7 +15,7 @@ import type { Test, TestReviewStatus } from "@/infrastructure/mock/data/samples"
 import { approvalLabels } from "./labels";
 import { toast } from "sonner";
 
-export interface ApproveResult {
+interface ApproveResult {
   test: Test | null;
   advancedTo: TestReviewStatus | null;
   sampleApproved: boolean;

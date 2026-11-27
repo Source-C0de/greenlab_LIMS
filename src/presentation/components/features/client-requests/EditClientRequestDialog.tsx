@@ -150,10 +150,7 @@ export function EditClientRequestDialog({
     };
   }, []);
 
-  const sampleTypeOptions = useMemo(
-    () => sampleTypes.map((s) => s.type),
-    [],
-  );
+  const sampleTypeOptions = sampleTypes.map((s) => s.type);
 
   const set = <K extends keyof EditForm>(key: K, value: EditForm[K]) => {
     setForm((f) => (f ? { ...f, [key]: value } : f));

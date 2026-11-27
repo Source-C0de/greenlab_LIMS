@@ -28,7 +28,7 @@
 import type { SampleRepository, SampleQuery } from "@/domain/sample/ports";
 import type { Result } from "@/domain/shared/result";
 import { Ok, Err, notFound } from "@/domain/shared/result";
-import { paginate, normalisePaging } from "@/domain/shared/pagination";
+import { paginate } from "@/domain/shared/pagination";
 import type { Page } from "@/domain/shared/pagination";
 import type { Sample } from "@/domain/sample/model";
 
@@ -50,7 +50,7 @@ function matchesSearch(sample: Sample, needle: string): boolean {
  * can use the *same* filter predicate for its client-side passes (exports,
  * status dropdown) without duplicating the rules.
  */
-export function filterSamples(
+function filterSamples(
   query: SampleQuery,
   source: readonly Sample[] = samplesStore,
 ): Sample[] {
@@ -125,4 +125,3 @@ export const mockSampleRepository: SampleRepository = {
 };
 
 /** Convenience for callers that want the paging bounds without a full page. */
-export { normalisePaging };

@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   extractValidationIssues,
   getApiErrorCode,
-  getApiErrorRequestId,
   isErrorEnvelope,
   isSuccessEnvelope,
+  readBodyRequestId,
   unwrapData,
   unwrapPage,
   type SuccessEnvelope,
@@ -139,28 +139,26 @@ describe("getApiErrorCode", () => {
   });
 });
 
-describe("getApiErrorRequestId", () => {
+describe("readBodyRequestId", () => {
   it("reads meta.request_id under the enveloped contract", () => {
-    const err = { body: { error: { code: "x", message: "y" }, meta: { request_id: "r1" } } };
-    expect(getApiErrorRequestId(err)).toBe("r1");
+    const body = { error: { code: "x", message: "y" }, meta: { request_id: "r1" } };
+    expect(readBodyRequestId(body)).toBe("r1");
   });
 
   it("reads error.request_id under the modern contract", () => {
-    const err = { body: { error: { code: "x", message: "y", request_id: "r2" } } };
-    expect(getApiErrorRequestId(err)).toBe("r2");
+    const body = { error: { code: "x", message: "y", request_id: "r2" } };
+    expect(readBodyRequestId(body)).toBe("r2");
   });
 
   it("prefers meta.request_id when both are present", () => {
-    const err = {
-      body: {
-        error: { code: "x", message: "y", request_id: "from-error" },
-        meta: { request_id: "from-meta" },
-      },
+    const body = {
+      error: { code: "x", message: "y", request_id: "from-error" },
+      meta: { request_id: "from-meta" },
     };
-    expect(getApiErrorRequestId(err)).toBe("from-meta");
+    expect(readBodyRequestId(body)).toBe("from-meta");
   });
 
   it("returns null when no id is present", () => {
-    expect(getApiErrorRequestId({ body: { error: { code: "x", message: "y" } } })).toBeNull();
+    expect(readBodyRequestId({ error: { code: "x", message: "y" } })).toBeNull();
   });
 });

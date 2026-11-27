@@ -117,7 +117,7 @@ export interface SpecificationParameterCreateWire {
   mandatory?: boolean;
 }
 
-export interface SpecificationCreateWire {
+interface SpecificationCreateWire {
   code: string;
   name: string;
   product_name?: string;
@@ -131,7 +131,7 @@ export interface SpecificationCreateWire {
  * The PATCH payload. There is deliberately NO `code` field — the code is the
  * identity and is immutable after create.
  */
-export interface SpecificationUpdateWire {
+interface SpecificationUpdateWire {
   name?: string;
   product_name?: string;
   status?: SpecificationWire["status"];
@@ -140,7 +140,7 @@ export interface SpecificationUpdateWire {
   parameters?: SpecificationParameterCreateWire[];
 }
 
-export interface SpecificationFilters {
+interface SpecificationFilters {
   search?: string;
   /** The wire vocabulary — lowercase, matching the backend's query param. */
   status?: SpecificationWire["status"];
@@ -148,7 +148,7 @@ export interface SpecificationFilters {
   offset?: number;
 }
 
-export interface SpecificationPage<T> {
+interface SpecificationPage<T> {
   items: T[];
   pagination: Pagination;
 }

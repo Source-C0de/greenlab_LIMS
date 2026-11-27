@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useMemo } from "react";
+import React, { createContext, useContext, useState, useEffect } from "react";
 import { mockNotifications, AppNotification } from "@/infrastructure/mock/data";
 import { useAppContext } from "@/presentation/providers/AppContext";
 
@@ -22,9 +22,9 @@ export function NotificationProvider({ children }: { children: React.ReactNode }
     setAllNotifications(mockNotifications);
   }, []);
 
-  const notifications = useMemo(() => {
-    return allNotifications.filter((n) => !n.roles || n.roles.includes(currentRole));
-  }, [allNotifications, currentRole]);
+  const notifications = allNotifications.filter(
+    (n) => !n.roles || n.roles.includes(currentRole),
+  );
 
   const unreadCount = notifications.filter((n) => !n.read).length;
 

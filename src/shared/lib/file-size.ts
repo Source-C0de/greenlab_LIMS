@@ -10,12 +10,22 @@
  * Format a byte count as e.g. "240 B" / "1.2 MB".
  *
  * The units are binary (1 KB = 1024 B) but spelled decimally, which is what
- * every file manager in the lab uses.
+ * every file manager in the lab uses. `Intl.NumberFormat` with `style: "unit"`
+ * does the unit selection and rounding natively.
  */
 export function formatFileSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return "—";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${Math.round(bytes / 1024)} KB`;
-  const mb = bytes / (1024 * 1024);
-  return `${mb >= 10 ? Math.round(mb) : mb.toFixed(1)} MB`;
+  const units = ["byte", "kilobyte", "megabyte", "gigabyte"] as const;
+  let value = bytes;
+  let unitIndex = 0;
+  while (value >= 1024 && unitIndex < units.length - 1) {
+    value /= 1024;
+    unitIndex += 1;
+  }
+  return new Intl.NumberFormat(undefined, {
+    style: "unit",
+    unit: units[unitIndex],
+    unitDisplay: "narrow",
+    maximumFractionDigits: value < 10 && unitIndex > 0 ? 1 : 0,
+  }).format(value);
 }

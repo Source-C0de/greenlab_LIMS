@@ -91,11 +91,11 @@ export interface ListFilters {
  */
 export type ValidationIssue = import("@/infrastructure/api/response").ValidationIssue;
 
-export interface ValidationErrorBody {
+interface ValidationErrorBody {
   detail: ValidationIssue[];
 }
 
-export interface SimpleErrorBody {
+interface SimpleErrorBody {
   detail: string;
 }
 

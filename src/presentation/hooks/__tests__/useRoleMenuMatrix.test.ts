@@ -27,7 +27,7 @@ import { cleanup, renderHook } from "@testing-library/react";
 
 import { useRoleMenuMatrix } from "@/presentation/hooks/useRoleMenuMatrix";
 import { SEED_BY_ROLE } from "@/infrastructure/mock/data/role-menu-permissions";
-import type { MenuKey } from "@/infrastructure/mock/data/menuPermissions";
+import { MENU_KEY_LIST, type MenuKey } from "@/infrastructure/mock/data/menuPermissions";
 
 const STORAGE_KEY = "glims_role_menu_matrix_v2";
 
@@ -117,7 +117,7 @@ describe("useRoleMenuMatrix", () => {
 
   it("supports the full 32-key vocabulary", () => {
     const { result } = mount();
-    const all: MenuKey[] = result.current.allMenuKeys();
+    const all: MenuKey[] = [...MENU_KEY_LIST];
     expect(all.length).toBe(32);
     act_setRole(result.current.setRole, "lab_manager", all);
     expect(result.current.getRoleKeys("lab_manager")).toHaveLength(32);

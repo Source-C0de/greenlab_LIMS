@@ -7,6 +7,8 @@
 //       → Technical Manager approves
 //         → QA approves (terminal "qa_approved")
 
+import { addDays, format, parseISO } from "date-fns";
+
 import type { Role } from "@/shared/lib/types";
 import type {
   ApprovalStage,
@@ -22,7 +24,6 @@ import type {
 import {
   currentStage,
   roleForStage,
-  labelKeyForStage,
 } from "@/domain/sample/rules";
 
 // ---------------------------------------------------------------------------
@@ -47,17 +48,14 @@ export type {
 
 export {
   currentStage,
-  labelKeyForStage,
-  nextStage,
   roleForStage,
-  statusAfterApproval,
 } from "@/domain/sample/rules";
 
 // =========================================================================
 // Seed data — every test carries the three-slot approvals block
 // =========================================================================
-// NOTE: `currentStage` / `roleForStage` / `labelKeyForStage` used to live here
-// as local implementations. They are domain rules and now live in
+// NOTE: `currentStage` / `roleForStage` used to live here as local
+// implementations. They are domain rules and now live in
 // `domain/sample/rules.ts`; the re-export above keeps every existing
 // `from "@/infrastructure/mock/data/samples"` call site working untouched.
 
@@ -536,20 +534,13 @@ const PRIORITY_DAYS: Record<MockSample["priority"], number> = {
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
-/** Adds N whole days to an ISO yyyy-mm-dd string and returns the new ISO date. */
-function addDays(iso: string, days: number): string {
-  const d = new Date(iso + "T00:00:00Z");
-  d.setUTCDate(d.getUTCDate() + days);
-  return d.toISOString().slice(0, 10);
-}
-
 /** Computes the marketing-row view for a single sample. */
 export function deriveMarketingRow(
   sample: MockSample,
   nowIso: string,
 ): MarketingSampleRow {
   const slaDays = PRIORITY_DAYS[sample.priority] ?? 10;
-  const dueDate = addDays(sample.receivedDate, slaDays);
+  const dueDate = format(addDays(parseISO(sample.receivedDate), slaDays), "yyyy-MM-dd");
   const today = new Date(nowIso + "T00:00:00Z").getTime();
   const due = new Date(dueDate + "T00:00:00Z").getTime();
   const daysRemaining = Math.round((due - today) / MS_PER_DAY);

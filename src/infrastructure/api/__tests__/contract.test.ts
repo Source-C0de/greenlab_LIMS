@@ -11,8 +11,18 @@ import { listUsers } from "@/infrastructure/api/clients/usersApi";
 import { listRoles } from "@/infrastructure/api/clients/rolesApi";
 import {
   listTestParameters,
+  getTestParameter,
+  createTestParameter,
+  updateTestParameter,
+  deleteTestParameter,
 } from "@/infrastructure/api/clients/testParametersApi";
-import { listTestList } from "@/infrastructure/api/clients/testListApi";
+import {
+  listTestList,
+  getTestListItem,
+  createTestListItem,
+  updateTestListItem,
+  deleteTestListItem,
+} from "@/infrastructure/api/clients/testListApi";
 import { getMyMenus } from "@/infrastructure/api/clients/myMenusApi";
 import {
   listClientRequests,
@@ -324,6 +334,62 @@ describe("the auth client targets real backend routes", () => {
   it("listTestList hits GET /api/v1/test-list", async () => {
     const url = await requestedUrl(() => listTestList());
     expect(url.split("?")[0]).toBe("/api/v1/test-list");
+  });
+
+  it("getTestParameter hits GET /api/v1/test-parameters/{id}", async () => {
+    const url = await requestedUrl(() => getTestParameter("tp-1"));
+    expect(url.split("?")[0]).toBe("/api/v1/test-parameters/tp-1");
+    expect(BACKEND_ROUTES).toContain("GET /api/v1/test-parameters/{tp_id}");
+  });
+
+  it("createTestParameter hits POST /api/v1/test-parameters", async () => {
+    const url = await requestedUrl(() =>
+      createTestParameter({ code: "TP-1", parameter: "pH" }),
+    );
+    expect(url.split("?")[0]).toBe("/api/v1/test-parameters");
+    expect(BACKEND_ROUTES).toContain(`POST ${url.split("?")[0]}`);
+  });
+
+  it("updateTestParameter hits PATCH /api/v1/test-parameters/{id}", async () => {
+    const url = await requestedUrl(() =>
+      updateTestParameter("tp-1", { parameter: "pH" }),
+    );
+    expect(url.split("?")[0]).toBe("/api/v1/test-parameters/tp-1");
+    expect(BACKEND_ROUTES).toContain("PATCH /api/v1/test-parameters/{tp_id}");
+  });
+
+  it("deleteTestParameter hits DELETE /api/v1/test-parameters/{id}", async () => {
+    const url = await requestedUrl(() => deleteTestParameter("tp-1"));
+    expect(url.split("?")[0]).toBe("/api/v1/test-parameters/tp-1");
+    expect(BACKEND_ROUTES).toContain("DELETE /api/v1/test-parameters/{tp_id}");
+  });
+
+  it("getTestListItem hits GET /api/v1/test-list/{id}", async () => {
+    const url = await requestedUrl(() => getTestListItem("tl-1"));
+    expect(url.split("?")[0]).toBe("/api/v1/test-list/tl-1");
+    expect(BACKEND_ROUTES).toContain("GET /api/v1/test-list/{tl_id}");
+  });
+
+  it("createTestListItem hits POST /api/v1/test-list", async () => {
+    const url = await requestedUrl(() =>
+      createTestListItem({ code: "GL-TL-001", parameter: "pH" }),
+    );
+    expect(url.split("?")[0]).toBe("/api/v1/test-list");
+    expect(BACKEND_ROUTES).toContain(`POST ${url.split("?")[0]}`);
+  });
+
+  it("updateTestListItem hits PATCH /api/v1/test-list/{id}", async () => {
+    const url = await requestedUrl(() =>
+      updateTestListItem("tl-1", { parameter: "pH" }),
+    );
+    expect(url.split("?")[0]).toBe("/api/v1/test-list/tl-1");
+    expect(BACKEND_ROUTES).toContain("PATCH /api/v1/test-list/{tl_id}");
+  });
+
+  it("deleteTestListItem hits DELETE /api/v1/test-list/{id}", async () => {
+    const url = await requestedUrl(() => deleteTestListItem("tl-1"));
+    expect(url.split("?")[0]).toBe("/api/v1/test-list/tl-1");
+    expect(BACKEND_ROUTES).toContain("DELETE /api/v1/test-list/{tl_id}");
   });
 
   it("getMyMenus hits GET /api/v1/auth/me/menus", async () => {

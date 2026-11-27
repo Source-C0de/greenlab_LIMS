@@ -97,10 +97,7 @@ export function CreateQuotationFromTeDialog({
   }, [isOpen, reload]);
 
   // Only approved TEs are pickable.
-  const approvedTes = useMemo(
-    () => approved,
-    [approved],
-  );
+  const approvedTes = approved;
 
   const filteredTes = useMemo(() => {
     const q = search.trim().toLowerCase();

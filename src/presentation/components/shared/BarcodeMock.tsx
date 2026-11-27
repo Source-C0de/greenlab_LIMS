@@ -1,5 +1,3 @@
-import { useMemo } from "react";
-
 /**
  * BarcodeMock
  * -------------
@@ -16,20 +14,18 @@ export function BarcodeMock({
   value,
   height = 60,
   width = 220,
-  showValue = true,
   className = "",
 }: {
   value: string;
   height?: number;
   width?: number;
-  showValue?: boolean;
   className?: string;
 }) {
-  const segments = useMemo(() => buildBarcodeSegments(value), [value]);
+  const segments = buildBarcodeSegments(value);
 
   const totalUnits = segments.reduce((sum, s) => sum + s.width, 0);
   const unitWidth = width / totalUnits;
-  const barHeight = showValue ? height - 18 : height;
+  const barHeight = height - 18;
 
   return (
     <div
@@ -55,20 +51,18 @@ export function BarcodeMock({
           }
           return null;
         })}
-        {showValue && (
-          <text
-            x={width / 2}
-            y={height - 4}
-            textAnchor="middle"
-            fontSize="10"
-            fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
-            fontWeight="600"
-            fill="black"
-            style={{ letterSpacing: "0.5px" }}
-          >
-            {value}
-          </text>
-        )}
+        <text
+          x={width / 2}
+          y={height - 4}
+          textAnchor="middle"
+          fontSize="10"
+          fontFamily="ui-monospace, SFMono-Regular, Menlo, monospace"
+          fontWeight="600"
+          fill="black"
+          style={{ letterSpacing: "0.5px" }}
+        >
+          {value}
+        </text>
       </svg>
     </div>
   );

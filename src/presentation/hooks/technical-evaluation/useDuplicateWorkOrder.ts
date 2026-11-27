@@ -19,7 +19,7 @@ import { container } from "@/infrastructure/di/container";
 
 const ALLOWED_ROLES = new Set(["admin", "lab_manager"]);
 
-export interface DuplicateWorkOrderResult {
+interface DuplicateWorkOrderResult {
   newId: string;
 }
 

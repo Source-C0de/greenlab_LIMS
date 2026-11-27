@@ -2,8 +2,7 @@
 // Shared in-memory store for the work-order pipeline
 // =========================================================================
 // Mirrors src/hooks/test-approvals/store.ts — mutable deep-copy of the seed
-// data, with pub/sub so any subscribed React component re-renders on change.
-// No Zustand, no localStorage. Resets on full page reload.
+// data. No Zustand, no localStorage. Resets on full page reload.
 
 import { mockWorkOrders } from "./workOrders";
 import type { WorkOrder } from "@/domain/workOrder/model";
@@ -15,24 +14,17 @@ export const workOrdersStore: WorkOrder[] = mockWorkOrders.map((w) => ({
   attachments: [...(w.attachments ?? [])],
 }));
 
-const listeners = new Set<() => void>();
-
-export function subscribeWorkOrders(fn: () => void) {
-  listeners.add(fn);
-  return () => listeners.delete(fn);
-}
-
+/**
+ * Notify that the store changed.
+ *
+ * The pages that read this store are driven by TanStack Query against the
+ * repository port, so the change notification they need is the query
+ * invalidation the repository performs — not a store-level subscription.
+ * This hook is kept as the single place the store's mutation points are
+ * marked, so a future store-level subscriber has one obvious seam to hook.
+ */
 export function notifyWorkOrdersChanged() {
-  bumpTick();
-  for (const fn of listeners) fn();
-}
-
-let workOrdersTick = 0;
-export function getWorkOrdersSnapshot(): number {
-  return workOrdersTick;
-}
-function bumpTick() {
-  workOrdersTick += 1;
+  // Intentionally empty — see the note above.
 }
 
 export function findWorkOrder(id: string): WorkOrder | null {

@@ -139,10 +139,7 @@ export default function MarketingReports() {
     return Array.from(set).sort();
   }, []);
 
-  const rows: MarketingSampleRow[] = useMemo(
-    () => deriveMarketingRows(ANCHOR_TODAY),
-    [],
-  );
+  const rows: MarketingSampleRow[] = deriveMarketingRows(ANCHOR_TODAY);
 
   const filtered = useMemo(() => {
     const needle = search.trim().toLowerCase();

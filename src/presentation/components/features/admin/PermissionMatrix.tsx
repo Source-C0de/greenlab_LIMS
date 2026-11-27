@@ -1,3 +1,5 @@
+import { Fragment } from "react";
+
 import {
   Card,
   CardContent,
@@ -13,12 +15,6 @@ import {
 import { useAppContext } from "@/presentation/providers/AppContext";
 
 const GROUP_ORDER: MenuGroup[] = ["lab", "client", "accounting", "admin"];
-
-// Lightweight wrapper so we can use the `key` prop inside `map` without
-// pulling in `<Fragment>` everywhere.
-function FragmentLike({ children }: { children: React.ReactNode }) {
-  return <>{children}</>;
-}
 
 interface UserMatrixProps {
   /** The user being edited. */
@@ -83,7 +79,7 @@ export function UserOverrideMatrix({
                 );
                 if (groupKeys.length === 0) return null;
                 return (
-                  <FragmentLike key={group}>
+                  <Fragment key={group}>
                     <tr className="bg-muted/30">
                       <td
                         colSpan={2}
@@ -139,7 +135,7 @@ export function UserOverrideMatrix({
                         </tr>
                       );
                     })}
-                  </FragmentLike>
+                  </Fragment>
                 );
               })}
             </tbody>

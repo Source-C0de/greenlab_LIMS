@@ -40,7 +40,7 @@ import { unwrapData, type SuccessEnvelope } from "@/infrastructure/api/response"
  * `override` for a per-user override. The frontend does not re-implement the
  * precedence; it only reports which layer won, for the UI.
  */
-export interface EffectiveMenu {
+interface EffectiveMenu {
   menuKey: string;
   enabled: boolean;
   source: "role" | "override";

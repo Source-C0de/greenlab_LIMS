@@ -1,6 +1,6 @@
 import { QRCodeSVG } from "qrcode.react";
 
-export interface QrCodeProps {
+interface QrCodeProps {
   value: string;
   /** Edge length in px. */
   size?: number;

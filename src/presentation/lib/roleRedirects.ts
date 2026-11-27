@@ -13,7 +13,7 @@
 
 import type { Role } from "@/presentation/providers/AppContext";
 
-export const ROLE_REDIRECT: Record<Role, string> = {
+const ROLE_REDIRECT: Record<Role, string> = {
   superadmin:         "/admin",
   platform_support:   "/admin",
   platform_billing:   "/admin",

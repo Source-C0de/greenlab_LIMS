@@ -30,7 +30,7 @@ import type { Role } from "@/shared/lib/types";
  * that is absent from lab_manager's role seed, so only a working "grant"
  * makes it visible.
  */
-export interface VisibilityInput {
+interface VisibilityInput {
   /** The role the decision is being made for. */
   role: Role;
   /** The platform-wide kill-switch state for this key. */

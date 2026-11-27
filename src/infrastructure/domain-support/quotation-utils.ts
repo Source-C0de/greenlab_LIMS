@@ -18,6 +18,8 @@
  * and this module re-exports it.
  */
 
+import { addDays as addDaysImpl, format, parseISO } from "date-fns";
+
 import type { Quotation } from "@/domain/quotation/model";
 
 export {
@@ -83,22 +85,12 @@ export const formatNumber = (n: number, fractionDigits = 2): string => {
 
 /** Add `days` to a YYYY-MM-DD string and return YYYY-MM-DD. */
 export function addDays(iso: string, days: number): string {
-  const [y, m, d] = iso.split("-").map(Number);
-  const dt = new Date(Date.UTC(y, (m ?? 1) - 1, d ?? 1));
-  dt.setUTCDate(dt.getUTCDate() + days);
-  const yy = dt.getUTCFullYear();
-  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
-  const dd = String(dt.getUTCDate()).padStart(2, "0");
-  return `${yy}-${mm}-${dd}`;
+  return format(addDaysImpl(parseISO(iso), days), "yyyy-MM-dd");
 }
 
 /** Today's date as YYYY-MM-DD (local). */
 export function todayIso(): string {
-  const dt = new Date();
-  const yy = dt.getFullYear();
-  const mm = String(dt.getMonth() + 1).padStart(2, "0");
-  const dd = String(dt.getDate()).padStart(2, "0");
-  return `${yy}-${mm}-${dd}`;
+  return format(new Date(), "yyyy-MM-dd");
 }
 
 /**
@@ -154,9 +146,15 @@ export function nextDraftNumber(
   return `${prefix}${next}`;
 }
 
-/** Cheap, dependency-free uid. */
+/**
+ * A unique id for locally-created rows (draft line items, new clients).
+ *
+ * Uses the platform's `crypto.randomUUID()` — collision-free and already
+ * available in every browser this app targets. It replaced a hand-rolled
+ * `Date.now()`/`Math.random()` concatenation.
+ */
 export function localUid(): string {
-  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+  return crypto.randomUUID();
 }
 
 /** Default terms boilerplate shown on issued quotations (English). */

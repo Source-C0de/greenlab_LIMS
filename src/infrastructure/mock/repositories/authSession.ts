@@ -43,7 +43,7 @@ function readRoleOverride(): Role | null {
   }
 }
 
-export function writeRoleOverride(role: Role | null): void {
+function writeRoleOverride(role: Role | null): void {
   if (typeof window === "undefined") return;
   try {
     if (role === null) window.localStorage.removeItem(ROLE_OVERRIDE_KEY);

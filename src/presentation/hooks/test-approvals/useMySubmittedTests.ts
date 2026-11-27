@@ -8,7 +8,7 @@ import { samplesStore, getStoreSnapshot, subscribe } from "@/infrastructure/mock
 import type { Test } from "@/infrastructure/mock/data/samples";
 import { MOCK_CURRENT_USER_ID } from "./types";
 
-export interface MySubmittedTests {
+interface MySubmittedTests {
   inChain: Test[];
   changesRequested: (Test & { latestReason?: string; rejectedBy?: string })[];
 }

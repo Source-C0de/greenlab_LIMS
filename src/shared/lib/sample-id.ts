@@ -10,7 +10,7 @@
  */
 
 /** Maps human-readable sample type names to their ID prefixes. */
-export const SAMPLE_TYPE_PREFIXES: Record<string, string> = {
+const SAMPLE_TYPE_PREFIXES: Record<string, string> = {
   Food: "FD",
   Water: "WT",
   Cosmetics: "CO",
@@ -21,7 +21,7 @@ export const SAMPLE_TYPE_PREFIXES: Record<string, string> = {
 };
 
 /** Default prefix when the sample type isn't recognized. */
-export const UNKNOWN_PREFIX = "MISC";
+const UNKNOWN_PREFIX = "MISC";
 
 /** Minimal shape required to count existing samples. */
 export interface SampleForId {
@@ -29,13 +29,6 @@ export interface SampleForId {
   sampleType: string;
   /** ISO yyyy-mm-dd — only the year portion is read. */
   receivedDate: string;
-}
-
-export interface GenerateSampleIdOptions {
-  /** Override the year (defaults to current). Useful for tests. */
-  year?: number;
-  /** Override the prefix (defaults to lookup from SAMPLE_TYPE_PREFIXES). */
-  prefix?: string;
 }
 
 /**
@@ -50,17 +43,15 @@ export interface GenerateSampleIdOptions {
 export function generateSampleId(
   sampleType: string,
   existingSamples: ReadonlyArray<SampleForId>,
-  options: GenerateSampleIdOptions = {},
 ): string {
-  const year = options.year ?? new Date().getFullYear();
-  const prefix = resolvePrefix(sampleType, options.prefix);
+  const year = new Date().getFullYear();
+  const prefix = resolvePrefix(sampleType);
   const serial = nextSerial(prefix, year, existingSamples);
   return `${prefix}/${year}/${String(serial).padStart(4, "0")}`;
 }
 
 /** Case-insensitive prefix lookup with MISC fallback. */
-function resolvePrefix(sampleType: string, override?: string): string {
-  if (override) return override;
+function resolvePrefix(sampleType: string): string {
   const normalized = sampleType.trim().toLowerCase();
   for (const [key, prefix] of Object.entries(SAMPLE_TYPE_PREFIXES)) {
     if (key.toLowerCase() === normalized) return prefix;

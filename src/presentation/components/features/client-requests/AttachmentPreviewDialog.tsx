@@ -31,7 +31,7 @@ import type {
  * `unsupported` means the file exists and can be downloaded, but the browser
  * cannot render it inline (doc/docx/xls/xlsx and anything else).
  */
-export type PreviewKind = "image" | "pdf" | "text" | "unsupported";
+type PreviewKind = "image" | "pdf" | "text" | "unsupported";
 
 /**
  * Decide how an attachment should be previewed.
@@ -61,7 +61,7 @@ export function previewKindFor(
   return "unsupported";
 }
 
-export interface AttachmentPreviewLabels {
+interface AttachmentPreviewLabels {
   /** Shown as the dialog subtitle — the file's size. */
   size: string;
   /** The Download button in the footer. */

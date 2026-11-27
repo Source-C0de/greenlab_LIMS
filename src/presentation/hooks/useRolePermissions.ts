@@ -104,8 +104,5 @@ export function useRolePermissions() {
       delete next[role];
       persist(next);
     },
-
-    /** All slugs currently in the map. */
-    listRoles: (): string[] => Object.keys(state),
   };
 }

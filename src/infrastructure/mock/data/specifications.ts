@@ -75,12 +75,6 @@ export interface TestParameterRow {
   isCustom?: boolean;
 }
 
-export interface MethodTypeMaster {
-  id: string;
-  name: string;
-  category: 'Chemical' | 'Physical' | 'Microbiology' | 'Radiological' | 'Other';
-}
-
 export const parameterLibrary: ParameterMaster[] = [
   { id: 'PM-001', name: 'pH', method: 'Electrometric', unit: 'pH', category: 'Chemical' },
   { id: 'PM-002', name: 'TDS', method: 'Gravimetric', unit: 'mg/L', category: 'Physical' },
@@ -259,20 +253,3 @@ export const testMasterData: TestMaster[] = [
   },
 ];
 
-export const methodTypeLibrary: MethodTypeMaster[] = [
-  { id: 'MT-001', name: 'Electrometric', category: 'Chemical' },
-  { id: 'MT-002', name: 'Gravimetric', category: 'Physical' },
-  { id: 'MT-003', name: 'Titration', category: 'Chemical' },
-  { id: 'MT-004', name: 'EDTA Titration', category: 'Chemical' },
-  { id: 'MT-005', name: 'Membrane Filtration', category: 'Microbiology' },
-  { id: 'MT-006', name: 'Conductometry', category: 'Physical' },
-  { id: 'MT-007', name: 'Loss on Drying', category: 'Physical' },
-  { id: 'MT-008', name: 'Brookfield', category: 'Physical' },
-  { id: 'MT-009', name: 'Visual', category: 'Physical' },
-  { id: 'MT-010', name: 'Spectrophotometry', category: 'Chemical' },
-  { id: 'MT-011', name: 'pH Meter', category: 'Chemical' },
-  { id: 'MT-012', name: 'HPLC', category: 'Chemical' },
-  { id: 'MT-013', name: 'GC-MS', category: 'Chemical' },
-  { id: 'MT-014', name: 'PCR', category: 'Microbiology' },
-  { id: 'MT-015', name: 'Plate Count', category: 'Microbiology' },
-];

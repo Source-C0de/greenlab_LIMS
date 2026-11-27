@@ -19,7 +19,7 @@
  */
 
 /** Cross-cutting facts about a response. */
-export interface ApiMeta {
+interface ApiMeta {
   /** The request id, mirroring the `X-Request-ID` response header. */
   request_id?: string;
   /** Present only on paginated list endpoints. */
@@ -58,7 +58,7 @@ export interface ApiErrorBody {
 }
 
 /** The canonical error envelope. */
-export interface ErrorEnvelope {
+interface ErrorEnvelope {
   error: ApiErrorBody;
   meta?: { request_id?: string };
 }
@@ -206,19 +206,4 @@ export function getApiErrorCode(err: unknown): string | null {
 
   // Legacy `{"detail": "..."}` — there is no code, only a message.
   return null;
-}
-
-/**
- * Read the request id from a failed request's body.
- *
- * The `X-Request-ID` header is canonical (it also covers 204s and file
- * downloads, which have no body); the in-body copies are read as fallbacks.
- */
-export function getApiErrorRequestId(err: unknown): string | null {
-  if (!err || typeof err !== "object") return null;
-
-  const body = (err as { body?: unknown }).body;
-  if (!body || typeof body !== "object") return null;
-
-  return readBodyRequestId(body);
 }

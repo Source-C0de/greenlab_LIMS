@@ -35,16 +35,9 @@ export interface Page<T> {
   readonly offset: number;
 }
 
-/** Server-side sort. Direction is explicit rather than a prefix string. */
-export interface SortSpec {
-  readonly field: string;
-  readonly direction: "asc" | "desc";
-}
-
 export interface PageRequest {
   readonly limit?: number;
   readonly offset?: number;
-  readonly sort?: readonly SortSpec[];
 }
 
 export const DEFAULT_PAGE_LIMIT = 20;

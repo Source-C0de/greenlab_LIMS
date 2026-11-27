@@ -71,7 +71,7 @@ export interface ClientWire {
 // Request bodies
 // ---------------------------------------------------------------------------
 
-export interface ClientCreateWire {
+interface ClientCreateWire {
   name: string;
   contact_email?: string | null;
   contact_phone?: string | null;
@@ -82,7 +82,7 @@ export interface ClientCreateWire {
   is_active?: boolean;
 }
 
-export interface ClientUpdateWire {
+interface ClientUpdateWire {
   name?: string;
   contact_email?: string | null;
   contact_phone?: string | null;
@@ -97,7 +97,7 @@ export interface ClientUpdateWire {
 // Filters and pages
 // ---------------------------------------------------------------------------
 
-export interface ClientFilters {
+interface ClientFilters {
   /** Matches the company name OR the contact email. */
   search?: string;
   is_active?: boolean;
@@ -106,7 +106,7 @@ export interface ClientFilters {
   offset?: number;
 }
 
-export interface ClientPage<T> {
+interface ClientPage<T> {
   items: T[];
   pagination: Pagination;
 }

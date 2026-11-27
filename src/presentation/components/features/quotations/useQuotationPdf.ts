@@ -16,7 +16,7 @@ import { buildAndDownloadPdf } from "@/shared/lib/pdf-report";
 import { quotationPageSections } from "@/presentation/components/features/quotations/QuotationPreview";
 
 /** The bits of a quotation that identify the document in the PDF. */
-export interface QuotationPdfIdentity {
+interface QuotationPdfIdentity {
   id?: string;
   draftNumber?: string;
 }

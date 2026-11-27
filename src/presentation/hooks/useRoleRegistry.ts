@@ -188,9 +188,6 @@ export function useRoleRegistry() {
       persist({ ...state, [role]: fresh[role] });
     },
 
-    /** Reset all roles to their seed values. */
-    resetAll: (): void => persist(buildDefaultMap()),
-
     /**
      * Add a new custom role. Persists to `glims_custom_roles_v1` and
      * adds an entry to the registry. Throws on slug collision.

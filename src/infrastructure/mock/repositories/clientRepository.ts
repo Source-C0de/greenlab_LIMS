@@ -114,7 +114,7 @@ function matchesSearch(client: Client, needle: string): boolean {
   return hay.includes(needle);
 }
 
-export function filterClients(
+function filterClients(
   query: ClientQuery,
   source: readonly Client[] = store,
 ): Client[] {

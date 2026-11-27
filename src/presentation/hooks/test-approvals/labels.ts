@@ -14,13 +14,8 @@ export interface ApprovalLabels {
   stageLabSupervisor: string;
   stageTechManager: string;
   stageQa: string;
-  stageApproved: string;
 
   // Per-stage status pill labels
-  awaitingLabSupervisor: string;
-  awaitingTechManager: string;
-  awaitingQa: string;
-  qaApproved: string;
 
   // Column headings on the "My Submissions" page
   awaitingReview: string;
@@ -54,9 +49,7 @@ export interface ApprovalLabels {
   filterByPriority: string;
   filterBySampleType: string;
   filterByAnalyst: string;
-  filterByStage: string;
   allPriorities: string;
-  allSampleTypes: string;
   allAnalysts: string;
   allStages: string;
   sortBy: string;
@@ -68,15 +61,12 @@ export interface ApprovalLabels {
   analystLabel: string;
   statusLabel: string;
   actionsLabel: string;
-  reviewedBy: string;
-  decisionLabel: string;
   approvedWord: string;
   rejectedWord: string;
   notFound: string;
   cannotApprove: string;
   cannotReject: string;
   allParametersRequired: string;
-  reviewCommentPlaceholder: string;
 
   // 3-stage specific
   approvalChainTitle: string;
@@ -87,8 +77,6 @@ export interface ApprovalLabels {
   stageNotStarted: string;
   notYourStage: string;
   approveCurrentStage: string;
-  approveNextStage: string;
-  rejectedByStage: (stage: string) => string;
 }
 
 const en: ApprovalLabels = {
@@ -100,12 +88,7 @@ const en: ApprovalLabels = {
   stageLabSupervisor: "Lab Supervisor",
   stageTechManager: "Technical Manager",
   stageQa: "QA",
-  stageApproved: "Approved",
 
-  awaitingLabSupervisor: "Pending Lab Supervisor",
-  awaitingTechManager: "Pending Technical Manager",
-  awaitingQa: "Pending QA",
-  qaApproved: "QA Approved",
   awaitingReview: "Awaiting Review",
   changesRequested: "Changes Requested",
 
@@ -136,9 +119,7 @@ const en: ApprovalLabels = {
   filterByPriority: "Priority",
   filterBySampleType: "Sample Type",
   filterByAnalyst: "Analyst",
-  filterByStage: "Stage",
   allPriorities: "All priorities",
-  allSampleTypes: "All sample types",
   allAnalysts: "All analysts",
   allStages: "All stages",
   sortBy: "Sort",
@@ -150,15 +131,12 @@ const en: ApprovalLabels = {
   analystLabel: "Analyst",
   statusLabel: "Status",
   actionsLabel: "Actions",
-  reviewedBy: "Reviewed by",
-  decisionLabel: "Decision",
   approvedWord: "Approved",
   rejectedWord: "Rejected",
   notFound: "Test not found",
   cannotApprove: "This test cannot be approved in its current state",
   cannotReject: "This test cannot be rejected in its current state",
   allParametersRequired: "All parameters must have values before submitting",
-  reviewCommentPlaceholder: "Optional reviewer comment",
 
   approvalChainTitle: "Approval Chain",
   approvalChainSubtitle: "Each test must pass through three review stages before release.",
@@ -168,8 +146,6 @@ const en: ApprovalLabels = {
   stageNotStarted: "Not started",
   notYourStage: "Not your stage",
   approveCurrentStage: "Approve as current stage",
-  approveNextStage: "Advance to next stage",
-  rejectedByStage: (stage) => `Rejected by ${stage}`,
 };
 
 const ar: ApprovalLabels = {
@@ -181,12 +157,7 @@ const ar: ApprovalLabels = {
   stageLabSupervisor: "مشرف المختبر",
   stageTechManager: "المدير الفني",
   stageQa: "ضمان الجودة",
-  stageApproved: "معتمد",
 
-  awaitingLabSupervisor: "بانتظار مشرف المختبر",
-  awaitingTechManager: "بانتظار المدير الفني",
-  awaitingQa: "بانتظار ضمان الجودة",
-  qaApproved: "معتمد من الجودة",
   awaitingReview: "بانتظار المراجعة",
   changesRequested: "مطلوب تعديلات",
 
@@ -217,9 +188,7 @@ const ar: ApprovalLabels = {
   filterByPriority: "الأولوية",
   filterBySampleType: "نوع العينة",
   filterByAnalyst: "المحلل",
-  filterByStage: "المرحلة",
   allPriorities: "جميع الأولويات",
-  allSampleTypes: "جميع أنواع العينات",
   allAnalysts: "جميع المحللين",
   allStages: "جميع المراحل",
   sortBy: "ترتيب",
@@ -231,15 +200,12 @@ const ar: ApprovalLabels = {
   analystLabel: "المحلل",
   statusLabel: "الحالة",
   actionsLabel: "إجراءات",
-  reviewedBy: "تمت المراجعة بواسطة",
-  decisionLabel: "القرار",
   approvedWord: "معتمد",
   rejectedWord: "مرفوض",
   notFound: "الاختبار غير موجود",
   cannotApprove: "لا يمكن اعتماد هذا الاختبار في حالته الحالية",
   cannotReject: "لا يمكن رفض هذا الاختبار في حالته الحالية",
   allParametersRequired: "يجب إدخال قيم لجميع المعاملات قبل الإرسال",
-  reviewCommentPlaceholder: "تعليق المراجع (اختياري)",
 
   approvalChainTitle: "سلسلة الاعتماد",
   approvalChainSubtitle: "يجب أن يمر كل اختبار بثلاث مراحل مراجعة قبل الإصدار.",
@@ -249,11 +215,9 @@ const ar: ApprovalLabels = {
   stageNotStarted: "لم تبدأ",
   notYourStage: "ليست مرحلتك",
   approveCurrentStage: "اعتماد المرحلة الحالية",
-  approveNextStage: "الانتقال إلى المرحلة التالية",
-  rejectedByStage: (stage) => `مرفوض من ${stage}`,
 };
 
-export const APPROVAL_LABELS: Record<Lang, ApprovalLabels> = { en, ar };
+const APPROVAL_LABELS: Record<Lang, ApprovalLabels> = { en, ar };
 
 export function approvalLabels(lang: Lang): ApprovalLabels {
   return APPROVAL_LABELS[lang];

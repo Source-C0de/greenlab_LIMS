@@ -27,8 +27,10 @@ interface DataTableProps<T> {
   searchKey?: keyof T | ((item: T) => string);
   searchPlaceholder?: string;
   onRowClick?: (item: T) => void;
-  itemsPerPage?: number;
 }
+
+/** Rows shown per page. */
+const ITEMS_PER_PAGE = 10;
 
 export function DataTable<T extends Record<string, any>>({
   data,
@@ -36,7 +38,6 @@ export function DataTable<T extends Record<string, any>>({
   searchKey,
   searchPlaceholder = "Search...",
   onRowClick,
-  itemsPerPage = 10,
 }: DataTableProps<T>) {
   const [searchTerm, setSearchTerm] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
@@ -51,9 +52,9 @@ export function DataTable<T extends Record<string, any>>({
       })
     : data;
 
-  const totalPages = Math.ceil(filteredData.length / itemsPerPage);
-  const startIndex = (currentPage - 1) * itemsPerPage;
-  const paginatedData = filteredData.slice(startIndex, startIndex + itemsPerPage);
+  const totalPages = Math.ceil(filteredData.length / ITEMS_PER_PAGE);
+  const startIndex = (currentPage - 1) * ITEMS_PER_PAGE;
+  const paginatedData = filteredData.slice(startIndex, startIndex + ITEMS_PER_PAGE);
 
   return (
     <div className="space-y-4">

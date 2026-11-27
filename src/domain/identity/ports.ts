@@ -1,12 +1,4 @@
-import type { PageRequest, Page } from "@/domain/shared/pagination";
-import type { Result } from "@/domain/shared/result";
-import type {
-  AuthUser,
-  MenuEntry,
-  RoleEntry,
-  User,
-  UserOverrides,
-} from "./model";
+import type { AuthUser } from "./model";
 
 /**
  * Auth session port — the pattern that Phase 4 builds the auth refactor around.
@@ -72,49 +64,4 @@ export interface Session {
   readonly user: AuthUser;
   readonly token: string;
   readonly expiresAt: string;
-}
-
-// ---------------------------------------------------------------------------
-// User repository
-// ---------------------------------------------------------------------------
-
-export interface UserQuery extends PageRequest {
-  readonly search?: string;
-  readonly role?: string;
-  readonly status?: string;
-}
-
-export interface UserRepository {
-  list(query?: UserQuery): Promise<Result<Page<User>>>;
-  get(id: string): Promise<Result<User>>;
-  create(input: Omit<User, "id">): Promise<Result<{ id: string }>>;
-  update(id: string, patch: Partial<User>): Promise<Result<User>>;
-  remove(id: string): Promise<Result<void>>;
-  /** Read-only — used by the /admin/users/:id override matrix. */
-  overrides(userId: string): Promise<Result<UserOverrides>>;
-  /** Replace the WHOLE override set for a user. */
-  replaceOverrides(
-    userId: string,
-    overrides: UserOverrides,
-  ): Promise<Result<void>>;
-  clearOverrides(userId: string): Promise<Result<void>>;
-}
-
-// ---------------------------------------------------------------------------
-// Permission registries
-// ---------------------------------------------------------------------------
-
-export interface MenuRegistry {
-  list(): Promise<Result<readonly MenuEntry[]>>;
-  get(key: string): Promise<Result<MenuEntry>>;
-}
-
-export interface RoleRegistry {
-  list(): Promise<Result<readonly RoleEntry[]>>;
-  get(slug: string): Promise<Result<RoleEntry>>;
-  /** Replace the full menu-key set for one role. Spec-mandated full replace. */
-  setMenuKeys(
-    slug: string,
-    enabledKeys: readonly string[],
-  ): Promise<Result<void>>;
 }

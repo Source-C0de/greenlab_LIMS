@@ -188,19 +188,6 @@ export interface WorkOrderTestRowWriteWire {
   time_frame?: string;
 }
 
-/**
- * `POST /client-requests/{id}/attachments` body.
- *
- * @deprecated The route is multipart-only — a metadata-only JSON body is
- *   rejected. Use {@link uploadClientRequestAttachments}, which sends the
- *   actual bytes.
- */
-export interface WorkOrderAttachmentWriteWire {
-  name: string;
-  size_bytes?: number;
-  content_type?: string | null;
-}
-
 /** `GET /client-requests` query params. */
 export interface WorkOrderFilters {
   /** Case-insensitive substring over code, client, sample and AOF number. */
@@ -248,33 +235,6 @@ function buildQuery(filters: WorkOrderFilters): string {
   }
   const qs = params.toString();
   return qs ? `?${qs}` : "";
-}
-
-/**
- * Best-effort extract of an ApiError's message.
- *
- * Mirrors `getTestListErrorDetail` — reads the canonical `error.message` and
- * falls back to FastAPI's validation list, so the error toast names the
- * offending field instead of saying "HTTP 400".
- */
-export function getClientRequestErrorDetail(err: unknown): {
-  status: number;
-  message: string;
-} {
-  if (err && typeof err === "object" && "status" in err && "body" in err) {
-    const e = err as { status: number; body: unknown; message: string };
-    const issues = extractValidationIssues(e.body);
-    if (issues.length > 0) {
-      const first = issues[0];
-      const loc = Array.isArray(first.loc) ? first.loc.join(".") : "field";
-      return { status: e.status, message: `${loc}: ${first.msg ?? "invalid"}` };
-    }
-    return { status: e.status, message: e.message };
-  }
-  return {
-    status: 0,
-    message: err instanceof Error ? err.message : String(err),
-  };
 }
 
 // ---------------------------------------------------------------------------

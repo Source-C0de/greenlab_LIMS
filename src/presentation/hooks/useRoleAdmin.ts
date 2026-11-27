@@ -22,7 +22,7 @@ export type CreateRoleError =
   | "description-ar-required"
   | "icon-required";
 
-export interface CreateRoleInput {
+interface CreateRoleInput {
   slug: string;
   labelEn: string;
   labelAr: string;

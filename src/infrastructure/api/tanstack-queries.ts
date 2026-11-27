@@ -58,56 +58,26 @@ import {
   deleteTestListItem as apiDeleteTestList,
 } from "@/infrastructure/api/clients/testListApi";
 import {
-  type WorkOrderWire,
-  type WorkOrderDetailWire,
-  type WorkOrderTestRowWire,
-  type WorkOrderAttachmentWire,
-  type WorkOrderStageHistoryWire,
-  type WorkOrderStageCatalogueWire,
-  type WorkOrderCreateWire,
-  type WorkOrderUpdateWire,
-  type WorkOrderTransitionWire,
-  type WorkOrderTestRowWriteWire,
-  type WorkOrderFilters,
-  type WorkOrderPage,
-  listClientRequests as apiListClientRequests,
-  getClientRequest as apiGetClientRequest,
-  createClientRequest as apiCreateClientRequest,
-  updateClientRequest as apiUpdateClientRequest,
-  transitionClientRequest as apiTransitionClientRequest,
-  listClientRequestTestRows as apiListClientRequestTestRows,
-  createClientRequestTestRow as apiCreateClientRequestTestRow,
-  updateClientRequestTestRow as apiUpdateClientRequestTestRow,
-  deleteClientRequestTestRow as apiDeleteClientRequestTestRow,
-  listClientRequestAttachments as apiListClientRequestAttachments,
-  uploadClientRequestAttachments as apiUploadClientRequestAttachments,
-  deleteClientRequestAttachment as apiDeleteClientRequestAttachment,
-  listClientRequestStages as apiListClientRequestStages,
-} from "@/infrastructure/api/clients/clientRequestsApi";
-import {
   type Role,
   type RoleUpdate,
   type RoleCreate,
   type RoleStatusUpdate,
   type RoleMenuPermissions,
   type RoleMenuPermissionsReplace,
-  type AdminMenuKeyResponse,
   listRoles as apiListRoles,
-  getRole as apiGetRole,
   updateRole as apiUpdateRole,
   setRoleStatus as apiSetRoleStatus,
   createRole as apiCreateRole,
   deleteRole as apiDeleteRole,
   getRoleMenuPermissions as apiGetRoleMenuPermissions,
   putRoleMenuPermissions as apiPutRoleMenuPermissions,
-  listMenuKeys as apiListMenuKeys,
 } from "@/infrastructure/api/clients/rolesApi";
 import {
   type EffectiveMenus,
   getMyMenus as apiGetMyMenus,
 } from "@/infrastructure/api/clients/myMenusApi";
 
-export interface HealthResponse {
+interface HealthResponse {
   status: string;
   [key: string]: unknown;
 }
@@ -168,7 +138,7 @@ export function useMe(): UseQueryResult<AuthUser> {
  * (`AuthContext.tsx`) — the next user must never see the previous user's
  * menus.
  */
-export const myMenusKeys = {
+const myMenusKeys = {
   all: ["api", "auth", "menus"] as const,
 };
 
@@ -203,7 +173,7 @@ export function useMyMenus(): UseQueryResult<EffectiveMenus> {
 // Test Parameter Catalogue — docs/test_parameter_api.md
 // ---------------------------------------------------------------------------
 
-export const testParameterKeys = {
+const testParameterKeys = {
   all: ["api", "test-parameters"] as const,
   list: (filters: ListFilters) =>
     [
@@ -238,27 +208,6 @@ export function useTestParameters(
         offset: filters.offset ?? 0,
       }),
     enabled: isApiEnabled(),
-    refetchOnWindowFocus: false,
-    staleTime: 30_000,
-  });
-}
-
-/** GET /test-parameters/{id} — single. */
-export function useTestParameter(
-  id: string | null,
-): UseQueryResult<TestParameter> {
-  return useQuery({
-    queryKey: testParameterKeys.detail(id ?? ""),
-    queryFn: () => apiList({ limit: 200 }).then((p) => {
-      // The contract has no GET-by-id consumer in the page, so this is a
-      // safety net: when an id is provided but the endpoint is unreachable,
-      // we fall back to a list scan. The single endpoint is also exposed
-      // via testParametersApi.getTestParameter if needed elsewhere.
-      const hit = p.items.find((r) => r.id === id);
-      if (!hit) throw new ApiError(404, "Test parameter not found", null);
-      return hit;
-    }),
-    enabled: isApiEnabled() && !!id,
     refetchOnWindowFocus: false,
     staleTime: 30_000,
   });
@@ -319,7 +268,7 @@ export function useDeleteTestParameter(): UseMutationResult<
 // `parameterDetails` blob.
 // ---------------------------------------------------------------------------
 
-export const testListKeys = {
+const testListKeys = {
   all: ["api", "test-list"] as const,
   list: (filters: TestListFilters) =>
     [
@@ -436,7 +385,7 @@ export function useDeleteTestListItem(): UseMutationResult<
  * alternative — a `useEffect` that refetches on a family change — would need
  * the same information in the key anyway, and would double-request.
  */
-export const userKeys = {
+const userKeys = {
   all: ["api", "users"] as const,
   list: (filters: ListUsersFilters, family: TokenFamily = "tenant") =>
     [
@@ -644,31 +593,11 @@ export function useClearUserMenuOverrides(
 // Menu-keys catalogue — spec §2.1
 // ---------------------------------------------------------------------------
 
-export const menuKeyKeys = {
+const menuKeyKeys = {
   all: ["api", "admin", "menu-keys"] as const,
   list: (family: TokenFamily = "tenant") =>
     [...menuKeyKeys.all, "list", family] as const,
 };
-
-/**
- * GET /admin/menu-keys — the admin menu-key catalogue.
- *
- * `family` selects the token family the request presents. It MUST follow
- * the session that authenticated the current view — see `rolesApi.ts`'s
- * `authToken` for why presenting the wrong family silently changes which
- * server-side authorization branch runs.
- */
-export function useAdminMenuKeys(
-  family: TokenFamily = "tenant",
-): UseQueryResult<AdminMenuKeyResponse[]> {
-  return useQuery<AdminMenuKeyResponse[]>({
-    queryKey: menuKeyKeys.list(family),
-    queryFn: () => apiListMenuKeys(family),
-    enabled: isApiEnabled(),
-    refetchOnWindowFocus: false,
-    staleTime: 5 * 60_000, // catalogue is static
-  });
-}
 
 // ---------------------------------------------------------------------------
 // Roles — spec §2
@@ -682,7 +611,7 @@ export function useAdminMenuKeys(
  * family change (the platform-only session resolving after the first
  * render) must re-issue the request with the correct credential.
  */
-export const roleKeys = {
+const roleKeys = {
   all: ["api", "admin", "roles"] as const,
   list: (family: TokenFamily = "tenant") =>
     [...roleKeys.all, "list", family] as const,
@@ -713,18 +642,6 @@ export function useRoles(
 }
 
 /** GET /admin/roles/:role */
-export function useRole(
-  slug: string | null,
-  family: TokenFamily = "tenant",
-): UseQueryResult<Role> {
-  return useQuery<Role>({
-    queryKey: roleKeys.detail(slug ?? "", family),
-    queryFn: () => apiGetRole(slug as string, family),
-    enabled: isApiEnabled() && !!slug,
-    refetchOnWindowFocus: false,
-    staleTime: 30_000,
-  });
-}
 
 /** PATCH /admin/roles/:role */
 export function useUpdateRole(
@@ -842,215 +759,3 @@ export function usePutRoleMenuPermissions(
   });
 }
 
-// ---------------------------------------------------------------------------
-// Client requests (work orders) — the pre-sample pipeline.
-// ---------------------------------------------------------------------------
-// The list route is server-paginated: the backend declares
-// `response_model=Paginated[WorkOrderOut]`, so the envelope carries
-// `meta.pagination` and the query key MUST include the filters — otherwise
-// two different filter combinations would share one cache entry and the
-// pager would show the wrong window.
-
-const CLIENT_REQUEST_KEY_ROOT = ["api", "client-requests"] as const;
-
-export const clientRequestKeys = {
-  all: CLIENT_REQUEST_KEY_ROOT,
-  list: (filters: WorkOrderFilters) =>
-    [
-      ...CLIENT_REQUEST_KEY_ROOT,
-      "list",
-      {
-        q: filters.q ?? "",
-        stage: filters.stage ?? "",
-        client_id: filters.client_id ?? "",
-        date_from: filters.date_from ?? "",
-        date_to: filters.date_to ?? "",
-        limit: filters.limit ?? 50,
-        offset: filters.offset ?? 0,
-      },
-    ] as const,
-  detail: (id: string) => [...CLIENT_REQUEST_KEY_ROOT, "detail", id] as const,
-  stages: [...CLIENT_REQUEST_KEY_ROOT, "stages"] as const,
-};
-
-/** GET /client-requests — list with filters + limit/offset pagination. */
-export function useClientRequests(
-  filters: WorkOrderFilters = {},
-): UseQueryResult<WorkOrderPage<WorkOrderWire>> {
-  return useQuery<WorkOrderPage<WorkOrderWire>>({
-    queryKey: clientRequestKeys.list(filters),
-    queryFn: () =>
-      apiListClientRequests({
-        ...filters,
-        limit: filters.limit ?? 50,
-        offset: filters.offset ?? 0,
-      }),
-    enabled: isApiEnabled(),
-    refetchOnWindowFocus: false,
-    staleTime: 30_000,
-  });
-}
-
-/** GET /client-requests/{id} — the full aggregate. */
-export function useClientRequest(
-  id: string | null,
-): UseQueryResult<WorkOrderDetailWire> {
-  return useQuery<WorkOrderDetailWire>({
-    queryKey: clientRequestKeys.detail(id ?? ""),
-    queryFn: () => apiGetClientRequest(id as string),
-    enabled: isApiEnabled() && !!id,
-    refetchOnWindowFocus: false,
-    staleTime: 30_000,
-  });
-}
-
-/** GET /client-request-stages — the fixed nine-stage catalogue. */
-export function useClientRequestStages(): UseQueryResult<
-  WorkOrderStageCatalogueWire[]
-> {
-  return useQuery<WorkOrderStageCatalogueWire[]>({
-    queryKey: clientRequestKeys.stages,
-    queryFn: () => apiListClientRequestStages(),
-    enabled: isApiEnabled(),
-    refetchOnWindowFocus: false,
-    // The catalogue is a static backend constant — it never changes.
-    staleTime: Infinity,
-  });
-}
-
-/** POST /client-requests — create. */
-export function useCreateClientRequest(): UseMutationResult<
-  WorkOrderWire,
-  unknown,
-  WorkOrderCreateWire
-> {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: (body: WorkOrderCreateWire) => apiCreateClientRequest(body),
-    onSuccess: () => {
-      qc.invalidateQueries({ queryKey: clientRequestKeys.all });
-    },
-  });
-}
-
-/** PATCH /client-requests/{id} — partial update of the header. */
-export function useUpdateClientRequest(): UseMutationResult<
-  WorkOrderWire,
-  unknown,
-  { id: string; body: WorkOrderUpdateWire }
-> {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, body }) => apiUpdateClientRequest(id, body),
-    onSuccess: (row, { id }) => {
-      qc.invalidateQueries({ queryKey: clientRequestKeys.all });
-      qc.setQueryData(clientRequestKeys.detail(id), (old) =>
-        old ? { ...old, ...row } : old,
-      );
-    },
-  });
-}
-
-/**
- * POST /client-requests/{id}/transitions — move to the next stage.
- *
- * The server owns the state machine, so the detail query is invalidated
- * rather than patched locally — the server's response is the history row,
- * not the updated aggregate.
- */
-export function useTransitionClientRequest(): UseMutationResult<
-  WorkOrderStageHistoryWire,
-  unknown,
-  { id: string; body: WorkOrderTransitionWire }
-> {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, body }) => apiTransitionClientRequest(id, body),
-    onSuccess: (_row, { id }) => {
-      qc.invalidateQueries({ queryKey: clientRequestKeys.all });
-      qc.invalidateQueries({ queryKey: clientRequestKeys.detail(id) });
-    },
-  });
-}
-
-/** POST /client-requests/{id}/test-rows — add a requested test. */
-export function useCreateClientRequestTestRow(): UseMutationResult<
-  WorkOrderTestRowWire,
-  unknown,
-  { id: string; body: WorkOrderTestRowWriteWire }
-> {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, body }) => apiCreateClientRequestTestRow(id, body),
-    onSuccess: (_row, { id }) => {
-      qc.invalidateQueries({ queryKey: clientRequestKeys.detail(id) });
-    },
-  });
-}
-
-/** PATCH /client-requests/{id}/test-rows/{row_id} — update a requested test. */
-export function useUpdateClientRequestTestRow(): UseMutationResult<
-  WorkOrderTestRowWire,
-  unknown,
-  { id: string; rowId: string; body: WorkOrderTestRowWriteWire }
-> {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, rowId, body }) =>
-      apiUpdateClientRequestTestRow(id, rowId, body),
-    onSuccess: (_row, { id }) => {
-      qc.invalidateQueries({ queryKey: clientRequestKeys.detail(id) });
-    },
-  });
-}
-
-/** DELETE /client-requests/{id}/test-rows/{row_id} — remove a requested test. */
-export function useDeleteClientRequestTestRow(): UseMutationResult<
-  void,
-  unknown,
-  { id: string; rowId: string }
-> {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, rowId }) => apiDeleteClientRequestTestRow(id, rowId),
-    onSuccess: (_void, { id }) => {
-      qc.invalidateQueries({ queryKey: clientRequestKeys.detail(id) });
-    },
-  });
-}
-
-/**
- * POST /client-requests/{id}/attachments — upload one or more files.
- *
- * The route is multipart-only; there is no metadata-only variant.
- */
-export function useCreateClientRequestAttachment(): UseMutationResult<
-  WorkOrderAttachmentWire[],
-  unknown,
-  { id: string; files: File[] }
-> {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, files }) =>
-      apiUploadClientRequestAttachments(id, files),
-    onSuccess: (_rows, { id }) => {
-      qc.invalidateQueries({ queryKey: clientRequestKeys.detail(id) });
-    },
-  });
-}
-
-/** DELETE /client-requests/{id}/attachments/{attachment_id}. */
-export function useDeleteClientRequestAttachment(): UseMutationResult<
-  void,
-  unknown,
-  { id: string; attachmentId: string }
-> {
-  const qc = useQueryClient();
-  return useMutation({
-    mutationFn: ({ id, attachmentId }) =>
-      apiDeleteClientRequestAttachment(id, attachmentId),
-    onSuccess: (_void, { id }) => {
-      qc.invalidateQueries({ queryKey: clientRequestKeys.detail(id) });
-    },
-  });
-}

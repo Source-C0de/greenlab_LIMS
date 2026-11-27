@@ -120,14 +120,6 @@ export const WORK_ORDER_TRANSITIONS: Readonly<
   ready_for_receiving: [],
 };
 
-/** The stage a request moves to from `from`, or `null` when there is none. */
-export function nextWorkOrderStage(
-  from: WorkOrderStage,
-): WorkOrderStage | null {
-  const next = WORK_ORDER_TRANSITIONS[from];
-  return next.length > 0 ? next[0] : null;
-}
-
 // ---------------------------------------------------------------------------
 // Enumerations
 // ---------------------------------------------------------------------------

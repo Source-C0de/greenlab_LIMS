@@ -32,7 +32,7 @@ export function testMasterToRow(m: TestMaster): WorkOrderRowDraft {
   };
 }
 
-export interface AddFromCatalogResult {
+interface AddFromCatalogResult {
   ok: boolean;
   addedCount: number;
   skippedCount: number;

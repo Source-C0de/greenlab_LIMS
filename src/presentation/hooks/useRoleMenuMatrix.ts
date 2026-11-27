@@ -171,11 +171,6 @@ export function useRoleMenuMatrix() {
       persist(next);
     },
 
-    resetAll: (): void => persist(buildDefaultMap()),
-
-    /** All menu keys in declaration order — convenience for the matrix UI. */
-    allMenuKeys: (): MenuKey[] => [...MENU_KEY_LIST],
-
     /** Read-only snapshot of one role's enable set (for the matrix UI). */
     getRoleKeys: (role: string): MenuKey[] => {
       const row = state[role];
@@ -183,8 +178,5 @@ export function useRoleMenuMatrix() {
       const seed = SEED_BY_ROLE[role];
       return seed ? [...seed] : [];
     },
-
-    /** All role slugs that have a row in the matrix (custom + seed). */
-    listRoles: (): string[] => Object.keys(state),
   };
 }

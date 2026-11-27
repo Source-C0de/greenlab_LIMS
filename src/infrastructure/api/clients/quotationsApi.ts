@@ -42,7 +42,7 @@ import {
 // ---------------------------------------------------------------------------
 
 /** The wire status vocabulary — mirrors the backend's `QuotationStatus`. */
-export type QuotationStatusWire =
+type QuotationStatusWire =
   | "draft"
   | "issued"
   | "expired"
@@ -74,7 +74,7 @@ export interface QuotationLineItemWire {
 }
 
 /** The frozen client block. */
-export interface QuotationClientSnapshotWire {
+interface QuotationClientSnapshotWire {
   /** The child row's UUID. */
   id: string;
   name_en: string;
@@ -168,7 +168,7 @@ export interface QuotationClientSnapshotCreateWire {
  * There is deliberately NO `code` / `draft_code` / `status` field: the server
  * allocates the draft number and computes the money.
  */
-export interface QuotationCreateWire {
+interface QuotationCreateWire {
   client_id?: string | null;
   work_order_id?: string | null;
   subject?: string | null;
@@ -190,7 +190,7 @@ export interface QuotationCreateWire {
  * `status` field — the numbers are allocated by the server and the status
  * moves only through the `/issue` route.
  */
-export interface QuotationUpdateWire {
+interface QuotationUpdateWire {
   client_id?: string | null;
   work_order_id?: string | null;
   subject?: string | null;
@@ -207,7 +207,7 @@ export interface QuotationUpdateWire {
   line_items?: QuotationLineItemCreateWire[];
 }
 
-export interface QuotationFilters {
+interface QuotationFilters {
   search?: string;
   /** The wire vocabulary — lowercase, matching the backend's query param. */
   status?: QuotationStatusWire;
@@ -216,7 +216,7 @@ export interface QuotationFilters {
   offset?: number;
 }
 
-export interface QuotationPage<T> {
+interface QuotationPage<T> {
   items: T[];
   pagination: Pagination;
 }

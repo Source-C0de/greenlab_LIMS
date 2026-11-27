@@ -5,6 +5,10 @@
 
 import type { Role } from "@/presentation/providers/AppContext";
 import type { MockSample, Test, TestQueueItem } from "@/infrastructure/mock/data";
+import type {
+  CloneSampleInput,
+  CloneSampleResult,
+} from "@/presentation/hooks/test-approvals/useCloneSample";
 
 export interface ListTestsQuery {
   page?: number;
@@ -83,20 +87,14 @@ export interface BulkApproveResult {
 }
 
 // =========================================================================
-// Supplementary — same clone + id-continuation as Reissue, but with the
-// `isSupplementary` flag on the result so callers can route the user into
-// the existing "Add Test" flow on the detail page.
+// Supplementary and Reissue — the same clone + id-continuation, differing
+// only in the id suffix letter (`S` vs `R`) and the new sample's status.
+// The shared shapes live in `useCloneSample.ts`; these aliases keep the
+// domain-specific names at the call sites.
 // =========================================================================
-export interface SupplementarySampleInput {
-  sourceSampleId: string;
-  /** Optional human reason — captured for future audit; not stored today. */
-  reason?: string;
-}
+export type SupplementarySampleInput = CloneSampleInput;
 
-export interface SupplementarySampleResult {
-  newSample: MockSample;
-  newId: string;
-}
+export type SupplementarySampleResult = CloneSampleResult;
 
 // =========================================================================
 // Reissue — clone an approved sample into a new one with id `<base>-R<n>`.
@@ -104,16 +102,9 @@ export interface SupplementarySampleResult {
 // history, parameter values, etc.) intact — only the wrapper fields
 // (id, status, a handful of dates) are refreshed.
 // =========================================================================
-export interface ReissueSampleInput {
-  sourceSampleId: string;
-  /** Optional human reason — captured for future audit; not stored today. */
-  reason?: string;
-}
+export type ReissueSampleInput = CloneSampleInput;
 
-export interface ReissueSampleResult {
-  newSample: MockSample;
-  newId: string;
-}
+export type ReissueSampleResult = CloneSampleResult;
 
 /** Mock "current user id" — used to scope the analyst "my submissions" view. */
 export const MOCK_CURRENT_USER_ID = "A001"; // Shahjahan by default

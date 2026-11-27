@@ -19,22 +19,6 @@ export const Ok = <T>(value: T): Result<T, never> => ({ ok: true, value });
 
 export const Err = <E>(error: E): Result<never, E> => ({ ok: false, error });
 
-/** Narrowing helper — throws only if the result is an error. */
-export function unwrap<T, E>(result: Result<T, E>): T {
-  if (result.ok) return result.value;
-  throw new Error(
-    `unwrap() called on an error result: ${JSON.stringify(result.error)}`,
-  );
-}
-
-/** Transform the success value, leaving an error untouched. */
-export function mapResult<T, U, E>(
-  result: Result<T, E>,
-  fn: (value: T) => U,
-): Result<U, E> {
-  return result.ok ? Ok(fn(result.value)) : result;
-}
-
 // ---------------------------------------------------------------------------
 // Repository errors
 // ---------------------------------------------------------------------------

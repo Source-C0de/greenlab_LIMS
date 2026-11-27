@@ -28,7 +28,7 @@ import {
  *     roleEnabled      → true
  *     otherwise        → false
  */
-export interface RoleMenuPermission {
+interface RoleMenuPermission {
   role: ToggleableRole;
   menuKey: MenuKey;
   enabled: boolean;
@@ -198,9 +198,3 @@ export const SEED_BY_ROLE: Readonly<Record<string, readonly MenuKey[]>> =
  */
 export const mockRoleMenuPermissions: RoleMenuPermission[] = ALL_TOGGLEABLE_ROLES
   .flatMap((role) => enable(role, ...SEEDS[role]));
-
-/**
- * Full 32-key reference list — kept in sync with `MENU_REGISTRY`. Used by
- * the `/admin/roles` matrix UI to enumerate the rows.
- */
-export const ALL_MENU_KEYS: MenuKey[] = Object.keys(MENU_REGISTRY) as MenuKey[];
