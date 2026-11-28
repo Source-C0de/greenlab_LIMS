@@ -38,7 +38,7 @@ import { toast } from "sonner";
 import { Pencil } from "lucide-react";
 import { container } from "@/infrastructure/di/container";
 import { sampleTypes } from "@/infrastructure/mock/data";
-import type { Client } from "@/domain/client/model";
+import { useClients } from "@/presentation/hooks/useClients";
 import type {
   WorkOrder,
   WorkOrderReceivedVia,
@@ -123,9 +123,13 @@ export function EditClientRequestDialog({
   const labels = clientRequestsLabelsByLanguage[isRtl ? "ar" : "en"];
 
   const [form, setForm] = useState<EditForm | null>(null);
-  const [clients, setClients] = useState<Client[]>([]);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // The client directory is loaded through the port, so the dialog works
+  // against the mock directory or the real one. A failure leaves the list
+  // empty — the combobox still offers the manual-entry option.
+  const { clients } = useClients();
 
   // Re-seed the form whenever a different record is opened.
   useEffect(() => {
@@ -134,21 +138,6 @@ export function EditClientRequestDialog({
       setError(null);
     }
   }, [workOrder]);
-
-  // The client directory is loaded through the port, so the dialog works
-  // against the mock directory or the real one. A failure leaves the list
-  // empty — the combobox still offers the manual-entry option.
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      const result = await container.clients.list({ limit: 200 });
-      if (cancelled) return;
-      if (result.ok) setClients([...result.value.items]);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   const sampleTypeOptions = sampleTypes.map((s) => s.type);
 

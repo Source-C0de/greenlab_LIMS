@@ -61,19 +61,3 @@ export function findTestById(testId: string): { sample: MockSample; testIndex: n
   const testIndex = sample.tests.findIndex((t) => t.id === testId);
   return { sample, testIndex };
 }
-
-/** Reset to the seed data — useful for testing. */
-export function resetStore() {
-  samplesStore.length = 0;
-  samplesStore.push(
-    ...mockSamples.map((s) => ({
-      ...s,
-      tests: s.tests.map((t) => ({
-        ...t,
-        parameters: t.parameters.map((p) => ({ ...p })),
-        reviewHistory: [...t.reviewHistory],
-      })),
-    })),
-  );
-  notifyStoreChanged();
-}

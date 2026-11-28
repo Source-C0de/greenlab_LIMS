@@ -51,6 +51,7 @@ import { motion, AnimatePresence } from "framer-motion";
 import { ScrollArea } from "@/shared/ui/scroll-area";
 import { Separator } from "@/shared/ui/separator";
 
+import { todayDate } from "@/shared/lib/date-format";
 export default function SampleReceiving() {
   const { language, currentRole } = useAppContext();
   const isRtl = language === 'ar';
@@ -66,7 +67,7 @@ export default function SampleReceiving() {
   
   const [formData, setFormData] = useState({
     clientId: "",
-    receivingDate: new Date().toISOString().split('T')[0],
+    receivingDate: todayDate(),
     priority: "Normal",
     referenceNo: "",
     productName: "",
@@ -129,7 +130,7 @@ export default function SampleReceiving() {
   const resetForm = () => {
     setFormData({
       clientId: "",
-      receivingDate: new Date().toISOString().split('T')[0],
+      receivingDate: todayDate(),
       priority: "Normal",
       referenceNo: "",
       productName: "",

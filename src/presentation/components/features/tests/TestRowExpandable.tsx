@@ -32,8 +32,8 @@ import {
   Edit as EditIcon,
   Trash2,
 } from "lucide-react";
-import { format } from "date-fns";
 import { cn } from "@/shared/lib/utils";
+import { formatMachineDateTime } from "@/shared/lib/date-format";
 
 // Re-export the Test type so consumers (TestTable) can keep using
 // TestTableTest as an alias for the domain Test.
@@ -308,7 +308,7 @@ export function TestRowExpandable({
                               )}
                             </span>
                             <span className="text-muted-foreground">
-                              {format(new Date(h.createdAt), "yyyy-MM-dd HH:mm")}
+                              {formatMachineDateTime(h.createdAt)}
                             </span>
                           </div>
                           <div className="text-muted-foreground mt-0.5">

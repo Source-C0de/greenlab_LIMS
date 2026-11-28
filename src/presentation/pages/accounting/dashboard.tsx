@@ -32,6 +32,7 @@ import { Card, CardHeader, CardTitle, CardContent } from "@/shared/ui/card";
 import { useAppContext } from "@/presentation/providers/AppContext";
 
 const COLORS = ['#059669', '#3b82f6', '#eab308', '#ef4444'];
+import { formatSAR } from "@/shared/lib/money";
 
 export default function AccountingDashboard() {
   const { language } = useAppContext();
@@ -70,24 +71,24 @@ export default function AccountingDashboard() {
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
         <KpiCard 
           title={isRtl ? "إجمالي الإيرادات" : "Total Revenue"} 
-          value={`SAR ${totalRevenue.toLocaleString()}`} 
+          value={formatSAR(totalRevenue, 0)} 
           icon={<TrendingUp className="text-emerald-500" />}
           trend={{ value: 12, isPositive: true }}
         />
         <KpiCard 
           title={isRtl ? "إجمالي المصاريف" : "Total Expenses"} 
-          value={`SAR ${totalExpenses.toLocaleString()}`} 
+          value={formatSAR(totalExpenses, 0)} 
           icon={<TrendingDown className="text-rose-500" />}
           trend={{ value: 8, isPositive: false }}
         />
         <KpiCard 
           title={isRtl ? "صافي الربح" : "Net Profit"} 
-          value={`SAR ${netProfit.toLocaleString()}`} 
+          value={formatSAR(netProfit, 0)} 
           icon={<DollarSign className="text-blue-500" />}
         />
         <KpiCard 
           title={isRtl ? "ضريبة القيمة المضافة المستحقة" : "VAT Payable (Net)"} 
-          value={`SAR ${vatPayableToZatca.toLocaleString()}`} 
+          value={formatSAR(vatPayableToZatca, 0)} 
           icon={<Calculator className="text-amber-500" />}
           className="border-amber-200 dark:border-amber-900"
         />

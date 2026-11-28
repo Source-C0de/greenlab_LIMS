@@ -10,14 +10,9 @@
  * parameters inside a test via `parameterDetails`).
  */
 
-import { apiFetch } from "@/infrastructure/api/api";
-import {
-  extractValidationIssues,
-  unwrapData,
-  unwrapPage,
-  type Pagination,
-  type SuccessEnvelope,
-} from "@/infrastructure/api/response";
+import { apiFetch, fetchEnvelope } from "@/infrastructure/api/api";
+import { buildQuery } from "@/infrastructure/api/query";
+import { extractValidationIssues, unwrapPage, type Pagination, type SuccessEnvelope } from "@/infrastructure/api/response";
 
 // ---------------------------------------------------------------------------
 // Types — mirror the backend's TestListOut / TestListCreate / TestListUpdate
@@ -97,29 +92,6 @@ export interface TestListFilters {
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** Fetch and unwrap the canonical envelope. */
-async function unwrap<T>(
-  path: string,
-  init?: Parameters<typeof apiFetch>[1],
-): Promise<T> {
-  const env = await apiFetch<SuccessEnvelope<T>>(path, init);
-  return unwrapData(env);
-}
-
-function buildQuery(filters: TestListFilters): string {
-  const params = new URLSearchParams();
-  if (filters.search && filters.search.trim()) {
-    params.set("search", filters.search.trim());
-  }
-  if (filters.spec) params.set("spec", filters.spec);
-  if (typeof filters.is_active === "boolean") {
-    params.set("is_active", String(filters.is_active));
-  }
-  if (typeof filters.limit === "number") params.set("limit", String(filters.limit));
-  if (typeof filters.offset === "number") params.set("offset", String(filters.offset));
-  const qs = params.toString();
-  return qs ? `?${qs}` : "";
-}
 
 /**
  * Best-effort extract of an ApiError's message.
@@ -169,14 +141,14 @@ export async function listTestList(
 
 /** GET /test-list/{id} — fetch one. */
 export function getTestListItem(id: string): Promise<TestListItem> {
-  return unwrap<TestListItem>(`/test-list/${encodeURIComponent(id)}`);
+  return fetchEnvelope<TestListItem>(`/test-list/${encodeURIComponent(id)}`);
 }
 
 /** POST /test-list — create (admin only). */
 export function createTestListItem(
   body: TestListCreate,
 ): Promise<TestListItem> {
-  return unwrap<TestListItem>("/test-list", { method: "POST", body });
+  return fetchEnvelope<TestListItem>("/test-list", { method: "POST", body });
 }
 
 /** PATCH /test-list/{id} — partial update (admin only). */
@@ -184,7 +156,7 @@ export function updateTestListItem(
   id: string,
   body: TestListUpdate,
 ): Promise<TestListItem> {
-  return unwrap<TestListItem>(`/test-list/${encodeURIComponent(id)}`, {
+  return fetchEnvelope<TestListItem>(`/test-list/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body,
   });
@@ -192,7 +164,7 @@ export function updateTestListItem(
 
 /** DELETE /test-list/{id} — hard delete, 204 (admin only). */
 export function deleteTestListItem(id: string): Promise<void> {
-  return unwrap<void>(`/test-list/${encodeURIComponent(id)}`, {
+  return fetchEnvelope<void>(`/test-list/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
 }

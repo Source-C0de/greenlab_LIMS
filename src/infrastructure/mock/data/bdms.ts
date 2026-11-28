@@ -19,7 +19,7 @@
  * Bilingual fields: `name` / `nameAr` (the project convention; see the
  * `add-mock-data` skill).
  */
-export interface Bdm {
+interface Bdm {
   id: string;
   name: string;
   nameAr: string;

@@ -11,7 +11,7 @@ import type { MenuKey } from "@/infrastructure/mock/data/menuPermissions";
  */
 export type OverrideEffect = "grant" | "deny";
 
-export interface UserMenuOverride {
+interface UserMenuOverride {
   userId: string;
   menuKey: MenuKey;
   effect: OverrideEffect;

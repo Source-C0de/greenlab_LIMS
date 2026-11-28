@@ -20,7 +20,7 @@ import {
  * pages the rows it was given; a lab with more than 200 specifications would
  * see a truncated table. Same limitation the client-request list already has.
  */
-export const SPECIFICATION_PAGE_LIMIT = 200;
+const SPECIFICATION_PAGE_LIMIT = 200;
 
 interface UseSpecificationsResult extends UsePaginatedListResult<Specification> {
   readonly specs: readonly Specification[];

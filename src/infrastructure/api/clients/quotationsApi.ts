@@ -29,13 +29,9 @@
  * bare `list[...]` would have no pagination and would throw.
  */
 
-import { apiFetch } from "@/infrastructure/api/api";
-import {
-  unwrapData,
-  unwrapPage,
-  type Pagination,
-  type SuccessEnvelope,
-} from "@/infrastructure/api/response";
+import { apiFetch, fetchEnvelope } from "@/infrastructure/api/api";
+import { buildQuery } from "@/infrastructure/api/query";
+import { unwrapPage, type Pagination, type SuccessEnvelope } from "@/infrastructure/api/response";
 
 // ---------------------------------------------------------------------------
 // Wire types
@@ -238,7 +234,7 @@ export async function listQuotations(
 
 /** GET /quotations/{id} — one, by organised number or UUID. */
 export function getQuotation(id: string): Promise<QuotationWire> {
-  return unwrap<QuotationWire>(
+  return fetchEnvelope<QuotationWire>(
     `/quotations/${encodeURIComponent(id)}`,
   );
 }
@@ -247,7 +243,7 @@ export function getQuotation(id: string): Promise<QuotationWire> {
 export function createQuotationDraft(
   body: QuotationCreateWire,
 ): Promise<QuotationWire> {
-  return unwrap<QuotationWire>("/quotations", {
+  return fetchEnvelope<QuotationWire>("/quotations", {
     method: "POST",
     body,
   });
@@ -258,7 +254,7 @@ export function updateQuotation(
   id: string,
   body: QuotationUpdateWire,
 ): Promise<QuotationWire> {
-  return unwrap<QuotationWire>(
+  return fetchEnvelope<QuotationWire>(
     `/quotations/${encodeURIComponent(id)}`,
     { method: "PATCH", body },
   );
@@ -266,7 +262,7 @@ export function updateQuotation(
 
 /** POST /quotations/{id}/issue — issue a DRAFT. The server allocates the number. */
 export function issueQuotation(id: string): Promise<QuotationWire> {
-  return unwrap<QuotationWire>(
+  return fetchEnvelope<QuotationWire>(
     `/quotations/${encodeURIComponent(id)}/issue`,
     { method: "POST" },
   );
@@ -280,7 +276,7 @@ export function issueQuotation(id: string): Promise<QuotationWire> {
  * 204 case, where the envelope is absent and unwrapping would throw.)
  */
 export function deleteQuotation(id: string): Promise<{ message: string }> {
-  return unwrap<{ message: string }>(
+  return fetchEnvelope<{ message: string }>(
     `/quotations/${encodeURIComponent(id)}`,
     { method: "DELETE" },
   );
@@ -290,27 +286,3 @@ export function deleteQuotation(id: string): Promise<{ message: string }> {
 // Internals
 // ---------------------------------------------------------------------------
 
-async function unwrap<T>(
-  path: string,
-  init?: Parameters<typeof apiFetch>[1],
-): Promise<T> {
-  const env = await apiFetch<SuccessEnvelope<T>>(path, init);
-  return unwrapData(env);
-}
-
-function buildQuery(filters: QuotationFilters): string {
-  const params = new URLSearchParams();
-  if (filters.search && filters.search.trim()) {
-    params.set("search", filters.search.trim());
-  }
-  if (filters.status) params.set("status", filters.status);
-  if (filters.client_id) params.set("client_id", filters.client_id);
-  if (typeof filters.limit === "number") {
-    params.set("limit", String(filters.limit));
-  }
-  if (typeof filters.offset === "number") {
-    params.set("offset", String(filters.offset));
-  }
-  const qs = params.toString();
-  return qs ? `?${qs}` : "";
-}

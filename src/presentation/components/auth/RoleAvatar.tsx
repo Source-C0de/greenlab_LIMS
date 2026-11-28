@@ -1,7 +1,7 @@
 import { useAppContext } from "@/presentation/providers/AppContext";
 import { cn } from "@/shared/lib/utils";
 import type { AuthUser } from "@/domain/identity/model";
-import type { Role } from "@/presentation/providers/AppContext";
+import { useRoleLabelRecord } from "@/presentation/hooks/useRoleLabels";
 
 interface RoleAvatarProps {
   user: Pick<AuthUser, "fullName" | "username" | "role" | "fullNameAr">;
@@ -9,19 +9,6 @@ interface RoleAvatarProps {
   showRole?: boolean;
   className?: string;
 }
-
-const ROLE_LABEL: Record<Role, { en: string; ar: string }> = {
-  superadmin:         { en: "Superadmin",              ar: "المشرف العام" },
-  platform_support:   { en: "Platform Support",        ar: "دعم المنصة" },
-  platform_billing:   { en: "Platform Billing",        ar: "فوترة المنصة" },
-  platform_readonly:  { en: "Platform Read-only",      ar: "قراءة فقط للمنصة" },
-  admin:              { en: "Administrator",           ar: "مدير النظام" },
-  lab_manager:        { en: "Lab Manager",             ar: "مدير المختبر" },
-  analyst:            { en: "Analyst",                 ar: "محلل" },
-  client:             { en: "Client",                  ar: "عميل" },
-  accountant:         { en: "Accountant",              ar: "محاسب" },
-  receptionist:       { en: "Receptionist",            ar: "موظف استقبال" },
-};
 
 function initialsOf(name: string | undefined | null, fallback: string | undefined | null): string {
   const trimmed = (name ?? "").trim();
@@ -44,11 +31,12 @@ export function RoleAvatar({ user, size = "md", showRole = true, className }: Ro
   const t = (en: string, ar: string) => (isRtl ? ar : en);
 
   const displayName = isRtl && user.fullNameAr ? user.fullNameAr : user.fullName || user.username;
-  // Backend may return a role value the frontend hasn't enumerated (e.g. a new
-  // role added server-side). Fall back to the raw role string so the page
-  // stays renderable.
-  const roleLabel =
-    ROLE_LABEL[user.role as Role] ?? { en: user.role ?? "—", ar: user.role ?? "—" };
+  // The role label comes from the role registry — the same source the Users
+  // pages read — so a role reads identically everywhere it is shown, and a
+  // CUSTOM role (created through the Roles admin page) gets its own name
+  // instead of a hard-coded guess. An unknown slug degrades to the raw
+  // slug, never to a blank.
+  const roleLabel = useRoleLabelRecord(user.role ?? "");
   const initial = initialsOf(displayName, user.username);
 
   const circle =
@@ -74,7 +62,7 @@ export function RoleAvatar({ user, size = "md", showRole = true, className }: Ro
           )}
           {showRole && (
             <span className="text-xs text-muted-foreground truncate">
-              {t(roleLabel.en, roleLabel.ar)}
+              {t(roleLabel.labelEn, roleLabel.labelAr)}
             </span>
           )}
         </div>

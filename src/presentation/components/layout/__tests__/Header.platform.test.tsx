@@ -104,6 +104,11 @@ vi.mock("next-themes", () => ({
 // The health badge reaches for the network.
 vi.mock("@/infrastructure/api/tanstack-queries", () => ({
   useHealth: () => ({ isLoading: false, isError: false, error: null, data: null }),
+  // The account menu shows the user's role label, which is resolved from the
+  // role registry. The registry is empty here — the assertions are about
+  // WHICH session signs out, not about the label — and the resolver
+  // degrades to the raw slug.
+  useRoles: () => ({ data: [], isLoading: false, isError: false, error: null }),
 }));
 
 import { Header } from "@/presentation/components/layout/Header";

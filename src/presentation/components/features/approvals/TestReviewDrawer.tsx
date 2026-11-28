@@ -26,7 +26,7 @@ import { currentStage, roleForStage } from "@/infrastructure/mock/data/samples";
 import { approvalLabels } from "@/presentation/hooks/test-approvals/labels";
 import { RejectTestDialog } from "./RejectTestDialog";
 import { CheckCircle2, XCircle, History, FlaskConical, ShieldAlert } from "lucide-react";
-import { format } from "date-fns";
+import { formatMachineDateTime } from "@/shared/lib/date-format";
 
 interface TestReviewDrawerProps {
   testId: string | null;
@@ -136,13 +136,13 @@ export function TestReviewDrawer({
                 {test.submittedAt && (
                   <div>
                     <p className="text-muted-foreground">{labels.submittedAt}</p>
-                    <p className="text-xs">{format(new Date(test.submittedAt), "yyyy-MM-dd HH:mm")}</p>
+                    <p className="text-xs">{formatMachineDateTime(test.submittedAt)}</p>
                   </div>
                 )}
                 {test.qaApprovedAt && (
                   <div>
                     <p className="text-muted-foreground">{labels.qaApprovedAt}</p>
-                    <p className="text-xs">{format(new Date(test.qaApprovedAt), "yyyy-MM-dd HH:mm")}</p>
+                    <p className="text-xs">{formatMachineDateTime(test.qaApprovedAt)}</p>
                   </div>
                 )}
               </div>
@@ -232,7 +232,7 @@ export function TestReviewDrawer({
                               )}
                             </span>
                             <span className="text-xs text-muted-foreground">
-                              {format(new Date(h.createdAt), "yyyy-MM-dd HH:mm")}
+                              {formatMachineDateTime(h.createdAt)}
                             </span>
                           </div>
                           <p className="text-xs text-muted-foreground">

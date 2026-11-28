@@ -26,6 +26,7 @@ import {
 } from "@/infrastructure/mock/data";
 import { useClients } from "@/presentation/hooks/useClients";
 import { Download, FileSpreadsheet, ChevronLeft, ChevronRight } from "lucide-react";
+import { EMPTY_CELL_CLASS } from "@/shared/lib/utils";
 
 // ---------------------------------------------------------------------------
 // i18n labels — kept inline like the rest of the dashboard. RTL flips them.
@@ -485,7 +486,7 @@ export default function MarketingReports() {
                 <TableRow>
                   <TableCell
                     colSpan={10}
-                    className="h-24 text-center text-muted-foreground"
+                    className={EMPTY_CELL_CLASS}
                   >
                     {t.noRows}
                   </TableCell>

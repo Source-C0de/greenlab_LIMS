@@ -21,6 +21,8 @@
 import { addDays as addDaysImpl, format, parseISO } from "date-fns";
 
 import type { Quotation } from "@/domain/quotation/model";
+import { todayDate } from "@/shared/lib/date-format";
+import { formatSAR } from "@/shared/lib/money";
 
 export {
   allocateDiscounts,
@@ -65,22 +67,10 @@ export const DEFAULT_PAYMENT_TERMS_EN = "Net 30 days from invoice date";
 export const DEFAULT_PAYMENT_TERMS_AR = "صافي ٣٠ يومًا من تاريخ الفاتورة";
 
 /** Format a number as Saudi Riyals with 2 decimal places. */
-export const SAR = (n: number): string => {
-  const safe = Number.isFinite(n) ? n : 0;
-  return `SAR ${safe.toLocaleString(undefined, {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
-};
+export const SAR = (n: number): string => formatSAR(n, 2);
 
 /** Format just the digits — useful for `<input>` value bindings. */
-export const formatNumber = (n: number, fractionDigits = 2): string => {
-  const safe = Number.isFinite(n) ? n : 0;
-  return safe.toLocaleString(undefined, {
-    minimumFractionDigits: fractionDigits,
-    maximumFractionDigits: fractionDigits,
-  });
-};
+export { formatNumber } from "@/shared/lib/money";
 
 
 /** Add `days` to a YYYY-MM-DD string and return YYYY-MM-DD. */
@@ -90,7 +80,7 @@ export function addDays(iso: string, days: number): string {
 
 /** Today's date as YYYY-MM-DD (local). */
 export function todayIso(): string {
-  return format(new Date(), "yyyy-MM-dd");
+  return todayDate();
 }
 
 /**
@@ -117,7 +107,7 @@ export function nextReferenceNumber(existing: Quotation[], year?: number): strin
  * issued quotation number (`QUO-YYYY-NNNN`) if someone reads it off the
  * screen before the BDM issues the document.
  */
-export const DRAFT_NUMBER_PREFIX = "QUO-";
+const DRAFT_NUMBER_PREFIX = "QUO-";
 
 /**
  * Generate the next DRAFT display number, of the form `QUO-YYYY-DNNNN`.

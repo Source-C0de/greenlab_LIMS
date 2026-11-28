@@ -22,6 +22,7 @@ import {
 import { subDays, subMonths, isAfter, parseISO, format, startOfMonth, eachMonthOfInterval, endOfMonth, isWithinInterval } from "date-fns";
 
 const COLORS = ['hsl(var(--chart-1))', 'hsl(var(--chart-2))', 'hsl(var(--chart-3))', 'hsl(var(--chart-4))', 'hsl(var(--chart-5))'];
+import { formatSAR } from "@/shared/lib/money";
 
 export default function Dashboard() {
   const { currentRole, language } = useAppContext();
@@ -159,7 +160,7 @@ export default function Dashboard() {
         />
         <KpiCard 
           title={isRtl ? "الإيرادات" : "Revenue"} 
-          value={`SAR ${totalRevenue.toLocaleString()}`} 
+          value={formatSAR(totalRevenue, 0)} 
           icon={<Receipt />} 
           trend={{ value: 15.3, isPositive: true }} 
         />

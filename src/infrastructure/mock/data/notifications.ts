@@ -1,4 +1,4 @@
-export type NotificationType = "info" | "success" | "warning" | "error";
+type NotificationType = "info" | "success" | "warning" | "error";
 
 export interface AppNotification {
   id: string;

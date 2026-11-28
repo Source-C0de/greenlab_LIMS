@@ -34,7 +34,7 @@ export const MENU_PERMISSIONS_STORAGE_KEY = "glims_menu_permissions_v1";
 export const ROLE_MENU_MATRIX_STORAGE_KEY = "glims_role_menu_matrix_v2";
 
 /** @deprecated Superseded by {@link ROLE_MENU_MATRIX_STORAGE_KEY}. */
-export const LEGACY_ROLE_MENU_MATRIX_STORAGE_KEY = "glims_role_menu_matrix_v1";
+const LEGACY_ROLE_MENU_MATRIX_STORAGE_KEY = "glims_role_menu_matrix_v1";
 
 /** The per-user override mirror. */
 export const USER_MENU_OVERRIDES_STORAGE_KEY = "glims_user_menu_overrides_v1";

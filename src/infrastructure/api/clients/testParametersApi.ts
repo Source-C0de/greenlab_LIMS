@@ -8,14 +8,8 @@
  * `isApiEnabled()` so the rest of the app stays mock-only.
  */
 
-import { apiFetch, ApiError } from "@/infrastructure/api/api";
-import {
-  extractValidationIssues,
-  unwrapData,
-  unwrapPage,
-  type Pagination,
-  type SuccessEnvelope,
-} from "@/infrastructure/api/response";
+import { apiFetch, ApiError, fetchEnvelope } from "@/infrastructure/api/api";
+import { extractValidationIssues, unwrapPage, type Pagination, type SuccessEnvelope } from "@/infrastructure/api/response";
 
 // ---------------------------------------------------------------------------
 // Types — mirror the FastAPI contract in docs/test_parameter_api.md §2 + §4
@@ -152,14 +146,6 @@ export function getErrorDetail(err: unknown): {
 }
 
 /** Fetch and unwrap the canonical envelope. */
-async function unwrap<T>(
-  path: string,
-  init?: Parameters<typeof apiFetch>[1],
-): Promise<T> {
-  const env = await apiFetch<SuccessEnvelope<T>>(path, init);
-  return unwrapData(env);
-}
-
 // ---------------------------------------------------------------------------
 // Endpoints — docs §3
 // ---------------------------------------------------------------------------
@@ -177,14 +163,14 @@ export async function listTestParameters(
 
 /** GET /test-parameters/{id} — fetch one. */
 export function getTestParameter(id: string): Promise<TestParameter> {
-  return unwrap<TestParameter>(`/test-parameters/${encodeURIComponent(id)}`);
+  return fetchEnvelope<TestParameter>(`/test-parameters/${encodeURIComponent(id)}`);
 }
 
 /** POST /test-parameters — create (admin). */
 export function createTestParameter(
   body: TestParameterCreate,
 ): Promise<TestParameter> {
-  return unwrap<TestParameter>("/test-parameters", { method: "POST", body });
+  return fetchEnvelope<TestParameter>("/test-parameters", { method: "POST", body });
 }
 
 /** PATCH /test-parameters/{id} — partial update (admin). */
@@ -192,7 +178,7 @@ export function updateTestParameter(
   id: string,
   body: TestParameterUpdate,
 ): Promise<TestParameter> {
-  return unwrap<TestParameter>(`/test-parameters/${encodeURIComponent(id)}`, {
+  return fetchEnvelope<TestParameter>(`/test-parameters/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body,
   });
@@ -200,7 +186,7 @@ export function updateTestParameter(
 
 /** DELETE /test-parameters/{id} — hard delete (admin). */
 export function deleteTestParameter(id: string): Promise<void> {
-  return unwrap<void>(`/test-parameters/${encodeURIComponent(id)}`, {
+  return fetchEnvelope<void>(`/test-parameters/${encodeURIComponent(id)}`, {
     method: "DELETE",
   });
 }

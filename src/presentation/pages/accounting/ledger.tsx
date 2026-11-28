@@ -13,6 +13,7 @@ import { Button } from "@/shared/ui/button";
 import { Download, Printer, Search } from "lucide-react";
 import { Input } from "@/shared/ui/input";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { EMPTY_CELL_CLASS } from "@/shared/lib/utils";
 
 export default function GeneralLedgerPage() {
   const { language } = useAppContext();
@@ -140,7 +141,7 @@ export default function GeneralLedgerPage() {
                   ))
                 ) : (
                   <TableRow>
-                    <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
+                    <TableCell colSpan={6} className={EMPTY_CELL_CLASS}>
                       {isRtl ? "لا توجد حركات مسجلة لهذا الحساب" : "No transactions found for this account"}
                     </TableCell>
                   </TableRow>

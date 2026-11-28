@@ -1,4 +1,4 @@
-export interface JournalLine {
+interface JournalLine {
   accountId: string;
   accountCode: string;
   accountName: string;
@@ -6,7 +6,7 @@ export interface JournalLine {
   credit: number;
 }
 
-export interface JournalEntry {
+interface JournalEntry {
   id: string;
   date: string;
   reference: string;

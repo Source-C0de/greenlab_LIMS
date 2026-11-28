@@ -4,7 +4,7 @@
 
 export type Lang = "en" | "ar";
 
-export interface ApprovalLabels {
+interface ApprovalLabels {
   queueTitle: string;
   mySubmissionsTitle: string;
   queueSubtitle: string;

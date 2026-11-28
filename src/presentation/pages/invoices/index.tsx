@@ -42,8 +42,9 @@ import * as z from "zod";
 import { toast } from "sonner";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import { Badge } from "@/shared/ui/badge";
-import { ZatcaService, AccountingEngine } from "@/shared/lib/accounting-utils";
+import { ZatcaService } from "@/shared/lib/accounting-utils";
 
+import { todayDate } from "@/shared/lib/date-format";
 const invoiceSchema = z.object({
   clientId: z.string().min(1, "Please select a client"),
   invoiceType: z.enum(['Tax Invoice', 'Simplified Tax Invoice']),
@@ -90,7 +91,7 @@ export default function InvoicesList() {
         clientId: data.clientId,
         clientName: client ? (language === 'ar' ? client.nameAr : client.nameEn) : "Unknown Client",
         sampleId: "N/A",
-        issueDate: new Date().toISOString().split('T')[0],
+        issueDate: todayDate(),
         dueDate: data.dueDate,
         subtotal: data.subtotal,
         vat: data.subtotal * 0.15,

@@ -29,7 +29,7 @@
  * `src/infrastructure/api/repositories/__tests__/specificationRepository.test.ts`
  * pins the mapping, and a backend test pins the wire values.
  */
-export const SPECIFICATION_STATUSES = [
+const SPECIFICATION_STATUSES = [
   "Draft",
   "Pending",
   "Approved",
@@ -48,7 +48,7 @@ export type SpecificationStatus = (typeof SPECIFICATION_STATUSES)[number];
  * The BACKEND's wire values are snake_case (`"max_only"`); these are the
  * title-cased literals the SPA renders. The HTTP adapter maps between them.
  */
-export const SPEC_PARAMETER_LIMIT_TYPES = [
+const SPEC_PARAMETER_LIMIT_TYPES = [
   "Range",
   "Max Only",
   "Min Only",

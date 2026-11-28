@@ -23,7 +23,7 @@ export interface PdfSection {
   ref: React.RefObject<HTMLDivElement>;
 }
 
-export interface PdfMeta {
+interface PdfMeta {
   /** Used as the jsPDF document title and embedded in filename. */
   reportId: string;
   /** Optional override; defaults to "Certificate of Analysis — {reportId}". */
@@ -34,7 +34,7 @@ export interface PdfMeta {
   subject?: string;
 }
 
-export interface BuildPdfOptions {
+interface BuildPdfOptions {
   sections: PdfSection[];
   meta: PdfMeta;
   /**

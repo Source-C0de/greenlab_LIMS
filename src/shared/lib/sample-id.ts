@@ -6,7 +6,8 @@
  *   YYYY  is the 4-digit year the sample was received.
  *   NNNN  is the 4-digit serial, scoped per-category per-year.
  *
- * Keep SAMPLE_TYPE_PREFIXES in sync with the type list in src/mock-data/sampleTypes.ts.
+ * Keep SAMPLE_TYPE_PREFIXES in sync with the type list in
+ * src/infrastructure/mock/data/sampleTypes.ts.
  */
 
 /** Maps human-readable sample type names to their ID prefixes. */
@@ -24,7 +25,7 @@ const SAMPLE_TYPE_PREFIXES: Record<string, string> = {
 const UNKNOWN_PREFIX = "MISC";
 
 /** Minimal shape required to count existing samples. */
-export interface SampleForId {
+interface SampleForId {
   id: string;
   sampleType: string;
   /** ISO yyyy-mm-dd — only the year portion is read. */

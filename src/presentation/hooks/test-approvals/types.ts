@@ -67,11 +67,6 @@ export interface SubmitTestInput {
   testId: string;
 }
 
-export interface UpdateTestParametersInput {
-  testId: string;
-  parameters: Array<{ id: string; value: string }>;
-}
-
 export interface BulkApproveInput {
   testIds: string[];
   comment?: string;

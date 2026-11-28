@@ -6,7 +6,7 @@
  * hooks gate on `isApiEnabled()` so the rest of the app stays mock-only.
  */
 
-import { apiFetch } from "@/infrastructure/api/api";
+import { apiFetch, fetchEnvelope } from "@/infrastructure/api/api";
 import {
   getSuperadminToken,
   getToken,
@@ -235,11 +235,10 @@ async function unwrap<T>(
   init: Parameters<typeof apiFetch>[1] | undefined,
   family: TokenFamily,
 ): Promise<T> {
-  const env = await apiFetch<SuccessEnvelope<T>>(path, {
+  return fetchEnvelope<T>(path, {
     ...init,
     token: authToken(family),
   });
-  return unwrapData(env);
 }
 
 /**

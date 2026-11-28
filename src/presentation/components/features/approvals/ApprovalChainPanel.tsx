@@ -13,9 +13,9 @@ import {
   Clock,
   type LucideIcon,
 } from "lucide-react";
-import { format } from "date-fns";
 import type { StageApproval, TestReviewStatus } from "@/infrastructure/mock/data/samples";
 import { cn } from "@/shared/lib/utils";
+import { formatMachineDateTime } from "@/shared/lib/date-format";
 
 interface ApprovalChainPanelProps {
   /** All three slots — null when the stage hasn't been signed yet. */
@@ -226,7 +226,7 @@ function DetailedChain({
                     <span className="font-medium text-foreground">{slot.approverName}</span>
                     <span className="mx-1">•</span>
                     <span className="font-mono">
-                      {format(new Date(slot.approvedAt), "yyyy-MM-dd HH:mm")}
+                      {formatMachineDateTime(slot.approvedAt)}
                     </span>
                   </p>
                   {slot.comment && (

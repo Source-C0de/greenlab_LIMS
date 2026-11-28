@@ -25,29 +25,21 @@ import type { Role } from "@/shared/lib/types";
 /**
  * Sample lifecycle.
  *
- * NOTE: the current data carries `status: string` (untyped) and the UI branches
- * on free-text values — including values NOT in this union, such as "Approved"
- * and "Reissue" (see `useReissueSample.ts`). The union below is the *intended*
- * state machine; reconciling the data with it is Phase 3 work. Until then
- * `Sample.status` stays `string` so this change remains additive.
+ * NOTE: the data carries `status: string` (untyped) and the UI branches on
+ * free-text values — including values outside any fixed set, such as
+ * "Approved" and "Reissue" (see `useReissueSample.ts`). A closed union was
+ * declared here for a future "Phase 3" reconciliation, but nothing consumed
+ * it, so it was removed rather than left as a second, unwired vocabulary.
+ * `Sample.status` stays `string`.
  */
-export const SAMPLE_STATUSES = [
-  "Received",
-  "In Progress",
-  "Under Review",
-  "Completed",
-  "Reported",
-  "Cancelled",
-] as const;
-
-export type SampleStatus = (typeof SAMPLE_STATUSES)[number];
-
-export type SamplePriority = "Normal" | "High" | "Urgent";
 
 export type ParameterStatus = "pending" | "pass" | "fail";
 
+/** How urgently a sample must be processed. */
+export type SamplePriority = "Normal" | "High" | "Urgent";
+
 /** Which of the three approval stages a review entry belongs to. */
-export const APPROVAL_STAGES = [
+const APPROVAL_STAGES = [
   "lab_supervisor",
   "tech_manager",
   "qa",
@@ -61,7 +53,7 @@ export type ReviewDecision = "approved" | "changes_requested";
  * Test review lifecycle. `"draft"` was added in Phase 0 — a freshly-created
  * test that has not entered the approval chain.
  */
-export const TEST_REVIEW_STATUSES = [
+const TEST_REVIEW_STATUSES = [
   "draft",
   "pending",
   "in_progress",

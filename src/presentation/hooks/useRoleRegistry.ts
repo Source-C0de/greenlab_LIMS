@@ -18,7 +18,7 @@ const STORAGE_KEY = "glims_role_registry_v1";
 const CUSTOM_STORAGE_KEY = "glims_custom_roles_v1";
 
 /** Editable role metadata. Slug is the key; everything else is editable. */
-export interface RoleMeta {
+interface RoleMeta {
   slug: string;
   labelEn: string;
   labelAr: string;

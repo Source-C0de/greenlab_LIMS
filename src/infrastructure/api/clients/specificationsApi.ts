@@ -26,13 +26,9 @@
  * bare `list[...]` would have no pagination and would throw.
  */
 
-import { apiFetch } from "@/infrastructure/api/api";
-import {
-  unwrapData,
-  unwrapPage,
-  type Pagination,
-  type SuccessEnvelope,
-} from "@/infrastructure/api/response";
+import { apiFetch, fetchEnvelope } from "@/infrastructure/api/api";
+import { buildQuery } from "@/infrastructure/api/query";
+import { unwrapPage, type Pagination, type SuccessEnvelope } from "@/infrastructure/api/response";
 
 // ---------------------------------------------------------------------------
 // Wire types
@@ -172,7 +168,7 @@ export async function listSpecifications(
 export function getSpecification(
   code: string,
 ): Promise<SpecificationDetailWire> {
-  return unwrap<SpecificationDetailWire>(
+  return fetchEnvelope<SpecificationDetailWire>(
     `/specifications/${encodeURIComponent(code)}`,
   );
 }
@@ -181,7 +177,7 @@ export function getSpecification(
 export function createSpecification(
   body: SpecificationCreateWire,
 ): Promise<SpecificationDetailWire> {
-  return unwrap<SpecificationDetailWire>("/specifications", {
+  return fetchEnvelope<SpecificationDetailWire>("/specifications", {
     method: "POST",
     body,
   });
@@ -192,7 +188,7 @@ export function updateSpecification(
   code: string,
   body: SpecificationUpdateWire,
 ): Promise<SpecificationDetailWire> {
-  return unwrap<SpecificationDetailWire>(
+  return fetchEnvelope<SpecificationDetailWire>(
     `/specifications/${encodeURIComponent(code)}`,
     { method: "PATCH", body },
   );
@@ -200,7 +196,7 @@ export function updateSpecification(
 
 /** DELETE /specifications/{code} — the row and its parameters go together. */
 export function deleteSpecification(code: string): Promise<{ message: string }> {
-  return unwrap<{ message: string }>(
+  return fetchEnvelope<{ message: string }>(
     `/specifications/${encodeURIComponent(code)}`,
     { method: "DELETE" },
   );
@@ -210,26 +206,3 @@ export function deleteSpecification(code: string): Promise<{ message: string }> 
 // Internals
 // ---------------------------------------------------------------------------
 
-async function unwrap<T>(
-  path: string,
-  init?: Parameters<typeof apiFetch>[1],
-): Promise<T> {
-  const env = await apiFetch<SuccessEnvelope<T>>(path, init);
-  return unwrapData(env);
-}
-
-function buildQuery(filters: SpecificationFilters): string {
-  const params = new URLSearchParams();
-  if (filters.search && filters.search.trim()) {
-    params.set("search", filters.search.trim());
-  }
-  if (filters.status) params.set("status", filters.status);
-  if (typeof filters.limit === "number") {
-    params.set("limit", String(filters.limit));
-  }
-  if (typeof filters.offset === "number") {
-    params.set("offset", String(filters.offset));
-  }
-  const qs = params.toString();
-  return qs ? `?${qs}` : "";
-}

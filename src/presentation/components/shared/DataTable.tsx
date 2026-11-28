@@ -10,6 +10,7 @@ import {
 import { Input } from "@/shared/ui/input";
 import { Button } from "@/shared/ui/button";
 import { Search, ChevronLeft, ChevronRight } from "lucide-react";
+import { EMPTY_CELL_CLASS } from "@/shared/lib/utils";
 
 interface Column<T> {
   key: keyof T | string;
@@ -101,7 +102,7 @@ export function DataTable<T extends Record<string, any>>({
               ))
             ) : (
               <TableRow>
-                <TableCell colSpan={columns.length} className="h-24 text-center text-muted-foreground">
+                <TableCell colSpan={columns.length} className={EMPTY_CELL_CLASS}>
                   No results found.
                 </TableCell>
               </TableRow>

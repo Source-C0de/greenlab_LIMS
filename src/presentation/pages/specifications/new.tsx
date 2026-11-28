@@ -16,6 +16,7 @@ import { toast } from "sonner";
 import { container } from "@/infrastructure/di/container";
 import { specificationsLabelsByLanguage } from "@/shared/i18n/domains/specifications";
 
+import { todayDate } from "@/shared/lib/date-format";
 /** The blank form's default code — replaced by the server on create. */
 function suggestCode(): string {
   return `SPEC-${Math.floor(Math.random() * 10000)
@@ -40,7 +41,7 @@ export default function NewSpecification() {
   const [formData, setFormData] = useState(() => ({
     code: suggestCode(),
     name: "",
-    issuanceDate: new Date().toISOString().split("T")[0],
+    issuanceDate: todayDate(),
   }));
 
   // True once the record behind `?id=` has loaded. The code input is disabled
@@ -83,7 +84,7 @@ export default function NewSpecification() {
           code: result.value.code,
           name: result.value.name,
           issuanceDate:
-            result.value.issuanceDate || new Date().toISOString().split("T")[0],
+            result.value.issuanceDate || todayDate(),
         });
       } else {
         setLoadError(result.error.message);

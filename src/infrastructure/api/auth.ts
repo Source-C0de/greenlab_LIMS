@@ -18,8 +18,11 @@
  */
 
 import type { Role } from "@/shared/lib/types";
-import { apiFetch, getSuperadminBaseUrl } from "@/infrastructure/api/api";
-import { unwrapData, type SuccessEnvelope } from "@/infrastructure/api/response";
+import {
+  apiFetch,
+  fetchEnvelope,
+  getSuperadminBaseUrl,
+} from "@/infrastructure/api/api";
 
 const TOKEN_KEY = "glims_auth_token";
 const REFRESH_KEY = "glims_auth_refresh";
@@ -253,14 +256,12 @@ export interface RegisterRequest {
 
 /**
  * Every endpoint the frontend calls answers with the canonical `enveloped`
- * contract, so the payload is always at `data`. Unwrapping is explicit here
- * (rather than hidden inside `apiFetch`) so a call site that wants a list, a
- * page, or a `null` says which one it expects.
+ * contract, so the payload is always at `data`. `fetchEnvelope` (in `api.ts`)
+ * is the shared implementation; it stays explicit at the call site (rather
+ * than hidden inside `apiFetch`) so a call site that wants a list, a page, or
+ * a `null` says which one it expects.
  */
-async function unwrap<T>(path: string, init?: Parameters<typeof apiFetch>[1]): Promise<T> {
-  const env = await apiFetch<SuccessEnvelope<T>>(path, init);
-  return unwrapData(env);
-}
+const unwrap = fetchEnvelope;
 
 // ---------------------------------------------------------------------------
 // Endpoints

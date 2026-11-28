@@ -149,6 +149,7 @@ function setMatrix(rows: Record<string, string[]>): void {
 
 describe("Sidebar menu filtering", () => {
   let originalAuth: AuthSession;
+  let originalSuperadminAuth: AuthSession;
 
   beforeEach(() => {
     // Force MOCK mode — the repo's `.env.local` sets `VITE_USE_API=true`,
@@ -157,10 +158,13 @@ describe("Sidebar menu filtering", () => {
     vi.stubEnv("VITE_USE_API", "false");
     window.localStorage.clear();
     originalAuth = container.auth;
+    originalSuperadminAuth = container.superadminAuth;
   });
 
   afterEach(() => {
     (container as { auth: AuthSession }).auth = originalAuth;
+    (container as { superadminAuth: AuthSession }).superadminAuth =
+      originalSuperadminAuth;
     cleanup();
     window.localStorage.clear();
     vi.unstubAllEnvs();
@@ -229,8 +233,15 @@ describe("Sidebar menu filtering", () => {
   });
 
   it("gives superadmin the fixed four-item sidebar", async () => {
+    // The sidebar takes the PLATFORM nav branch from the platform session
+    // (`superadminUser`), not from the tenant session's role — see
+    // `Sidebar.platform.test.tsx` for the full rationale. Setting only the
+    // tenant session to "superadmin" leaves the platform session empty, so
+    // the sidebar renders the TENANT nav instead.
     setRole("superadmin");
     (container as { auth: AuthSession }).auth = sessionFor("superadmin");
+    (container as { superadminAuth: AuthSession }).superadminAuth =
+      sessionFor("superadmin");
 
     await renderSidebar(null);
 

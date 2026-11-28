@@ -15,8 +15,8 @@ import { approvalLabels } from "@/presentation/hooks/test-approvals/labels";
 import { ApprovalsEmptyState } from "@/presentation/components/features/approvals/ApprovalsEmptyState";
 import { TestReviewDrawer } from "@/presentation/components/features/approvals/TestReviewDrawer";
 import { Edit3 } from "lucide-react";
-import { format } from "date-fns";
 import { Link } from "wouter";
+import { formatMachineDateTime } from "@/shared/lib/date-format";
 
 interface MySubmissionRow {
   id: string;
@@ -93,7 +93,7 @@ export default function MySubmissions() {
       header: labels.submittedAt,
       render: (item: MySubmissionRow) =>
         item.submittedAt ? (
-          <span className="text-xs">{format(new Date(item.submittedAt), "yyyy-MM-dd HH:mm")}</span>
+          <span className="text-xs">{formatMachineDateTime(item.submittedAt)}</span>
         ) : (
           <span className="text-muted-foreground">—</span>
         ),

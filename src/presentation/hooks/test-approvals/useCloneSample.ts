@@ -27,6 +27,7 @@ import {
 } from "@/infrastructure/mock/repositories/sampleStore";
 import type { MockSample, Test } from "@/infrastructure/mock/data/samples";
 
+import { todayDate } from "@/shared/lib/date-format";
 const ALLOWED_ROLES = new Set(["admin", "lab_manager"]);
 
 /** Escape a literal for use inside a RegExp. */
@@ -141,7 +142,7 @@ export function useCloneSample(letter: string, status: string) {
         // clone as strings — which is what the rest of the code expects.
         const cloned: MockSample = structuredClone(source);
 
-        const today = new Date().toISOString().split("T")[0];
+        const today = todayDate();
         const now = new Date().toISOString();
 
         // Regenerate unique test/parameter ids so the copy is safe to

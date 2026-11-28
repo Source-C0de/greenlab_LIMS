@@ -23,20 +23,12 @@ import { DataTable } from "@/presentation/components/shared/DataTable";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import { useAuth } from "@/presentation/providers/AuthContext";
 import { SAR } from "@/infrastructure/domain-support/quotation-utils";
-import { quotationNumber } from "@/domain/quotation/model";
+import { quotationNumber, QUOTATION_STATUS_LABELS } from "@/domain/quotation/model";
 import type { Quotation, QuotationStatus } from "@/domain/quotation/model";
 import { container } from "@/infrastructure/di/container";
 import { useQuotations } from "@/presentation/hooks/quotations/useQuotations";
 import { CreateQuotationFromTeDialog } from "@/presentation/components/features/quotations/CreateQuotationFromTeDialog";
 import { toast } from "sonner";
-
-const STATUS_LABELS: Record<QuotationStatus, { en: string; ar: string }> = {
-  draft:      { en: "Draft",      ar: "مسودة" },
-  issued:     { en: "Issued",     ar: "صادر" },
-  expired:    { en: "Expired",    ar: "منتهي" },
-  superseded: { en: "Superseded", ar: "ملغى" },
-  reissued:   { en: "Reissued",   ar: "أُعيد إصداره" },
-};
 
 const STATUS_VARIANT: Record<QuotationStatus, "default" | "secondary" | "outline" | "destructive"> = {
   draft: "outline",
@@ -179,7 +171,7 @@ export default function QuotationsList() {
         header: pick(LABELS.colStatus),
         render: (r: Row) => (
           <Badge variant={STATUS_VARIANT[r.raw.status]}>
-            {pick(STATUS_LABELS[r.raw.status])}
+            {pick(QUOTATION_STATUS_LABELS[r.raw.status])}
           </Badge>
         ),
       },
@@ -273,7 +265,7 @@ export default function QuotationsList() {
             variant={statusFilter === s ? "default" : "outline"}
             onClick={() => setStatusFilter(s)}
           >
-            {s === "all" ? (isRtl ? "الكل" : "All") : pick(STATUS_LABELS[s])}
+            {s === "all" ? (isRtl ? "الكل" : "All") : pick(QUOTATION_STATUS_LABELS[s])}
           </Button>
         ))}
       </div>

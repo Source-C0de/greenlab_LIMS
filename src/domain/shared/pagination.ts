@@ -40,11 +40,11 @@ export interface PageRequest {
   readonly offset?: number;
 }
 
-export const DEFAULT_PAGE_LIMIT = 20;
+const DEFAULT_PAGE_LIMIT = 20;
 export const MAX_PAGE_LIMIT = 200;
 
 /** Clamp caller-supplied paging values to something safe. */
-export function normalisePaging(
+function normalisePaging(
   request: PageRequest = {},
 ): Required<Pick<PageRequest, "limit" | "offset">> {
   const rawLimit = request.limit ?? DEFAULT_PAGE_LIMIT;
@@ -66,9 +66,4 @@ export function paginate<T>(
     limit,
     offset,
   };
-}
-
-/** True when the pager should render a "next" control. */
-export function hasNextPage<T>(page: Page<T>): boolean {
-  return page.offset + page.items.length < page.total;
 }

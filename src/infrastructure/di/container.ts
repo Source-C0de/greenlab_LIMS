@@ -58,7 +58,7 @@ import { httpSpecificationRepository } from "@/infrastructure/api/repositories/s
 import { httpQuotationRepository } from "@/infrastructure/api/repositories/quotationRepository";
 import { httpClientRepository } from "@/infrastructure/api/repositories/clientRepository";
 
-export interface Container {
+interface Container {
   readonly samples: SampleRepository;
   readonly clients: ClientRepository;
   readonly auth: AuthSession;

@@ -54,6 +54,7 @@ import {
   useUpdateTestParameter,
   useDeleteTestParameter,
 } from "@/infrastructure/api/tanstack-queries";
+import { EMPTY_CELL_CLASS } from "@/shared/lib/utils";
 
 type StatusFilter = "all" | "active" | "inactive";
 
@@ -489,7 +490,7 @@ export default function TestParameterCatalogue() {
               <TableRow>
                 <TableCell
                   colSpan={10}
-                  className="h-24 text-center text-muted-foreground"
+                  className={EMPTY_CELL_CLASS}
                 >
                   <div className="space-y-2">
                     <p className="text-destructive font-medium">
@@ -512,7 +513,7 @@ export default function TestParameterCatalogue() {
               <TableRow>
                 <TableCell
                   colSpan={10}
-                  className="h-24 text-center text-muted-foreground"
+                  className={EMPTY_CELL_CLASS}
                 >
                   {isRtl ? "لا توجد نتائج" : "No results found."}
                 </TableCell>

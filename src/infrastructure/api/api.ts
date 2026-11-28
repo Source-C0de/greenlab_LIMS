@@ -7,7 +7,11 @@
  */
 
 import { getToken, tokenFamilyOf, type TokenFamily } from "@/infrastructure/api/auth";
-import { readBodyRequestId } from "@/infrastructure/api/response";
+import {
+  readBodyRequestId,
+  unwrapData,
+  type SuccessEnvelope,
+} from "@/infrastructure/api/response";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -426,3 +430,24 @@ export async function apiFetch<T>(path: string, init: ApiFetchInit = {}): Promis
 
   return parsed as T;
 }
+
+/**
+ * Fetch an endpoint and return its payload from the success envelope.
+ *
+ * The frontend always requests the `enveloped` contract, so every successful
+ * response body is `{"data": …, "meta": …}`. This is the one place that
+ * unwraps it — API clients call it instead of each re-declaring the same
+ * three-line `apiFetch` + `unwrapData` pair.
+ *
+ * It stays explicit at the call site (unlike a hidden global unwrap): the
+ * caller states the payload type it expects, so a list endpoint that returns
+ * something else is a compile-time error rather than a runtime surprise.
+ */
+export async function fetchEnvelope<T>(
+  path: string,
+  init: ApiFetchInit = {},
+): Promise<T> {
+  const env = await apiFetch<SuccessEnvelope<T>>(path, init);
+  return unwrapData(env);
+}
+

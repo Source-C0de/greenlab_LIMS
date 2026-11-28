@@ -21,13 +21,9 @@
  * sample to a client by id must not assume one or the other.
  */
 
-import { apiFetch } from "@/infrastructure/api/api";
-import {
-  unwrapData,
-  unwrapPage,
-  type Pagination,
-  type SuccessEnvelope,
-} from "@/infrastructure/api/response";
+import { apiFetch, fetchEnvelope } from "@/infrastructure/api/api";
+import { buildQuery } from "@/infrastructure/api/query";
+import { unwrapPage, type Pagination, type SuccessEnvelope } from "@/infrastructure/api/response";
 
 // ---------------------------------------------------------------------------
 // Wire types
@@ -128,12 +124,12 @@ export async function listClients(
 
 /** GET /clients/{id} — one client. */
 export function getClient(id: string): Promise<ClientWire> {
-  return unwrap<ClientWire>(`/clients/${encodeURIComponent(id)}`);
+  return fetchEnvelope<ClientWire>(`/clients/${encodeURIComponent(id)}`);
 }
 
 /** POST /clients — create. */
 export function createClient(body: ClientCreateWire): Promise<ClientWire> {
-  return unwrap<ClientWire>("/clients", { method: "POST", body });
+  return fetchEnvelope<ClientWire>("/clients", { method: "POST", body });
 }
 
 /** PATCH /clients/{id} — partial update. */
@@ -141,7 +137,7 @@ export function updateClient(
   id: string,
   body: ClientUpdateWire,
 ): Promise<ClientWire> {
-  return unwrap<ClientWire>(`/clients/${encodeURIComponent(id)}`, {
+  return fetchEnvelope<ClientWire>(`/clients/${encodeURIComponent(id)}`, {
     method: "PATCH",
     body,
   });
@@ -149,7 +145,7 @@ export function updateClient(
 
 /** DELETE /clients/{id} — remove the client. */
 export function deleteClient(id: string): Promise<{ message: string }> {
-  return unwrap<{ message: string }>(
+  return fetchEnvelope<{ message: string }>(
     `/clients/${encodeURIComponent(id)}`,
     { method: "DELETE" },
   );
@@ -159,28 +155,3 @@ export function deleteClient(id: string): Promise<{ message: string }> {
 // Internals
 // ---------------------------------------------------------------------------
 
-async function unwrap<T>(
-  path: string,
-  init?: Parameters<typeof apiFetch>[1],
-): Promise<T> {
-  const env = await apiFetch<SuccessEnvelope<T>>(path, init);
-  return unwrapData(env);
-}
-
-function buildQuery(filters: ClientFilters): string {
-  const params = new URLSearchParams();
-  if (filters.search && filters.search.trim()) {
-    params.set("search", filters.search.trim());
-  }
-  if (typeof filters.is_active === "boolean") {
-    params.set("is_active", String(filters.is_active));
-  }
-  if (typeof filters.limit === "number") {
-    params.set("limit", String(filters.limit));
-  }
-  if (typeof filters.offset === "number") {
-    params.set("offset", String(filters.offset));
-  }
-  const qs = params.toString();
-  return qs ? `?${qs}` : "";
-}

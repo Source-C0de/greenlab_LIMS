@@ -14,7 +14,7 @@ import {
 } from "@tanstack/react-query";
 import { apiFetch, isApiEnabled, ApiError } from "@/infrastructure/api/api";
 import { unwrapData, type SuccessEnvelope } from "@/infrastructure/api/response";
-import type { AuthUser, TokenFamily } from "@/infrastructure/api/auth";
+import type { TokenFamily } from "@/infrastructure/api/auth";
 import {
   type ListFilters,
   type TestParameter,
@@ -92,37 +92,6 @@ export function useHealth(): UseQueryResult<HealthResponse> {
     refetchOnWindowFocus: false,
     retry: 1,
     staleTime: 30_000,
-  });
-}
-
-/** Helper: unwrap the canonical `{ data: T }` envelope. */
-async function fetchEnvelope<T>(
-  path: string,
-  init?: Parameters<typeof apiFetch>[1],
-): Promise<T> {
-  const env = await apiFetch<SuccessEnvelope<T>>(path, init);
-  return unwrapData(env);
-}
-
-/**
- * GET /auth/me — current user.
- *
- * 401 is expected for anonymous users; it surfaces as a normal `error`
- * (the AuthProvider handles the state transition). All other errors
- * propagate.
- */
-export function useMe(): UseQueryResult<AuthUser> {
-  return useQuery<AuthUser>({
-    queryKey: ["api", "auth", "me"],
-    queryFn: () => fetchEnvelope<AuthUser>("/auth/me"),
-    enabled: isApiEnabled(),
-    retry: (failureCount, error) => {
-      // 401 means "no session" — that's not a transient failure.
-      if (error instanceof ApiError && error.status === 401) return false;
-      return failureCount < 1;
-    },
-    refetchOnWindowFocus: false,
-    staleTime: 60_000,
   });
 }
 

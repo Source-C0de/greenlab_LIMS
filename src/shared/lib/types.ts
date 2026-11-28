@@ -31,7 +31,7 @@ export type PlatformRole =
   | "platform_readonly";
 
 /** The tenant-side laboratory roles. */
-export type TenantRole =
+type TenantRole =
   | "admin"
   | "lab_manager"
   | "analyst"

@@ -72,6 +72,9 @@ import * as z from "zod";
 import { toast } from "sonner";
 import { Badge } from "@/shared/ui/badge";
 
+import { todayDate } from "@/shared/lib/date-format";
+import { useClients } from "@/presentation/hooks/useClients";
+import { EMPTY_CELL_CLASS } from "@/shared/lib/utils";
 const sampleSchema = z.object({
   clientId: z.string().min(1, "Please select a client"),
   sampleType: z.string().min(1, "Please select a sample type"),
@@ -119,18 +122,7 @@ export default function SamplesList() {
   // the client `<Select>` dropdowns, the filter-chip label and the submit
   // handler all need synchronous access — refetching per dropdown render would
   // be absurd. Client data is reference data and does not change at runtime.
-  const [clients, setClients] = useState<Client[]>([]);
-
-  useEffect(() => {
-    let cancelled = false;
-    void container.clients.list({ limit: MAX_PAGE_LIMIT }).then((result) => {
-      if (cancelled) return;
-      if (result.ok) setClients([...result.value.items] as Client[]);
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const { clients } = useClients(MAX_PAGE_LIMIT);
 
   // Filters — single search + status + client + date range.
   const [search, setSearch] = useState("");
@@ -224,7 +216,7 @@ export default function SamplesList() {
         description: data.description,
         status: "Received",
         assignedAnalyst: null,
-        receivedDate: new Date().toISOString().split("T")[0],
+        receivedDate: todayDate(),
         completedDate: null,
         priority: data.priority,
         tests,
@@ -863,7 +855,7 @@ export default function SamplesList() {
                   <TableRow>
                     <TableCell
                       colSpan={7}
-                      className="h-24 text-center text-muted-foreground"
+                      className={EMPTY_CELL_CLASS}
                     >
                       {isRtl
                         ? "لا توجد عينات تطابق الفلاتر المحددة."

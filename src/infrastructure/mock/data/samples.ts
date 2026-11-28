@@ -535,7 +535,7 @@ const PRIORITY_DAYS: Record<MockSample["priority"], number> = {
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
 
 /** Computes the marketing-row view for a single sample. */
-export function deriveMarketingRow(
+function deriveMarketingRow(
   sample: MockSample,
   nowIso: string,
 ): MarketingSampleRow {

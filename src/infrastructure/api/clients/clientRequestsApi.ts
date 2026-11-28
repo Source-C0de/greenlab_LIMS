@@ -22,14 +22,9 @@
  * bare `list[...]` would have no pagination and would throw.
  */
 
-import { apiFetch } from "@/infrastructure/api/api";
-import {
-  extractValidationIssues,
-  unwrapData,
-  unwrapPage,
-  type Pagination,
-  type SuccessEnvelope,
-} from "@/infrastructure/api/response";
+import { apiFetch, fetchEnvelope } from "@/infrastructure/api/api";
+import { buildQuery } from "@/infrastructure/api/query";
+import { extractValidationIssues, unwrapData, unwrapPage, type Pagination, type SuccessEnvelope } from "@/infrastructure/api/response";
 
 // ---------------------------------------------------------------------------
 // Wire types
@@ -127,7 +122,7 @@ export interface WorkOrderStageHistoryWire {
 }
 
 /** `GET /client-request-stages` → one catalogue entry. */
-export interface WorkOrderStageCatalogueWire {
+interface WorkOrderStageCatalogueWire {
   value: WorkOrderWire["stage"];
   order: number;
   next_stages: WorkOrderWire["stage"][];
@@ -135,7 +130,7 @@ export interface WorkOrderStageCatalogueWire {
 }
 
 /** `POST /client-requests` body. */
-export interface WorkOrderCreateWire {
+interface WorkOrderCreateWire {
   client_id?: string | null;
   client_name: string;
   sample_type?: string;
@@ -152,7 +147,7 @@ export interface WorkOrderCreateWire {
 }
 
 /** `PATCH /client-requests/{id}` body. Every field optional. */
-export interface WorkOrderUpdateWire {
+interface WorkOrderUpdateWire {
   client_id?: string | null;
   client_name?: string;
   sample_type?: string;
@@ -169,14 +164,14 @@ export interface WorkOrderUpdateWire {
 }
 
 /** `POST /client-requests/{id}/transitions` body. */
-export interface WorkOrderTransitionWire {
+interface WorkOrderTransitionWire {
   to_stage: WorkOrderWire["stage"];
   note?: string | null;
   rejection_reason?: string | null;
 }
 
 /** `POST/PATCH /client-requests/{id}/test-rows` body. */
-export interface WorkOrderTestRowWriteWire {
+interface WorkOrderTestRowWriteWire {
   test_required?: string;
   technique_instrument?: string;
   status?: WorkOrderTestRowWire["status"];
@@ -189,7 +184,7 @@ export interface WorkOrderTestRowWriteWire {
 }
 
 /** `GET /client-requests` query params. */
-export interface WorkOrderFilters {
+interface WorkOrderFilters {
   /** Case-insensitive substring over code, client, sample and AOF number. */
   q?: string;
   stage?: string;
@@ -202,7 +197,7 @@ export interface WorkOrderFilters {
 }
 
 /** A page of rows plus the window they came from. */
-export interface WorkOrderPage<T> {
+interface WorkOrderPage<T> {
   items: T[];
   pagination: Pagination;
 }
@@ -213,29 +208,6 @@ export type { Pagination };
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** Fetch and unwrap the canonical envelope. */
-async function unwrap<T>(
-  path: string,
-  init?: Parameters<typeof apiFetch>[1],
-): Promise<T> {
-  const env = await apiFetch<SuccessEnvelope<T>>(path, init);
-  return unwrapData(env);
-}
-
-function buildQuery(filters: WorkOrderFilters): string {
-  const params = new URLSearchParams();
-  if (filters.q && filters.q.trim()) params.set("q", filters.q.trim());
-  if (filters.stage) params.set("stage", filters.stage);
-  if (filters.client_id) params.set("client_id", filters.client_id);
-  if (filters.date_from) params.set("date_from", filters.date_from);
-  if (filters.date_to) params.set("date_to", filters.date_to);
-  if (typeof filters.limit === "number") params.set("limit", String(filters.limit));
-  if (typeof filters.offset === "number") {
-    params.set("offset", String(filters.offset));
-  }
-  const qs = params.toString();
-  return qs ? `?${qs}` : "";
-}
 
 // ---------------------------------------------------------------------------
 // Endpoints
@@ -254,7 +226,7 @@ export async function listClientRequests(
 
 /** GET /client-requests/{id} — the full aggregate. */
 export function getClientRequest(id: string): Promise<WorkOrderDetailWire> {
-  return unwrap<WorkOrderDetailWire>(
+  return fetchEnvelope<WorkOrderDetailWire>(
     `/client-requests/${encodeURIComponent(id)}`,
   );
 }
@@ -263,7 +235,7 @@ export function getClientRequest(id: string): Promise<WorkOrderDetailWire> {
 export function createClientRequest(
   body: WorkOrderCreateWire,
 ): Promise<WorkOrderWire> {
-  return unwrap<WorkOrderWire>("/client-requests", { method: "POST", body });
+  return fetchEnvelope<WorkOrderWire>("/client-requests", { method: "POST", body });
 }
 
 /** PATCH /client-requests/{id} — partial update of the header. */
@@ -271,7 +243,7 @@ export function updateClientRequest(
   id: string,
   body: WorkOrderUpdateWire,
 ): Promise<WorkOrderWire> {
-  return unwrap<WorkOrderWire>(
+  return fetchEnvelope<WorkOrderWire>(
     `/client-requests/${encodeURIComponent(id)}`,
     { method: "PATCH", body },
   );
@@ -287,7 +259,7 @@ export function transitionClientRequest(
   id: string,
   body: WorkOrderTransitionWire,
 ): Promise<WorkOrderStageHistoryWire> {
-  return unwrap<WorkOrderStageHistoryWire>(
+  return fetchEnvelope<WorkOrderStageHistoryWire>(
     `/client-requests/${encodeURIComponent(id)}/transitions`,
     { method: "POST", body },
   );
@@ -318,7 +290,7 @@ export function createClientRequestTestRow(
   id: string,
   body: WorkOrderTestRowWriteWire,
 ): Promise<WorkOrderTestRowWire> {
-  return unwrap<WorkOrderTestRowWire>(
+  return fetchEnvelope<WorkOrderTestRowWire>(
     `/client-requests/${encodeURIComponent(id)}/test-rows`,
     { method: "POST", body },
   );
@@ -330,7 +302,7 @@ export function updateClientRequestTestRow(
   rowId: string,
   body: WorkOrderTestRowWriteWire,
 ): Promise<WorkOrderTestRowWire> {
-  return unwrap<WorkOrderTestRowWire>(
+  return fetchEnvelope<WorkOrderTestRowWire>(
     `/client-requests/${encodeURIComponent(id)}/test-rows/${encodeURIComponent(rowId)}`,
     { method: "PATCH", body },
   );

@@ -80,7 +80,7 @@ import {
 } from "@/infrastructure/domain-support/quotation-utils";
 import type { QuotationTermClause } from "@/infrastructure/domain-support/quotation-utils";
 import type { Quotation, QuotationLineItem } from "@/domain/quotation/model";
-import { quotationNumber } from "@/domain/quotation/model";
+import { quotationNumber, QUOTATION_STATUS_LABELS } from "@/domain/quotation/model";
 import { mockBdms } from "@/infrastructure/mock/data";
 import type { PdfSection } from "@/shared/lib/pdf-report";
 
@@ -158,22 +158,6 @@ interface QuotationPreviewProps {
 }
 
 type Label = { en: string; ar: string };
-
-/**
- * The quotation's lifecycle status, in both languages.
- *
- * The printed document shows BOTH regardless of the app's language toggle —
- * the same rule the static labels follow. The wording matches the list
- * page's badges so a status reads identically in the table and on the
- * document.
- */
-const STATUS_LABELS: Record<string, Label> = {
-  draft:      { en: "Draft",      ar: "مسودة" },
-  issued:     { en: "Issued",     ar: "صادر" },
-  expired:    { en: "Expired",    ar: "منتهي" },
-  superseded: { en: "Superseded", ar: "ملغى" },
-  reissued:   { en: "Reissued",   ar: "أُعيد إصداره" },
-};
 
 /**
  * Collect the document's page sections for the PDF builder.
@@ -637,7 +621,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
     // ONE place that rule is written down, so the internal uid can never
     // reach the printout.
     const reference = quotationNumber(quotation);
-    const statusLabel = STATUS_LABELS[quotation.status];
+    const statusLabel = QUOTATION_STATUS_LABELS[quotation.status];
 
     // Payment terms fall back to the module default when the BDM hasn't
     // overridden them on the save step.
@@ -1341,7 +1325,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
           return (
             <div>
               <h2 className="border-b border-black/30 pb-1 mb-2">
-                <BiHeading_inline label={LABELS.itemsHdr} />
+                <BiHeading variant="row" label={LABELS.itemsHdr} />
               </h2>
               <table
                 data-item-table
@@ -1358,34 +1342,34 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                       {LABELS.itemNo.en}
                     </th>
                     <th className="border-x border-black/20 text-center py-1.5 px-1.5">
-                      <BiHeading_center label={LABELS.productCode} />
+                      <BiHeading variant="center" label={LABELS.productCode} />
                     </th>
                     <th className="border-x border-black/20 text-center py-1.5 px-1.5">
-                      <BiHeading_center label={LABELS.productName} />
+                      <BiHeading variant="center" label={LABELS.productName} />
                     </th>
                     <th className="border-x border-black/20 text-center py-1.5 px-1.5">
-                      <BiHeading_center label={LABELS.description} />
+                      <BiHeading variant="center" label={LABELS.description} />
                     </th>
                     <th className="border-x border-black/20 text-center py-1.5 px-1.5">
-                      <BiHeading_center label={LABELS.amount} />
+                      <BiHeading variant="center" label={LABELS.amount} />
                     </th>
                     <th className="border-x border-black/20 text-center py-1.5 px-1.5">
-                      <BiHeading_center label={LABELS.unitPrice} />
+                      <BiHeading variant="center" label={LABELS.unitPrice} />
                     </th>
                     <th className="border-x border-black/20 text-center py-1.5 px-1.5">
-                      <BiHeading_center label={LABELS.discountPct} />
+                      <BiHeading variant="center" label={LABELS.discountPct} />
                     </th>
                     <th className="border-x border-black/20 text-center py-1.5 px-1.5">
-                      <BiHeading_center label={LABELS.lineTotal} />
+                      <BiHeading variant="center" label={LABELS.lineTotal} />
                     </th>
                     <th className="border-x border-black/20 text-center py-1.5 px-1.5">
-                      <BiHeading_center label={LABELS.vatPct} />
+                      <BiHeading variant="center" label={LABELS.vatPct} />
                     </th>
                     <th className="border-x border-black/20 text-center py-1.5 px-1.5">
-                      <BiHeading_center label={LABELS.vatAmount} />
+                      <BiHeading variant="center" label={LABELS.vatAmount} />
                     </th>
                     <th className="border-x border-black/20 text-center py-1.5 px-1.5">
-                      <BiHeading_center label={LABELS.vatTotal} />
+                      <BiHeading variant="center" label={LABELS.vatTotal} />
                     </th>
                   </tr>
                 </thead>
@@ -1493,7 +1477,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
               {/* ---- Payment instructions & bank details ---- */}
               <div className="min-w-0 border border-black/25 p-4">
                 <h3 className="mb-2 border-b border-black/30 pb-1">
-                  <BiHeading_inline label={LABELS.paymentInstructions} />
+                  <BiHeading variant="row" label={LABELS.paymentInstructions} />
                 </h3>
 
                 <BiRow
@@ -1518,7 +1502,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                 />
 
                 <h3 className="mb-2 mt-4 border-b border-black/30 pb-1">
-                  <BiHeading_inline label={LABELS.bankDetails} />
+                  <BiHeading variant="row" label={LABELS.bankDetails} />
                 </h3>
 
                 <p dir="ltr" className="text-center text-xs leading-relaxed">
@@ -1538,7 +1522,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                   <tbody>
                     <tr>
                       <td className="border border-black/25 px-3 py-2">
-                        <BiHeading_center label={LABELS.subtotal} />
+                        <BiHeading variant="center" label={LABELS.subtotal} />
                       </td>
                       <td className="border border-black/25 px-3 py-2 text-end font-mono">
                         {SAR(totals.subtotal)}
@@ -1562,7 +1546,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
 
                     <tr>
                       <td className="border border-black/25 px-3 py-2">
-                        <BiHeading_center label={LABELS.vat} />
+                        <BiHeading variant="center" label={LABELS.vat} />
                       </td>
                       <td className="border border-black/25 px-3 py-2 text-end font-mono">
                         {SAR(totals.vatAmount)}
@@ -1571,7 +1555,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
 
                     <tr className="bg-black/[0.04] font-bold">
                       <td className="border border-black/40 px-3 py-2">
-                        <BiHeading_center label={LABELS.total} />
+                        <BiHeading variant="center" label={LABELS.total} />
                       </td>
                       <td className="border border-black/40 px-3 py-2 text-end font-mono text-base">
                         {SAR(totals.total)}
@@ -1617,7 +1601,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
               {/* ---- Right: who approved it ---- */}
               <div className="text-end">
                 <h1 className="border-b border-black/30 pb-1 mb-3 text-base font-bold">
-                  <BiHeading_center label={LABELS.approvedBy} />
+                  <BiHeading variant="center" label={LABELS.approvedBy} />
                 </h1>
                 <ApproverSelect
                   value={quotation.approvedBy ?? ""}
@@ -1643,7 +1627,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
           return (
             <div className="pt-2 border-t border-black/20">
               <h2 className="border-b border-black/30 pb-1 mb-2">
-                <BiHeading_inline label={LABELS.terms} />
+                <BiHeading variant="row" label={LABELS.terms} />
               </h2>
 
               {/*
@@ -1880,19 +1864,6 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
  * the ligatures. The block itself stays aligned to the column's text-align, so
  * a right-aligned numeric column has both of its lines right-aligned.
  */
-function BiHeader({ label }: { label: Label }) {
-  return (
-    <span className="block leading-tight">
-      <span dir="rtl" className="block font-semibold">
-        {label.ar}
-      </span>
-      <span dir="ltr" className="block text-[9px] font-normal uppercase tracking-wide text-black/55">
-        {label.en}
-      </span>
-    </span>
-  );
-}
-
 /**
  * The styling shared by every editable control on the document.
  *
@@ -2333,51 +2304,51 @@ function BiRow({
 }
 
 /**
- * A bilingual section heading — Arabic on top, English below, with a rule
- * under both.
+ * A bilingual heading, in the three layouts the document uses.
+ *
+ *  - `stack`  — Arabic on top, English below, left-aligned. The default.
+ *  - `center` — the same, centred. Used for the table's column headers.
+ *  - `row`    — English on the left, Arabic on the right, on one line. Used
+ *               for section headings that sit above a two-column block.
+ *
+ * The three were separate components that shared every style except the
+ * alignment and the order; they differ now only in that axis.
  */
-function BiHeading({ label }: { label: Label }) {
-  return (
-    <span className="block leading-tight">
-      <span dir="rtl" className="block text-[11px] font-bold">
-        {label.ar}
+function BiHeading({
+  label,
+  variant = "stack",
+}: {
+  label: Label;
+  variant?: "stack" | "center" | "row";
+}) {
+  if (variant === "row") {
+    return (
+      <span className="flex w-full items-center justify-between gap-2 leading-tight">
+        <span
+          dir="ltr"
+          className="text-left text-[9px] font-semibold uppercase tracking-wide text-black/55"
+        >
+          {label.en}
+        </span>
+        <span dir="rtl" className="text-right text-[11px] font-bold">
+          {label.ar}
+        </span>
       </span>
-      <span dir="ltr" className="block text-[9px] font-semibold uppercase tracking-wide text-black/55">
-        {label.en}
-      </span>
-    </span>
-  );
-}
-function BiHeading_center({ label }: { label: Label }) {
-  return (
-    <span className="block text-center leading-tight">
-      <span dir="rtl" className="block text-center text-[11px] font-bold">
-        {label.ar}
-      </span>
-      <span
-        dir="ltr"
-        className="block text-center text-[9px] font-semibold uppercase tracking-wide text-black/55"
-      >
-        {label.en}
-      </span>
-    </span>
-  );
-}
+    );
+  }
 
-function BiHeading_inline({ label }: { label: Label }) {
+  const align = variant === "center" ? "text-center" : "";
+
   return (
-    <span className="flex w-full items-center justify-between gap-2 leading-tight">
-      <span
-        dir="ltr"
-        className="text-left text-[9px] font-semibold uppercase tracking-wide text-black/55"
-      >
-        {label.en}
+    <span className={`block leading-tight ${align}`}>
+      <span dir="rtl" className={`block text-[11px] font-bold ${align}`}>
+        {label.ar}
       </span>
       <span
-        dir="rtl"
-        className="text-right text-[11px] font-bold"
+        dir="ltr"
+        className={`block text-[9px] font-semibold uppercase tracking-wide text-black/55 ${align}`}
       >
-        {label.ar}
+        {label.en}
       </span>
     </span>
   );

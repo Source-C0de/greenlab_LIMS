@@ -24,9 +24,8 @@
  * which session it is acting as. See `authToken()` below for why.
  */
 
-import { apiFetch } from "@/infrastructure/api/api";
+import { apiFetch, fetchEnvelope } from "@/infrastructure/api/api";
 import { getSuperadminToken, getToken } from "@/infrastructure/api/auth";
-import { unwrapData, type SuccessEnvelope } from "@/infrastructure/api/response";
 import type { TokenFamily } from "@/infrastructure/api/auth";
 
 // ---------------------------------------------------------------------------
@@ -136,11 +135,10 @@ async function unwrap<T>(
   init: Parameters<typeof apiFetch>[1] | undefined,
   family: TokenFamily,
 ): Promise<T> {
-  const env = await apiFetch<SuccessEnvelope<T>>(path, {
+  return fetchEnvelope<T>(path, {
     ...init,
     token: authToken(family),
   });
-  return unwrapData(env);
 }
 
 /**
@@ -246,7 +244,7 @@ function normalizeMenuCell(raw: RawRoleMenuCell): RoleMenuCell {
  * removed for exactly that reason — it had become a second, wrong source of
  * truth.
  */
-export interface AdminMenuKeyResponse {
+interface AdminMenuKeyResponse {
   key: string;
   labelEn: string;
   labelAr: string;

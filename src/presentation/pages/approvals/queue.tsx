@@ -24,7 +24,7 @@ import { TestReviewDrawer } from "@/presentation/components/features/approvals/T
 import { ApprovalsEmptyState } from "@/presentation/components/features/approvals/ApprovalsEmptyState";
 import { mockAnalysts } from "@/infrastructure/mock/data";
 import type { TestQueueItem } from "@/infrastructure/mock/data/testQueue";
-import { format } from "date-fns";
+import { formatMachineDateTime } from "@/shared/lib/date-format";
 
 export default function ApprovalsQueue() {
   const { language } = useAppContext();
@@ -143,7 +143,7 @@ export default function ApprovalsQueue() {
       header: labels.submittedAt,
       render: (item: TestQueueItem) =>
         item.test.submittedAt ? (
-          <span className="text-xs">{format(new Date(item.test.submittedAt), "yyyy-MM-dd HH:mm")}</span>
+          <span className="text-xs">{formatMachineDateTime(item.test.submittedAt)}</span>
         ) : (
           <span className="text-muted-foreground">—</span>
         ),

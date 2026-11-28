@@ -13,12 +13,11 @@
 // works against the mock directory or the real one. A manually typed client
 // has no id — only its name travels with the request.
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useLocation } from "wouter";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import { sampleTypes } from "@/infrastructure/mock/data";
 import { container } from "@/infrastructure/di/container";
-import type { Client } from "@/domain/client/model";
 import type { AttachmentDraft, WorkOrderReceivedVia } from "@/domain/workOrder/model";
 import { WORK_ORDER_RECEIVED_VIA } from "@/domain/workOrder/model";
 import { useCreateWorkOrder } from "@/presentation/hooks/work-orders/useCreateWorkOrder";
@@ -43,6 +42,8 @@ import {
   AttachmentsPicker,
 } from "@/presentation/components/features/client-requests/AttachmentsPicker";
 
+import { todayDate } from "@/shared/lib/date-format";
+import { useClients } from "@/presentation/hooks/useClients";
 const ALLOWED_ROLES = new Set(["admin", "lab_manager", "receptionist"]);
 
 export default function NewClientRequest() {
@@ -54,7 +55,6 @@ export default function NewClientRequest() {
   const { create, error: createError } = useCreateWorkOrder();
   const { advance, error: advanceError } = useAdvanceWorkOrder();
 
-  const [clients, setClients] = useState<Client[]>([]);
   const [client, setClient] = useState<ClientSelection | null>(null);
   const [sampleName, setSampleName] = useState("");
   const [sampleType, setSampleType] = useState("Food");
@@ -64,7 +64,7 @@ export default function NewClientRequest() {
   const [receivedVia, setReceivedVia] =
     useState<WorkOrderReceivedVia>("email");
   const [requestedAt, setRequestedAt] = useState(
-    new Date().toISOString().split("T")[0],
+    todayDate(),
   );
   const [preparedByName, setPreparedByName] = useState(
     currentRole === "receptionist" ? "Waseem Dad Khan" : "",
@@ -87,17 +87,7 @@ export default function NewClientRequest() {
   // seed fixture onto the domain model; the HTTP adapter would read the real
   // `clients` table. A failure leaves the list empty — the combobox still
   // offers the manual-entry option, so the CSR can file a request either way.
-  useEffect(() => {
-    let cancelled = false;
-    void (async () => {
-      const result = await container.clients.list({ limit: 200 });
-      if (cancelled) return;
-      if (result.ok) setClients([...result.value.items]);
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, []);
+  const { clients } = useClients();
 
   if (!ALLOWED_ROLES.has(currentRole)) {
     return (

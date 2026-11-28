@@ -117,7 +117,7 @@ export const FIXED_ROLE_SLUGS = [
   "receptionist",
 ] as const;
 
-export type FixedRoleSlug = (typeof FIXED_ROLE_SLUGS)[number];
+type FixedRoleSlug = (typeof FIXED_ROLE_SLUGS)[number];
 
 /**
  * Live registry. `useRoleRegistry` is the only writer — it merges the

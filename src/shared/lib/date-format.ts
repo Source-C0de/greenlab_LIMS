@@ -138,3 +138,45 @@ export function formatDate(
   });
   return fmt.format(date);
 }
+
+/**
+ * Format a timestamp in a fixed, locale-independent shape.
+ *
+ *   `2026-11-11 09:21`
+ *
+ * This is NOT the display formatter — `formatDateTime` is. Use this where
+ * the value is a *record* rather than prose: an audit trail whose entries
+ * must line up in a fixed-width column, or a timestamp that is compared
+ * rather than read.
+ *
+ * Latin digits regardless of the app's language, because the point of the
+ * fixed shape is that it does not change with the reader.
+ *
+ * Returns `—` for a missing or unreadable value, like the other formatters
+ * here — never `Invalid Date`.
+ */
+export function formatMachineDateTime(value: string | null | undefined): string {
+  if (!value) return EMPTY;
+  const date = parse(value);
+  if (!date) return EMPTY;
+
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}` +
+    ` ${pad(date.getHours())}:${pad(date.getMinutes())}`
+  );
+}
+
+/**
+ * Today, as a bare `YYYY-MM-DD` calendar date in LOCAL time.
+ *
+ * `toISOString().split("T")[0]` — which is what this replaces — returns the
+ * date in **UTC**, so in any negative-UTC-offset zone it yields *tomorrow's*
+ * date, and a sample registered in the evening in Europe would be stamped
+ * with the next day. This uses the local calendar date instead.
+ */
+export function todayDate(): string {
+  const now = new Date();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+}

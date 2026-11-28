@@ -29,10 +29,10 @@ import type { Result } from "@/domain/shared/result";
  * they were given; a lab with more rows than that would see a truncated
  * table.
  */
-export const LIST_PAGE_LIMIT = 200;
+const LIST_PAGE_LIMIT = 200;
 
 /** The subset of a repository this hook needs. */
-export interface ListRepository<T, Q> {
+interface ListRepository<T, Q> {
   list(query?: Q): Promise<Result<Page<T>>>;
 }
 

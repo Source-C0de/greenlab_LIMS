@@ -39,6 +39,7 @@ import {
 import { useRoleRegistry } from "@/presentation/hooks/useRoleRegistry";
 
 const GROUP_ORDER: MenuGroup[] = ["lab", "client", "accounting", "admin"];
+import { formatSAR } from "@/shared/lib/money";
 
 function RolePermissionsPanel() {
   const { language } = useAppContext();
@@ -222,7 +223,7 @@ export default function AdminPanel() {
     { key: "plan", header: "Plan" },
     { key: "activeUsers", header: "Users" },
     { key: "activeSamples", header: "Monthly Samples" },
-    { key: "monthlyRevenue", header: "MRR", render: (t: Tenant) => `SAR ${t.monthlyRevenue.toLocaleString()}` },
+    { key: "monthlyRevenue", header: "MRR", render: (t: Tenant) => formatSAR(t.monthlyRevenue, 0) },
     { key: "status", header: "Status", render: (t: Tenant) => <StatusBadge status={t.status} /> },
   ];
 

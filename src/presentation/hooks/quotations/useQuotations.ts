@@ -20,7 +20,7 @@ import {
  * pages the rows it was given; a lab with more than 200 quotations would
  * see a truncated table. Same limitation the specification list has.
  */
-export const QUOTATION_PAGE_LIMIT = 200;
+const QUOTATION_PAGE_LIMIT = 200;
 
 interface UseQuotationsResult extends UsePaginatedListResult<Quotation> {
   readonly quotations: readonly Quotation[];

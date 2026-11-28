@@ -32,6 +32,24 @@ export type QuotationStatus =
   | "superseded"
   | "reissued";
 
+/**
+ * The bilingual label for each quotation status.
+ *
+ * The list page's badge and the printed document's status line must read
+ * identically — a reader comparing the two would otherwise see two
+ * different words for the same state. Both surfaces read this map.
+ */
+export const QUOTATION_STATUS_LABELS: Record<
+  QuotationStatus,
+  { en: string; ar: string }
+> = {
+  draft: { en: "Draft", ar: "مسودة" },
+  issued: { en: "Issued", ar: "صادر" },
+  expired: { en: "Expired", ar: "منتهي" },
+  superseded: { en: "Superseded", ar: "ملغى" },
+  reissued: { en: "Reissued", ar: "أُعيد إصداره" },
+};
+
 export interface QuotationLineItem {
   /** Local uid. */
   readonly id: string;
