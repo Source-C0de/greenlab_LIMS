@@ -21,6 +21,8 @@ export interface CreateQuotationInput {
   readonly notes?: string;
   readonly terms?: string;
   readonly paymentTerms?: string;
+  /** The requirements the customer must provide, one per ruled line. */
+  readonly clientRequirements?: readonly string[];
   readonly discountType?: "percent" | "fixed";
   readonly discountValue?: number;
   readonly vatRate?: number;

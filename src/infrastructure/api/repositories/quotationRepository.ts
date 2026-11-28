@@ -196,6 +196,9 @@ function mapQuotation(wire: QuotationWire): Quotation {
     ...(wire.notes ? { notes: wire.notes } : {}),
     ...(wire.terms ? { terms: wire.terms } : {}),
     ...(wire.payment_terms ? { paymentTerms: wire.payment_terms } : {}),
+    ...(wire.client_requirements?.length
+      ? { clientRequirements: [...wire.client_requirements] }
+      : {}),
     status: wire.status as QuotationStatus,
     issueDate: wire.issue_date ?? "",
     validUntil: wire.valid_until ?? "",
@@ -290,6 +293,10 @@ export const httpQuotationRepository: QuotationRepository = {
         notes: input.notes ?? null,
         terms: input.terms ?? null,
         payment_terms: input.paymentTerms ?? null,
+        client_requirements:
+          input.clientRequirements && input.clientRequirements.length
+            ? [...input.clientRequirements]
+            : null,
         discount_type: input.discountType ?? "percent",
         ...(input.discountValue !== undefined
           ? { discount_value: numericToWire(input.discountValue) }
@@ -328,6 +335,14 @@ export const httpQuotationRepository: QuotationRepository = {
         ...(patch.terms !== undefined ? { terms: patch.terms || null } : {}),
         ...(patch.paymentTerms !== undefined
           ? { payment_terms: patch.paymentTerms || null }
+          : {}),
+        ...(patch.clientRequirements !== undefined
+          ? {
+              client_requirements:
+                patch.clientRequirements.length === 0
+                  ? null
+                  : [...patch.clientRequirements],
+            }
           : {}),
         ...(patch.discountType !== undefined
           ? { discount_type: patch.discountType }

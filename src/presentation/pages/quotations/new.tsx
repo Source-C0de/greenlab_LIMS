@@ -131,6 +131,7 @@ function blankQuotation(createdBy: string): Quotation {
     notes: "",
     terms: DEFAULT_TERMS_EN,
     paymentTerms: DEFAULT_PAYMENT_TERMS_EN,
+    clientRequirements: [],
     subject: "",
     status: "draft",
     issueDate: today,
@@ -429,6 +430,8 @@ export default function NewQuotation() {
         notes: current.notes,
         terms: current.terms,
         paymentTerms: current.paymentTerms,
+        clientRequirements: current.clientRequirements,
+        approvedBy: current.approvedBy,
         ...(current.workOrderId
           ? { workOrderId: current.workOrderId }
           : {}),
@@ -466,6 +469,8 @@ export default function NewQuotation() {
     notes: current.notes,
     terms: current.terms,
     paymentTerms: current.paymentTerms,
+    clientRequirements: current.clientRequirements,
+    approvedBy: current.approvedBy,
     workOrderId: current.workOrderId,
   });
 

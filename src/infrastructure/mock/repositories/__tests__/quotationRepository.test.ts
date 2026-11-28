@@ -336,3 +336,66 @@ describe("filterQuotations", () => {
     );
   });
 });
+
+describe("client requirements", () => {
+  it("stores the requirements on a created draft", async () => {
+    const result = await repo.create(
+      input({ clientRequirements: ["Provide 5 samples", "Send the CoA"] }),
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.clientRequirements).toEqual([
+      "Provide 5 samples",
+      "Send the CoA",
+    ]);
+  });
+
+  it("leaves the requirements absent when none were given", async () => {
+    const result = await repo.create(input());
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.clientRequirements).toBeUndefined();
+  });
+
+  it("persists requirements through a patch", async () => {
+    // The wizard's autosave is PATCH-only, so this is the path that carries
+    // the BDM's typed requirements to the server.
+    const created = await repo.create(input());
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const reference = created.value.draftNumber!;
+
+    const patched = await repo.update(reference, {
+      clientRequirements: ["Provide 5 samples"],
+    });
+    expect(patched.ok).toBe(true);
+
+    const reloaded = await repo.get(reference);
+    expect(reloaded.ok).toBe(true);
+    if (!reloaded.ok) return;
+    expect(reloaded.value.clientRequirements).toEqual(["Provide 5 samples"]);
+  });
+
+  it("keeps a requirement on its own line when another is edited", async () => {
+    // The array is stored VERBATIM — an emptied line is not removed, because
+    // removing it would shift the lines below it up.
+    const created = await repo.create(
+      input({ clientRequirements: ["first", "", "third"] }),
+    );
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+    const reference = created.value.draftNumber!;
+
+    await repo.update(reference, {
+      clientRequirements: ["first", "second", "third"],
+    });
+    const reloaded = await repo.get(reference);
+    expect(reloaded.ok).toBe(true);
+    if (!reloaded.ok) return;
+    expect(reloaded.value.clientRequirements).toEqual([
+      "first",
+      "second",
+      "third",
+    ]);
+  });
+});

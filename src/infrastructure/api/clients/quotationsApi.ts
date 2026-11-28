@@ -104,6 +104,8 @@ export interface QuotationWire {
   notes: string | null;
   terms: string | null;
   payment_terms: string | null;
+  /** The requirements the customer must provide, one per ruled line. */
+  client_requirements: string[] | null;
   discount_type: "percent" | "fixed";
   /** `Numeric` columns — arrive as STRINGS. */
   discount_value: string;
@@ -171,6 +173,7 @@ interface QuotationCreateWire {
   notes?: string | null;
   terms?: string | null;
   payment_terms?: string | null;
+  client_requirements?: string[] | null;
   discount_type?: "percent" | "fixed";
   discount_value?: string;
   vat_rate?: string;
@@ -193,6 +196,7 @@ interface QuotationUpdateWire {
   notes?: string | null;
   terms?: string | null;
   payment_terms?: string | null;
+  client_requirements?: string[] | null;
   discount_type?: "percent" | "fixed";
   discount_value?: string;
   vat_rate?: string;

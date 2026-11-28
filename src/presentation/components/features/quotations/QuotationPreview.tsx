@@ -230,6 +230,7 @@ const LABELS = {
   vat:               { en: `VAT (${Math.round(VAT_RATE * 100)}%)`, ar: `ضريبة القيمة المضافة (${Math.round(VAT_RATE * 100)}٪)` } as Label,
   total:             { en: "Total",                     ar: "الإجمالي" } as Label,
   terms:             { en: "Terms and conditions",      ar: "الشروط والأحكام" } as Label,
+  clientRequirement: { en: "Client requirement",        ar: "متطلب العميل" } as Label,
   approvedBy:        { en: "Approved by",              ar: "اعتمده" } as Label,
   bdmPosition:       { en: "Business Development Manager", ar: "مدير تجاري" } as Label,
   labStamp:          { en: "Green Lab stamp",          ar: "ختم جرين لاب" } as Label,
@@ -286,6 +287,14 @@ const A4_WIDTH_PX = 794;
  * agreement.
  */
 const PAGE_SAFETY_PX = 12;
+
+/**
+ * The minimum number of ruled lines the "Client Requirements" box prints.
+ *
+ * Five, because that is the printed form's space to write in — the box must
+ * look the same whether or not the BDM typed anything.
+ */
+const REQUIREMENT_ROW_MINIMUM = 5;
 
 /**
  * The body sections, in document order. The key is what identifies a section
@@ -649,6 +658,56 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
 
     const setPaymentTerms = (value: string) => patch({ paymentTerms: value });
 
+    /**
+     * How many ruled lines the requirements box carries.
+     *
+     * At least `REQUIREMENT_ROW_MINIMUM` — the template's five blank lines are
+     * the printed form's space to write in — and one more for every
+     * requirement the BDM has typed.
+     */
+    const requirementRowCount = Math.max(
+      REQUIREMENT_ROW_MINIMUM,
+      quotation.clientRequirements?.length ?? 0,
+    );
+
+    /**
+     * A signature of the requirements' TEXT, for the measuring effect.
+     *
+     * The row heights are no longer fixed — a requirement that wraps onto a
+     * second line makes its row taller — so the paginator must re-measure
+     * when the TEXT changes, not only when the line count does.
+     *
+     * This is the text itself rather than its length: the height depends on
+     * where the words break, which depends on the content and on the width
+     * (the effect already re-runs on `measureWidth` and `isRtl`, both of
+     * which change where a line wraps). A length-only signature would miss a
+     * rewrite that keeps the same number of characters but wraps differently.
+     */
+    const requirementTextSignature = (quotation.clientRequirements ?? []).join(
+      "\n",
+    );
+
+    /**
+     * Writes one requirement line.
+     *
+     * The array is REPLACED, never mutated — the model is `readonly`.
+     *
+     * The entry is stored VERBATIM: it is not trimmed, and an emptied line is
+     * not removed. A requirement typed on the fifth line must stay on the
+     * fifth line after a reload, and removing an empty entry would shift the
+     * lines below it up — which would move a requirement off the ruled line
+     * the BDM typed it on.
+     *
+     * Writing past the end appends: the array is padded with empty lines so
+     * the row index always equals the entry index.
+     */
+    const setRequirement = (index: number, value: string) => {
+      const next = [...(quotation.clientRequirements ?? [])];
+      while (next.length < index) next.push("");
+      next[index] = value;
+      patch({ clientRequirements: next });
+    };
+
     /* ---------------------------------------------------------------------
      * Pagination
      *
@@ -945,6 +1004,16 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
       quotation.terms,
       quotation.paymentTerms,
       quotation.approvedBy,
+      // The requirements box's TEXT — the paginator must re-measure when a
+      // requirement changes, because the row heights are no longer fixed: a
+      // requirement that wraps onto a second line makes its row taller, and
+      // a stale budget would let the sheet overflow into the footer (which
+      // `overflow: hidden` would then clip, silently losing the text).
+      //
+      // The signature rather than the array: the array's identity changes on
+      // every keystroke even when the text does not, and the count alone
+      // would miss a requirement that grows a line.
+      requirementTextSignature,
       quotation.discountValue,
       quotation.discountType,
       quotation.vatRate,
@@ -1715,9 +1784,28 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
           across the sheet boundary rather than as two separate boxes.
          * --------------------------------------------------------------- */
         case "requirements": {
-          const allLines = Array.from({ length: 5 });
+          /*
+            THE ROWS ARE THE DATA.
+
+            One ruled line per stored requirement, and the box always carries
+            at least `REQUIREMENT_ROW_MINIMUM` lines — the template is a
+            printed form with space to write on, so it is never shorter than
+            five.
+
+            The count is derived from the data, NEVER hardcoded to five: the
+            paginator measures one `[data-requirement-row]` per line and the
+            real pages render the same list, so the two must agree — and a
+            sixth requirement must add a sixth row, or the paginator would
+            split a box that is one line longer than it measured.
+
+            The row INDEX is the requirement INDEX. The padding lines are at
+            the END, so a requirement typed on the fifth line stays on the
+            fifth line (a blank line, a blank line, a blank line, a blank
+            line, then the text) — which is what a ruled-line form means.
+          */
+          const entries = quotation.clientRequirements ?? [];
           const from = rowRange?.from ?? 0;
-          const to = rowRange?.to ?? allLines.length;
+          const to = rowRange?.to ?? requirementRowCount;
           // A continuation page starts mid-box, so it must not draw a top
           // border — the previous sheet's box already has one.
           const isContinuation = from > 0;
@@ -1747,15 +1835,42 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                 </div>
               </div>
 
-              {/* Writing area with horizontal lines */}
+              {/*
+                Writing area with horizontal lines — each line is editable.
+
+                The row's height GROWS with its text (`min-h-8`, not `h-8`): a
+                requirement that does not fit on one ruled line wraps onto the
+                next, and the whole requirement is what the customer sees and
+                what the PDF prints. Clipping it would hide the customer's own
+                obligations from the client.
+
+                The editable and the read-only renders must WRAP THE SAME WAY,
+                because the paginator measures one and prints the other: the
+                row carries the minimum height and the wrapping, and the
+                control inside it only carries the type. `EditableText` is
+                used for exactly this reason — a `<textarea>` would be drawn
+                by html2canvas as a single clipped line, and an `<input>`
+                cannot wrap at all.
+              */}
               <div className="px-3 py-2">
-                {allLines.slice(from, to).map((_, idx) => (
-                  <div
-                    key={from + idx}
-                    data-requirement-row
-                    className="h-8 border-b border-dotted border-black/30"
-                  />
-                ))}
+                {Array.from({ length: requirementRowCount })
+                  .slice(from, to)
+                  .map((_, idx) => (
+                    <div
+                      key={from + idx}
+                      data-requirement-row
+                      className="min-h-8 border-b border-dotted border-black/30"
+                    >
+                      <EditableText
+                        value={entries[from + idx] ?? ""}
+                        onChange={(next) => setRequirement(from + idx, next)}
+                        editable={canEdit}
+                        ariaLabel={`${LABELS.clientRequirement.en} ${from + idx + 1}`}
+                        minHeight="min-h-0"
+                        className="text-[13px] font-medium leading-snug"
+                      />
+                    </div>
+                  ))}
               </div>
             </div>
           );
@@ -1974,12 +2089,24 @@ function EditableText({
   onChange,
   editable,
   ariaLabel,
+  dir = "ltr",
+  minHeight = "min-h-[3rem]",
   className = "",
 }: {
   value: string;
   onChange: (next: string) => void;
   editable: boolean;
   ariaLabel: string;
+  /** The writing direction of the read-only render. */
+  dir?: "ltr" | "rtl";
+  /**
+   * The control's minimum height.
+   *
+   * `min-h-[3rem]` by default — the terms boilerplate is a tall paragraph.
+   * A caller whose OWN wrapper carries the minimum passes `min-h-0`, so the
+   * two do not stack and the row stays the height its ruled line demands.
+   */
+  minHeight?: string;
   className?: string;
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -2009,13 +2136,30 @@ function EditableText({
   };
 
   if (!editable) {
+    /*
+      A `<span>`, not a `<p>`: a paragraph carries default margins, which
+      would push the text off its ruled line and make the row taller than
+      the editable render — and the paginator measures one and prints the
+      other, so they must lay out alike.
+    */
     return (
-      <p dir="ltr" className={`whitespace-pre-wrap ${className}`}>
+      <span dir={dir} className={`block whitespace-pre-wrap ${className}`}>
         {value}
-      </p>
+      </span>
     );
   }
 
+  /*
+    The text is rendered as the div's CHILDREN, not injected by the effect
+    above.
+
+    That matters because the paginator measures the document in a layout
+    effect, and a `contentEditable` div whose text is injected afterwards
+    measures as EMPTY on the first pass — so the budget would be computed
+    against blank rows while the real page shows the text, and the sheet
+    would overflow into the footer. Rendering the value as a child puts it
+    in the DOM at first layout; the effect above then keeps it in sync.
+  */
   return (
     <div
       ref={ref}
@@ -2026,8 +2170,10 @@ function EditableText({
       suppressContentEditableWarning
       onInput={handleInput}
       onBlur={handleInput}
-      className={`min-h-[3rem] whitespace-pre-wrap outline-none focus-visible:ring-1 focus-visible:ring-black/40 ${className}`}
-    />
+      className={`${minHeight} whitespace-pre-wrap outline-none focus-visible:ring-1 focus-visible:ring-black/40 ${className}`}
+    >
+      {value}
+    </div>
   );
 }
 

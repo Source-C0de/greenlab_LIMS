@@ -151,6 +151,22 @@ export interface Quotation {
   readonly notes?: string;
   readonly terms?: string;
   readonly paymentTerms?: string;
+  /**
+   * The requirements the customer must provide, one entry per ruled line.
+   *
+   * An ARRAY, not a blob: the document's paginator splits this section BY
+   * ROW — it measures each ruled line's height and hands each page a
+   * `{from, to}` index range. A newline-joined string would have to be
+   * re-split at render time, so the split point would come from character
+   * offsets while the rows are laid out from pixel offsets, and the two
+   * would disagree on any requirement that wraps.
+   *
+   * An entry is ONE ruled line's text and may be empty — an empty entry is
+   * a ruled line the customer may write on by hand. The array is stored
+   * VERBATIM: entries are never trimmed or removed, so a requirement typed
+   * on the fifth line stays on the fifth line after a reload.
+   */
+  readonly clientRequirements?: readonly string[];
   readonly subject?: string;
 
   readonly status: QuotationStatus;

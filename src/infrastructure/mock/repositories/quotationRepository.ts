@@ -260,6 +260,9 @@ export const mockQuotationRepository: QuotationRepository = {
         ...(input.notes ? { notes: input.notes } : {}),
         ...(input.terms ? { terms: input.terms } : {}),
         ...(input.paymentTerms ? { paymentTerms: input.paymentTerms } : {}),
+        ...(input.clientRequirements?.length
+          ? { clientRequirements: [...input.clientRequirements] }
+          : {}),
         ...(input.approvedBy ? { approvedBy: input.approvedBy } : {}),
       }),
       // The server allocates the draft number — the client never sends one.

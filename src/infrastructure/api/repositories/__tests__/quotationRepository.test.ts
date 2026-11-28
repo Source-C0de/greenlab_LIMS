@@ -45,6 +45,7 @@ const WIRE_DRAFT = {
   notes: null,
   terms: "Terms",
   payment_terms: "Net 30",
+  client_requirements: ["Provide 5 samples", "Send the CoA"],
   discount_type: "percent",
   discount_value: "10.00",
   vat_rate: "0.1500",
@@ -267,6 +268,78 @@ describe("the domain → wire mapping", () => {
     const { body } = lastRequest(fetchMock);
     expect(body).not.toHaveProperty("notes");
     expect(body).not.toHaveProperty("terms");
+  });
+
+  it("omits the requirements when the patch does not carry them", async () => {
+    // The same rule as every other field — an absent field stays absent, so
+    // a patch that says nothing about the requirements does not clear them.
+    const fetchMock = stubFetch(() => jsonResponse(envelope(WIRE_DRAFT)));
+    await repo.update("QUO-2026-D0001", { subject: "Water testing" });
+    const { body } = lastRequest(fetchMock);
+    expect(body).not.toHaveProperty("client_requirements");
+  });
+});
+
+describe("the client requirements", () => {
+  it("maps the wire's client_requirements onto the domain", async () => {
+    stubFetch(() => jsonResponse(envelope(WIRE_DRAFT)));
+    const result = await repo.get("QUO-2026-D0001");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.clientRequirements).toEqual([
+      "Provide 5 samples",
+      "Send the CoA",
+    ]);
+  });
+
+  it("survives a record with no requirements", async () => {
+    stubFetch(() =>
+      jsonResponse(envelope({ ...WIRE_DRAFT, client_requirements: null })),
+    );
+    const result = await repo.get("QUO-2026-D0001");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.clientRequirements).toBeUndefined();
+  });
+
+  it("sends the requirements on the create payload", async () => {
+    const fetchMock = stubFetch(() => jsonResponse(envelope(WIRE_DRAFT), 201));
+    await repo.create({
+      clientId: "client-1",
+      clientSnapshot: { nameEn: "Acme Ltd" },
+      lineItems: [],
+      discountType: "percent",
+      discountValue: 0,
+      vatRate: 0.15,
+      clientRequirements: ["Provide 5 samples", "Send the CoA"],
+    });
+    const { method, body } = lastRequest(fetchMock);
+    expect(method).toBe("POST");
+    expect(body?.client_requirements).toEqual([
+      "Provide 5 samples",
+      "Send the CoA",
+    ]);
+  });
+
+  it("sends the requirements on the patch payload", async () => {
+    // The wizard's autosave is PATCH-only, so this is the path that carries
+    // the BDM's typed requirements to the server.
+    const fetchMock = stubFetch(() => jsonResponse(envelope(WIRE_DRAFT)));
+    await repo.update("QUO-2026-D0001", {
+      clientRequirements: ["Provide 5 samples"],
+    });
+    const { method, body } = lastRequest(fetchMock);
+    expect(method).toBe("PATCH");
+    expect(body?.client_requirements).toEqual(["Provide 5 samples"]);
+  });
+
+  it("sends null to clear the requirements", async () => {
+    // An explicitly empty array means "clear this field" — the same meaning
+    // the other patchable fields carry.
+    const fetchMock = stubFetch(() => jsonResponse(envelope(WIRE_DRAFT)));
+    await repo.update("QUO-2026-D0001", { clientRequirements: [] });
+    const { body } = lastRequest(fetchMock);
+    expect(body?.client_requirements).toBeNull();
   });
 });
 
