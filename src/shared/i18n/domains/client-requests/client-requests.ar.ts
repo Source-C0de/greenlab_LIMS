@@ -104,6 +104,7 @@ export const clientRequestsLabelsAr: ClientRequestsLabels = {
   saveAsRequest: "حفظ كطلب",
   saveAndStartTeDraft: "حفظ وبدء المسودة الفنية",
   fillClientAndSample: "يرجى ملء العميل واسم العينة.",
+  requestedByRequired: "يرجى ملء حقل «طالبة الاختبار».",
   createFailed: "فشل إنشاء الطلب.",
   created: "تم إنشاء الطلب {{id}}.",
 

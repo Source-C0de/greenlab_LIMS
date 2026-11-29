@@ -10,7 +10,7 @@
  */
 import type { PageRequest, Page } from "@/domain/shared/pagination";
 import type { Result } from "@/domain/shared/result";
-import type { Sample } from "./model";
+import type { Sample, SamplePriority } from "./model";
 
 export interface SampleQuery extends PageRequest {
   readonly search?: string;
@@ -31,4 +31,60 @@ export interface SampleRepository {
   create(input: Omit<Sample, "id">): Promise<Result<{ id: string }>>;
   update(id: string, patch: Partial<Sample>): Promise<Result<Sample>>;
   remove(id: string): Promise<Result<void>>;
+}
+
+// ---------------------------------------------------------------------------
+// The receiving desk
+// ---------------------------------------------------------------------------
+
+/**
+ * The reception desk's view of a sample — a NARROWER shape than the lab
+ * workflow's `Sample`.
+ *
+ * WHY A SEPARATE PORT: the lab workflow's `Sample` carries `tests[]`,
+ * `assignedAnalyst`, `priority` and `description`, and its `update()`
+ * writes the test list back. The backend's `samples` table carries none of
+ * those, and `PATCH /samples/{id}` accepts only `sample_type_id`. The two
+ * features therefore need two shapes — and two adapters — over one table.
+ */
+export interface ReceivingSample {
+  /** The organised number, e.g. `FD-2026-0001`. Server-allocated. */
+  id: string;
+  clientId: string;
+  clientName: string;
+  sampleTypeId: string;
+  sampleTypeName: string;
+  referenceNo: string;
+  productName: string;
+  productQty: string;
+  storageCondition: string;
+  batchNo: string;
+  /** `""` when the sample has no such date ("NA"). */
+  mfgDate: string;
+  expiryDate: string;
+  priority: SamplePriority;
+  /** The free-text note the receptionist writes about the sample. */
+  description: string;
+  receivedDate: string;
+  status: string;
+}
+
+export interface SampleReceivingQuery extends PageRequest {
+  readonly search?: string;
+  readonly clientId?: string;
+  readonly status?: string;
+  readonly sampleTypeId?: string;
+}
+
+export interface SampleReceivingRepository {
+  list(query?: SampleReceivingQuery): Promise<Result<Page<ReceivingSample>>>;
+  get(id: string): Promise<Result<ReceivingSample>>;
+  /** Returns the server-allocated number as the new id. */
+  create(
+    input: Omit<ReceivingSample, "id" | "status" | "receivedDate">,
+  ): Promise<Result<{ id: string }>>;
+  update(
+    id: string,
+    patch: Partial<ReceivingSample>,
+  ): Promise<Result<ReceivingSample>>;
 }

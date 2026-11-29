@@ -339,13 +339,15 @@ export function EditClientRequestDialog({
                 <Input
                   id="edit-prepared-by"
                   value={form.preparedByName}
-                  onChange={(e) => set("preparedByName", e.target.value)}
+                  readOnly
+                  className="bg-muted"
                 />
                 <Input
+                  id="edit-prepared-by-position"
                   aria-label={labels.fieldPreparedByPosition}
                   value={form.preparedByPosition}
-                  onChange={(e) => set("preparedByPosition", e.target.value)}
-                  placeholder={labels.fieldPreparedByPosition}
+                  readOnly
+                  className="bg-muted"
                 />
               </div>
               <div className="space-y-2">

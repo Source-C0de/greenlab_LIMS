@@ -25,6 +25,7 @@
 
 import type { AuthSession, Credentials, Session } from "@/domain/identity/ports";
 import type { AuthUser } from "@/domain/identity/model";
+import { mockUsers, type SaaSUser } from "@/infrastructure/mock/data/users";
 import { PLATFORM_ROLES, TENANT_ROLES, type Role } from "@/shared/lib/types";
 
 const ROLE_OVERRIDE_KEY = "glims_role_override";
@@ -59,17 +60,75 @@ export function currentMockRole(): Role {
   return readRoleOverride() ?? "admin";
 }
 
+/**
+ * Seeded directory records that may sign in.
+ *
+ * A `trial` account is a real business state (a client on a free trial), so it
+ * is allowed to sign in. A `suspended` account is NOT — it is locked out.
+ */
+const SIGNIN_ALLOWED_STATUSES = new Set(["active", "trial"]);
+
+/**
+ * The seeded directory record for a role, or `undefined` when there is none.
+ *
+ * Where several records share a role the ACTIVE one wins, so the mapping is
+ * deterministic — `admin` has two (U002 active, U008 suspended).
+ */
+function seededUserFor(role: Role): SaaSUser | undefined {
+  const candidates = mockUsers.filter((u) => u.role === role);
+  return (
+    candidates.find((u) => u.status === "active") ??
+    candidates.find((u) => SIGNIN_ALLOWED_STATUSES.has(u.status)) ??
+    undefined
+  );
+}
+
+/**
+ * The identity the mock session presents for a role.
+ *
+ * WHY A SEEDED DIRECTORY RECORD AND NOT A SYNTHETIC ONE: the "Prepared by"
+ * fields on a client request are stamped from the signed-in user and are
+ * meant to name a REAL person in the user directory. A synthetic
+ * `Mock receptionist` / `MOCK-receptionist` has no directory row, so it can
+ * never be matched against a real user — the stamp would name nobody.
+ */
 function mockUserFor(role: Role): AuthUser {
   const now = new Date().toISOString();
+  const seeded = seededUserFor(role);
+
+  if (seeded) {
+    return {
+      id: seeded.id,
+      username: seeded.username,
+      email: seeded.email,
+      fullName: seeded.fullNameEn,
+      fullNameAr: seeded.fullNameAr || null,
+      role: seeded.role,
+      isActive: seeded.status !== "suspended" && seeded.status !== "disabled",
+      // `SaaSUser` carries no `clientId`, so the client role keeps the seeded
+      // `C001` linkage the mock has always used.
+      clientId: role === "client" ? "C001" : null,
+      lastLoginAt: seeded.lastLoginAt ?? now,
+      createdAt: seeded.createdAt,
+      updatedAt: now,
+    };
+  }
+
+  // No seeded record for this role (the `platform_*` slugs). Fall back to a
+  // synthetic identity so the sandbox role picker still works. The id lives
+  // in its own namespace so it can never collide with a directory row.
   return {
-    id: `MOCK-${role}`,
+    id: `PLATFORM-${role}`,
     username: role,
     email: `${role}@greenlablims.sa`,
-    fullName: `Mock ${role}`,
+    fullName: role
+      .split("_")
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+      .join(" "),
     fullNameAr: null,
     role,
     isActive: true,
-    clientId: role === "client" ? "C001" : null,
+    clientId: null,
     lastLoginAt: now,
     createdAt: now,
     updatedAt: now,

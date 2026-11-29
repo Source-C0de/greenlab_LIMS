@@ -35,7 +35,10 @@
  * call site far away.
  */
 
-import type { SampleRepository } from "@/domain/sample/ports";
+import type {
+  SampleReceivingRepository,
+  SampleRepository,
+} from "@/domain/sample/ports";
 import type { ClientRepository } from "@/domain/client/ports";
 import type { AuthSession } from "@/domain/identity/ports";
 import type { WorkOrderRepository } from "@/domain/workOrder/ports";
@@ -44,6 +47,7 @@ import type { QuotationRepository } from "@/domain/quotation/ports";
 
 import { isApiEnabled } from "@/infrastructure/api/api";
 import { mockSampleRepository } from "@/infrastructure/mock/repositories/sampleRepository";
+import { mockSampleReceivingRepository } from "@/infrastructure/mock/repositories/sampleReceivingRepository";
 import { mockClientRepository } from "@/infrastructure/mock/repositories/clientRepository";
 import { mockWorkOrderRepository } from "@/infrastructure/mock/repositories/workOrderRepository";
 import { mockAuthSession, mockSuperadminSession } from "@/infrastructure/mock/repositories/authSession";
@@ -57,9 +61,23 @@ import { httpWorkOrderRepository } from "@/infrastructure/api/repositories/workO
 import { httpSpecificationRepository } from "@/infrastructure/api/repositories/specificationRepository";
 import { httpQuotationRepository } from "@/infrastructure/api/repositories/quotationRepository";
 import { httpClientRepository } from "@/infrastructure/api/repositories/clientRepository";
+import { httpSampleReceivingRepository } from "@/infrastructure/api/repositories/sampleReceivingRepository";
 
 interface Container {
   readonly samples: SampleRepository;
+  /**
+   * The reception desk — a NARROWER port than `samples`.
+   *
+   * WHY A SEPARATE PORT: `samples` serves the lab workflow, whose `Sample`
+   * carries `tests[]`, `assignedAnalyst` and a `description`, and whose
+   * `update()` writes the test list back. The backend's `samples` table
+   * carries none of those, and `PATCH /samples/{id}` accepts only
+   * `sample_type_id`. The receiving desk needs the reception fields and
+   * nothing else, so it gets its own port — and its own HTTP adapter —
+   * over the same table. `samples` stays on the mock until the lab
+   * approval workflow is ported.
+   */
+  readonly sampleReceiving: SampleReceivingRepository;
   readonly clients: ClientRepository;
   readonly auth: AuthSession;
   /**
@@ -117,9 +135,10 @@ interface Container {
  * inside `AuthContext`. Both are gone.
  *
  * `samples` has no HTTP alternative yet, so it stays mock-only
- * unconditionally. When that adapter lands (and when the test-parameter
- * repository is ported in Phase 5), it joins `auth` in the conditional below
- * rather than growing their own scattered checks.
+ * unconditionally. The receiving desk (`sampleReceiving`) DOES have one, so
+ * it joins `auth` in the conditional below rather than growing its own
+ * scattered checks. When the lab-workflow sample adapter lands (and when the
+ * test-parameter repository is ported in Phase 5), `samples` joins them too.
  *
  * Reading the flag at module scope is deliberate: a Vite dev-server reload of
  * `.env.local` should be a full page reload, not a mid-session adapter swap
@@ -129,6 +148,9 @@ const API_ENABLED = isApiEnabled();
 
 export const container: Container = {
   samples: mockSampleRepository,
+  sampleReceiving: API_ENABLED
+    ? httpSampleReceivingRepository
+    : mockSampleReceivingRepository,
   clients: API_ENABLED ? httpClientRepository : mockClientRepository,
   auth: API_ENABLED ? httpAuthSession : mockAuthSession,
   superadminAuth: API_ENABLED ? httpSuperadminSession : mockSuperadminSession,

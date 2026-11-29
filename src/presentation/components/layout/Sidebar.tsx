@@ -376,9 +376,9 @@ export function Sidebar({ isOpen }: SidebarProps) {
       key: "specifications",
       children: [
         { href: "/specifications", labelEn: "Specification List", labelAr: "قائمة المواصفات", key: "specifications" },
-        { href: "/specifications/library", labelEn: "Test Parameters", labelAr: "معلمات الاختبار", key: "specifications_library" },
+        // { href: "/specifications/library", labelEn: "Test Parameters", labelAr: "معلمات الاختبار", key: "specifications_library" },
         { href: "/specifications/test-master", labelEn: "Test List", labelAr: "سجل الاختبارات", key: "specifications_tests" },
-        { href: "/specifications/test-parameters", labelEn: "Test Parameter Catalogue", labelAr: "كتالوج معلمات الاختبار", key: "specifications_test_parameters" },
+        { href: "/specifications/test-parameters", labelEn: "Test Parameter", labelAr: "كتالوج معلمات الاختبار", key: "specifications_test_parameters" },
         { href: "/specifications/approval", labelEn: "Approval Queue", labelAr: "قائمة الاعتماد", key: "specifications_approval" },
         { href: "/specifications/history", labelEn: "Version History", labelAr: "سجل الإصدارات", key: "specifications_history" },
       ]

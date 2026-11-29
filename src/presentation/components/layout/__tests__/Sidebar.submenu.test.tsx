@@ -280,9 +280,12 @@ describe("Sidebar — sub-menu format and active highlight", () => {
   });
 
   it("highlights the child on a NESTED route under Specifications", async () => {
-    await renderSidebarAt("/specifications/library");
+    // The Parameter Library entry (`/specifications/library`) is commented
+    // out of the nav, so the nested child under test is the Parameter
+    // Catalogue (`/specifications/test-parameters`).
+    await renderSidebarAt("/specifications/test-parameters");
 
-    expect(isActive(linkByLabel("Test Parameters"))).toBe(true);
+    expect(isActive(linkByLabel("Test Parameter"))).toBe(true);
     expect(activeLinks()).toHaveLength(1);
   });
 

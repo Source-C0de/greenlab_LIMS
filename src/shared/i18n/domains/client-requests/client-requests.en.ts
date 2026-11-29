@@ -110,6 +110,7 @@ export const clientRequestsLabels = {
   saveAsRequest: "Save as Request",
   saveAndStartTeDraft: "Save & Start TE Draft",
   fillClientAndSample: "Please fill in client and sample name.",
+  requestedByRequired: "Please fill in the 'Requested by' field.",
   createFailed: "Failed to create request.",
   created: "Request {{id}} created.",
 

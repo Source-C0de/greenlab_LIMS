@@ -63,7 +63,7 @@ const NOW = "2024-01-18T10:00:00Z";
 
 export const mockSamples: MockSample[] = [
   {
-    id: "FD/2024/0001",
+    id: "FD-2024-0001",
     clientId: "C001",
     clientName: "Al-Marai Company",
     sampleType: "Food",
@@ -83,7 +83,7 @@ export const mockSamples: MockSample[] = [
     tests: [
       {
         id: "T-001",
-        sampleId: "FD/2024/0001",
+        sampleId: "FD-2024-0001",
         name: "Chemical Analysis",
         category: "Chemical",
         method: "AOAC 989.05",
@@ -171,7 +171,7 @@ export const mockSamples: MockSample[] = [
       },
       {
         id: "T-002",
-        sampleId: "FD/2024/0001",
+        sampleId: "FD-2024-0001",
         name: "Microbial Screening",
         category: "Microbiology",
         method: "ISO 4833-1",
@@ -216,7 +216,7 @@ export const mockSamples: MockSample[] = [
     ],
   },
   {
-    id: "WT/2024/0001",
+    id: "WT-2024-0001",
     clientId: "C007",
     clientName: "SWCC - Saline Water",
     sampleType: "Water",
@@ -236,7 +236,7 @@ export const mockSamples: MockSample[] = [
     tests: [
       {
         id: "T-003",
-        sampleId: "WT/2024/0001",
+        sampleId: "WT-2024-0001",
         name: "Physico-Chemical Water Test",
         category: "Chemical",
         method: "APHA 2320 B",
@@ -255,7 +255,7 @@ export const mockSamples: MockSample[] = [
     ],
   },
   {
-    id: "CO/2024/0001",
+    id: "CO-2024-0001",
     clientId: "C003",
     clientName: "Ajmal Perfumes",
     sampleType: "Cosmetics",
@@ -275,7 +275,7 @@ export const mockSamples: MockSample[] = [
     tests: [
       {
         id: "T-004",
-        sampleId: "CO/2024/0001",
+        sampleId: "CO-2024-0001",
         name: "Purity & Composition",
         category: "Instrumentation",
         method: "GC-MS Internal",
@@ -294,7 +294,7 @@ export const mockSamples: MockSample[] = [
     ],
   },
   {
-    id: "DR/2024/0001",
+    id: "DR-2024-0001",
     clientId: "C005",
     clientName: "Tabuk Pharmaceuticals",
     sampleType: "Drugs",
@@ -314,7 +314,7 @@ export const mockSamples: MockSample[] = [
     tests: [
       {
         id: "T-005",
-        sampleId: "DR/2024/0001",
+        sampleId: "DR-2024-0001",
         name: "Assay of Amoxicillin",
         category: "Drugs",
         method: "USP 42",
@@ -344,7 +344,7 @@ export const mockSamples: MockSample[] = [
     ],
   },
   {
-    id: "DR/2024/0002",
+    id: "DR-2024-0002",
     clientId: "C005",
     clientName: "Tabuk Pharmaceuticals",
     sampleType: "Drugs",
@@ -364,7 +364,7 @@ export const mockSamples: MockSample[] = [
     tests: [
       {
         id: "T-005b",
-        sampleId: "DR/2024/0002",
+        sampleId: "DR-2024-0002",
         name: "Assay of Metformin",
         category: "Drugs",
         method: "USP 42",
@@ -411,7 +411,7 @@ export const mockSamples: MockSample[] = [
     ],
   },
   {
-    id: "WT/2024/0002",
+    id: "WT-2024-0002",
     clientId: "C002",
     clientName: "Saudi Aramco",
     sampleType: "Water",
@@ -431,7 +431,7 @@ export const mockSamples: MockSample[] = [
     tests: [
       {
         id: "T-006",
-        sampleId: "WT/2024/0002",
+        sampleId: "WT-2024-0002",
         name: "Chemical Oxygen Demand",
         category: "Chemical",
         method: "EPA 410.4",
@@ -449,7 +449,7 @@ export const mockSamples: MockSample[] = [
     ],
   },
   {
-    id: "MISC/2024/0001",
+    id: "MISC-2024-0001",
     clientId: "C004",
     clientName: "SABIC",
     sampleType: "Miscellaneous",
@@ -469,7 +469,7 @@ export const mockSamples: MockSample[] = [
     tests: [
       {
         id: "T-007",
-        sampleId: "MISC/2024/0001",
+        sampleId: "MISC-2024-0001",
         name: "Melt Flow Index",
         category: "Chemical",
         method: "ASTM D1238",

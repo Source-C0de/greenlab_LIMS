@@ -57,6 +57,13 @@ import {
   issueQuotation,
   deleteQuotation,
 } from "@/infrastructure/api/clients/quotationsApi";
+import {
+  listSamples,
+  getSample,
+  createSample,
+  updateSample,
+  listSampleTypes,
+} from "@/infrastructure/api/clients/samplesApi";
 
 /**
  * Contract test — asserts that **every endpoint path the frontend calls
@@ -211,6 +218,20 @@ const QUOTATION_ROUTES = [
 ] as const;
 
 /**
+ * The samples surface — the reception desk's routes.
+ *
+ * The sample is addressed by its ORGANISED NUMBER (`FD-2026-0001`), not by
+ * a uuid: that is what the SPA displays, prints and puts in the URL.
+ */
+const SAMPLE_ROUTES = [
+  "GET /api/v1/samples",
+  "POST /api/v1/samples",
+  "GET /api/v1/samples/{sample_id}",
+  "PATCH /api/v1/samples/{sample_id}",
+  "GET /api/v1/sample-types",
+] as const;
+
+/**
  * Every route the backend actually exposes.
  *
  * The two API surfaces are **siblings**: the tenant API is mounted at
@@ -226,6 +247,7 @@ const BACKEND_ROUTES: readonly string[] = [
   ...CLIENT_REQUEST_ROUTES,
   ...CLIENT_ROUTES,
   ...QUOTATION_ROUTES,
+  ...SAMPLE_ROUTES,
 ];
 
 /**
@@ -870,6 +892,108 @@ describe("the quotations client targets real backend routes", () => {
     // The two API surfaces are siblings, not nested. A quotation is a
     // tenant-scoped resource.
     const url = await requestedUrl(() => listQuotations());
+    expect(url).not.toContain("/api/superadmin");
+  });
+});
+
+describe("the samples client targets real backend routes", () => {
+  /**
+   * The reception desk. It ran on mock data until the backend's samples
+   * domain grew the reception fields and the per-type numbering. These
+   * assertions are the tripwire against that drifting back.
+   */
+  async function requestedUrl(fn: () => Promise<unknown>): Promise<string> {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        calls.push(String(url));
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => "application/json" },
+          json: async () => ({
+            data: [],
+            meta: { pagination: { limit: 50, offset: 0, total: 0 } },
+          }),
+          text: async () => "",
+        } as unknown as Response;
+      }),
+    );
+    try {
+      await fn().catch(() => undefined);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(calls.length).toBeGreaterThan(0);
+    return calls[0].split("?")[0];
+  }
+
+  it("listSamples hits GET /api/v1/samples", async () => {
+    const url = await requestedUrl(() => listSamples());
+    expect(url).toBe("/api/v1/samples");
+    expect(BACKEND_ROUTES).toContain(`GET ${url}`);
+  });
+
+  it("getSample hits GET /api/v1/samples/{id}", async () => {
+    const url = await requestedUrl(() => getSample("FD-2026-0001"));
+    expect(url).toBe("/api/v1/samples/FD-2026-0001");
+    expect(BACKEND_ROUTES).toContain("GET /api/v1/samples/{sample_id}");
+  });
+
+  it("createSample hits POST /api/v1/samples", async () => {
+    const url = await requestedUrl(() =>
+      createSample({
+        sample_type_id: "t-1",
+        client_id: "c-1",
+        reference_no: "REF-001",
+        product_name: "Orange juice",
+        product_qty: "12",
+        storage_condition: "Ambient",
+        batch_no: "B-2026-01",
+        mfg_date: "2026-01-01",
+        expiry_date: "2026-06-01",
+        priority: "Normal",
+        description: "Two crates.",
+      }),
+    );
+    expect(url).toBe("/api/v1/samples");
+    expect(BACKEND_ROUTES).toContain(`POST ${url}`);
+  });
+
+  it("updateSample hits PATCH /api/v1/samples/{id}", async () => {
+    const url = await requestedUrl(() =>
+      updateSample("FD-2026-0001", { product_name: "Apple juice" }),
+    );
+    expect(url).toBe("/api/v1/samples/FD-2026-0001");
+    expect(BACKEND_ROUTES).toContain("PATCH /api/v1/samples/{sample_id}");
+  });
+
+  it("listSampleTypes hits GET /api/v1/sample-types", async () => {
+    const url = await requestedUrl(() => listSampleTypes());
+    expect(url).toBe("/api/v1/sample-types");
+    expect(BACKEND_ROUTES).toContain(`GET ${url}`);
+  });
+
+  it("addresses a sample by its organised number, not by a uuid", async () => {
+    // The SPA shows `FD-2026-0001`, so that is what it sends. The uuid
+    // never crosses the wire.
+    const url = await requestedUrl(() => getSample("FD-2026-0001"));
+    expect(url).toContain("FD-2026-0001");
+    expect(url).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/i);
+  });
+
+  it("does not confuse sample-types with the samples workflow-stages route", async () => {
+    // The type catalogue (which carries the number prefix) is a different
+    // resource from the workflow-stage pipeline.
+    const url = await requestedUrl(() => listSampleTypes());
+    expect(url).not.toBe("/api/v1/workflow-stages");
+  });
+
+  it("does not address the samples routes under /api/superadmin", async () => {
+    // The two API surfaces are siblings, not nested. A sample is a
+    // tenant-scoped resource.
+    const url = await requestedUrl(() => listSamples());
     expect(url).not.toContain("/api/superadmin");
   });
 });

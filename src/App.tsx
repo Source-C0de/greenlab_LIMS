@@ -131,9 +131,9 @@ function Router() {
       <Route path="/samples"><ProtectedRoute><LayoutWrapper component={SamplesList} /></ProtectedRoute></Route>
       <Route path="/samples/receiving"><ProtectedRoute><LayoutWrapper component={SampleReceiving} /></ProtectedRoute></Route>
       {/*
-        Sample IDs contain slashes (e.g. "FD/2024/0001") so wouter's `:id`
-        (single-segment matcher) can't capture them. Use a splat (*) and
-        let the page read the full id from `useParams()["*"]`.
+        Sample IDs look like "FD-2024-0001" but clone/reissue chains append a
+        suffix ("FD-2024-0001-R1"). A splat (*) captures the whole tail, so
+        the page reads the full id from `useParams()["*"]`.
       */}
       <Route path="/samples/*/report"><ProtectedRoute><LayoutWrapper component={SampleReportPage} /></ProtectedRoute></Route>
       <Route path="/samples/*"><ProtectedRoute><LayoutWrapper component={SampleDetail} /></ProtectedRoute></Route>

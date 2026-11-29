@@ -44,6 +44,7 @@ import {
 
 import { todayDate } from "@/shared/lib/date-format";
 import { useClients } from "@/presentation/hooks/useClients";
+import { usePreparedBy } from "@/presentation/hooks/usePreparedBy";
 const ALLOWED_ROLES = new Set(["admin", "lab_manager", "receptionist"]);
 
 export default function NewClientRequest() {
@@ -55,6 +56,11 @@ export default function NewClientRequest() {
   const { create, error: createError } = useCreateWorkOrder();
   const { advance, error: advanceError } = useAdvanceWorkOrder();
 
+  // The "Prepared by" stamp — the signed-in user, resolved once and shown
+  // read-only. This must be called BEFORE the role guard below: a hook
+  // after an early return breaks the rules of hooks.
+  const preparedBy = usePreparedBy(isRtl);
+
   const [client, setClient] = useState<ClientSelection | null>(null);
   const [sampleName, setSampleName] = useState("");
   const [sampleType, setSampleType] = useState("Food");
@@ -65,12 +71,6 @@ export default function NewClientRequest() {
     useState<WorkOrderReceivedVia>("email");
   const [requestedAt, setRequestedAt] = useState(
     todayDate(),
-  );
-  const [preparedByName, setPreparedByName] = useState(
-    currentRole === "receptionist" ? "Waseem Dad Khan" : "",
-  );
-  const [preparedByPosition, setPreparedByPosition] = useState(
-    currentRole === "receptionist" ? "CSR" : "",
   );
   const [checkedByName, setCheckedByName] = useState("Dr. Shymaa Ali");
   const [checkedByPosition, setCheckedByPosition] = useState("CHEM. LM");
@@ -102,6 +102,11 @@ export default function NewClientRequest() {
       toast.error(labels.fillClientAndSample);
       return;
     }
+    // "Requested by" is required — the request must name who asked for it.
+    if (!requestedBy.trim()) {
+      toast.error(labels.requestedByRequired);
+      return;
+    }
     if (submitting) return;
     setSubmitting(true);
 
@@ -129,8 +134,8 @@ export default function NewClientRequest() {
       // Tests are added during Technical Evaluation.
       testRows: [],
       attachments: [],
-      preparedByName,
-      preparedByPosition,
+      preparedByName: preparedBy.name,
+      preparedByPosition: preparedBy.position,
       checkedByName,
       checkedByPosition,
     });
@@ -253,10 +258,12 @@ export default function NewClientRequest() {
         </CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-4 gap-4">
           <div className="space-y-1.5">
-            <Label>{labels.fieldRequestedBy}</Label>
+            <Label htmlFor="new-requested-by">{labels.fieldRequestedBy} *</Label>
             <Input
+              id="new-requested-by"
               value={requestedBy}
               onChange={(e) => setRequestedBy(e.target.value)}
+              aria-required="true"
             />
           </div>
           <div className="space-y-1.5">
@@ -337,17 +344,23 @@ export default function NewClientRequest() {
         </CardHeader>
         <CardContent className="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div className="space-y-1.5">
-            <Label>{labels.fieldPreparedByName}</Label>
+            <Label htmlFor="new-prepared-by">{labels.fieldPreparedByName}</Label>
             <Input
-              value={preparedByName}
-              onChange={(e) => setPreparedByName(e.target.value)}
+              id="new-prepared-by"
+              value={preparedBy.name}
+              readOnly
+              className="bg-muted"
             />
           </div>
           <div className="space-y-1.5">
-            <Label>{labels.fieldPreparedByPosition}</Label>
+            <Label htmlFor="new-prepared-by-position">
+              {labels.fieldPreparedByPosition}
+            </Label>
             <Input
-              value={preparedByPosition}
-              onChange={(e) => setPreparedByPosition(e.target.value)}
+              id="new-prepared-by-position"
+              value={preparedBy.position}
+              readOnly
+              className="bg-muted"
             />
           </div>
           <div className="space-y-1.5">
