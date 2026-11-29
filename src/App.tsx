@@ -1,71 +1,81 @@
 import { Switch, Route, Router as WouterRouter, Redirect } from "wouter";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ThemeProvider } from "next-themes";
-import { Toaster } from "@/components/ui/toaster";
-import { TooltipProvider } from "@/components/ui/tooltip";
+// SONNER's toaster, not the shadcn/Radix one.
+//
+// The app calls `toast.success(...)` / `toast.error(...)` from "sonner" in
+// ~36 files, but the mounted Toaster was the Radix shadcn one — whose store
+// (`@/shared/lib/use-toast`) has NO consumers. So every toast the app raised
+// had nowhere to render: mutations silently did nothing on screen.
+//
+// `shared/ui/sonner.tsx` reads the theme via `useTheme()` from "next-themes",
+// and the `ThemeProvider` below is mounted above it, so it resolves.
+import { Toaster } from "@/shared/ui/sonner";
+import { TooltipProvider } from "@/shared/ui/tooltip";
 
 // Context
-import { AppProvider } from "@/context/AppContext";
-import { AuthProvider, useAuth } from "@/context/AuthContext";
-import { NotificationProvider } from "@/context/NotificationContext";
+import { AppProvider } from "@/presentation/providers/AppContext";
+import { AuthProvider, useAuth } from "@/presentation/providers/AuthContext";
+import { NotificationProvider } from "@/presentation/providers/NotificationContext";
+import { PLATFORM_ROLES } from "@/shared/lib/types";
 
 // Layout
-import { AppLayout } from "@/components/layout/AppLayout";
+import { AppLayout } from "@/presentation/components/layout/AppLayout";
 
 // Auth
-import { ProtectedRoute } from "@/components/auth/ProtectedRoute";
+import { ProtectedRoute } from "@/presentation/components/auth/ProtectedRoute";
 
 // Auth Pages (No sidebar)
-import Login from "@/pages/login";
-import Register from "@/pages/register";
-import ForgotPassword from "@/pages/forgot-password";
-import OtpVerify from "@/pages/otp-verify";
-import SuperadminLogin from "@/pages/superadmin-login";
+import Login from "@/presentation/pages/login";
+import Register from "@/presentation/pages/register";
+import ForgotPassword from "@/presentation/pages/forgot-password";
+import OtpVerify from "@/presentation/pages/otp-verify";
+import SuperadminLogin from "@/presentation/pages/superadmin-login";
 
 // App Pages
-import Dashboard from "@/pages/dashboard";
-import MarketingReportsPage from "@/pages/dashboard/marketing";
-import SamplesList from "@/pages/samples/index";
-import SampleDetail from "@/pages/samples/[id]";
-import SampleReportPage from "@/pages/samples/report";
-import WorkflowBoard from "@/pages/workflow";
-import ClientsList from "@/pages/clients";
-import ReportsList from "@/pages/reports/index";
-import ReportDetail from "@/pages/reports/[id]";
-import InventoryList from "@/pages/inventory";
-import InvoicesList from "@/pages/invoices/index";
-import InvoiceDetail from "@/pages/invoices/[id]";
-import Analytics from "@/pages/analytics";
-import AdminPanel from "@/pages/admin";
-import UsersAdmin from "@/pages/admin/users";
-import RolesAdmin from "@/pages/admin/roles";
-import UserDetail from "@/pages/admin/users/[id]";
-import ClientPortal from "@/pages/client-portal";
-import Settings from "@/pages/settings";
-import AccountingDashboard from "@/pages/accounting/dashboard";
-import AccountingJournals from "@/pages/accounting/journals";
-import AccountingLedger from "@/pages/accounting/ledger";
-import AccountingReports from "@/pages/accounting/reports";
-import ChartOfAccounts from "@/pages/accounting/chart-of-accounts";
-import QuotationsList from "@/pages/quotations/index";
-import NewQuotation from "@/pages/quotations/new";
-import QuotationDetail from "@/pages/quotations/[id]";
-import SpecificationList from "@/pages/specifications/index";
-import NewSpecification from "@/pages/specifications/new";
-import ParameterLibrary from "@/pages/specifications/library";
-import ApprovalQueue from "@/pages/specifications/approval";
-import VersionHistory from "@/pages/specifications/history";
-import TestMasterPage from "@/pages/specifications/test-master";
-import TestParameterCatalogue from "@/pages/specifications/test-parameters";
-import SampleReceiving from "@/pages/samples/receiving";
-import ApprovalsQueue from "@/pages/approvals/queue";
-import MySubmissions from "@/pages/approvals/my-submissions";
-import ClientRequestsList from "@/pages/client-requests/index";
-import NewClientRequest from "@/pages/client-requests/new";
-import ClientRequestDetail from "@/pages/client-requests/[id]";
-import TechnicalEvaluationList from "@/pages/technical-evaluation/index";
-import TechnicalEvaluationDetail from "@/pages/technical-evaluation/[id]";
-import NotFound from "@/pages/not-found";
+import Dashboard from "@/presentation/pages/dashboard";
+import MarketingReportsPage from "@/presentation/pages/dashboard/marketing";
+import SamplesList from "@/presentation/pages/samples/index";
+import SampleDetail from "@/presentation/pages/samples/[id]";
+import SampleReportPage from "@/presentation/pages/samples/report";
+import WorkflowBoard from "@/presentation/pages/workflow";
+import ClientsList from "@/presentation/pages/clients";
+import ReportsList from "@/presentation/pages/reports/index";
+import ReportDetail from "@/presentation/pages/reports/[id]";
+import InventoryList from "@/presentation/pages/inventory";
+import InvoicesList from "@/presentation/pages/invoices/index";
+import InvoiceDetail from "@/presentation/pages/invoices/[id]";
+import Analytics from "@/presentation/pages/analytics";
+import AdminPanel from "@/presentation/pages/admin";
+import UsersAdmin from "@/presentation/pages/admin/users";
+import RolesAdmin from "@/presentation/pages/admin/roles";
+import UserDetail from "@/presentation/pages/admin/users/[id]";
+import ClientPortal from "@/presentation/pages/client-portal";
+import Settings from "@/presentation/pages/settings";
+import AccountingDashboard from "@/presentation/pages/accounting/dashboard";
+import AccountingJournals from "@/presentation/pages/accounting/journals";
+import AccountingLedger from "@/presentation/pages/accounting/ledger";
+import AccountingReports from "@/presentation/pages/accounting/reports";
+import ChartOfAccounts from "@/presentation/pages/accounting/chart-of-accounts";
+import QuotationsList from "@/presentation/pages/quotations/index";
+import NewQuotation from "@/presentation/pages/quotations/new";
+import QuotationDetail from "@/presentation/pages/quotations/[id]";
+import SpecificationList from "@/presentation/pages/specifications/index";
+import NewSpecification from "@/presentation/pages/specifications/new";
+import ParameterLibrary from "@/presentation/pages/specifications/library";
+import ApprovalQueue from "@/presentation/pages/specifications/approval";
+import VersionHistory from "@/presentation/pages/specifications/history";
+import TestMasterPage from "@/presentation/pages/specifications/test-master";
+import TestParameterCatalogue from "@/presentation/pages/specifications/test-parameters";
+import SampleReceiving from "@/presentation/pages/samples/receiving";
+import ApprovalsQueue from "@/presentation/pages/approvals/queue";
+import MySubmissions from "@/presentation/pages/approvals/my-submissions";
+import ClientRequestsList from "@/presentation/pages/client-requests/index";
+import NewClientRequest from "@/presentation/pages/client-requests/new";
+import ClientRequestDetail from "@/presentation/pages/client-requests/[id]";
+import TechnicalEvaluationList from "@/presentation/pages/technical-evaluation/index";
+import TechnicalEvaluationDetail from "@/presentation/pages/technical-evaluation/[id]";
+import NotFound from "@/presentation/pages/not-found";
 
 const queryClient = new QueryClient();
 
@@ -79,15 +89,29 @@ function LayoutWrapper({ component: Component }: { component: any }) {
 }
 
 function Router() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const {
+    isAuthenticated,
+    isLoading,
+    isSuperadminAuthenticated,
+    isSuperadminLoading,
+  } = useAuth();
 
   // While bootstrap is in flight, render nothing on `/` to avoid flashing
   // /login for an already-logged-in user. Once known, redirect to the right
   // landing page. Only ONE <Redirect> renders per render — never outside
   // the Switch as a sibling, which used to cause a duplicate navigate on
   // every auth-state change.
-  const rootRedirect =
-    isLoading ? null : isAuthenticated ? <Redirect to="/dashboard" /> : <Redirect to="/login" />;
+  //
+  // A superadmin lands on the PLATFORM console (`/admin`), not the
+  // laboratory dashboard: their session is the platform one, and `/dashboard`
+  // is guarded by the tenant session they do not have — so sending them
+  // there would bounce them straight back out.
+  const rootRedirect = (() => {
+    if (isLoading || isSuperadminLoading) return null;
+    if (isSuperadminAuthenticated) return <Redirect to="/admin" />;
+    if (isAuthenticated) return <Redirect to="/dashboard" />;
+    return <Redirect to="/login" />;
+  })();
 
   return (
     <Switch>
@@ -107,9 +131,9 @@ function Router() {
       <Route path="/samples"><ProtectedRoute><LayoutWrapper component={SamplesList} /></ProtectedRoute></Route>
       <Route path="/samples/receiving"><ProtectedRoute><LayoutWrapper component={SampleReceiving} /></ProtectedRoute></Route>
       {/*
-        Sample IDs contain slashes (e.g. "FD/2024/0001") so wouter's `:id`
-        (single-segment matcher) can't capture them. Use a splat (*) and
-        let the page read the full id from `useParams()["*"]`.
+        Sample IDs look like "FD-2024-0001" but clone/reissue chains append a
+        suffix ("FD-2024-0001-R1"). A splat (*) captures the whole tail, so
+        the page reads the full id from `useParams()["*"]`.
       */}
       <Route path="/samples/*/report"><ProtectedRoute><LayoutWrapper component={SampleReportPage} /></ProtectedRoute></Route>
       <Route path="/samples/*"><ProtectedRoute><LayoutWrapper component={SampleDetail} /></ProtectedRoute></Route>
@@ -126,10 +150,51 @@ function Router() {
       <Route path="/quotations/new"><ProtectedRoute roles={["admin","lab_manager"]}><LayoutWrapper component={NewQuotation} /></ProtectedRoute></Route>
       <Route path="/quotations/:id"><ProtectedRoute roles={["admin","lab_manager"]}><LayoutWrapper component={QuotationDetail} /></ProtectedRoute></Route>
       <Route path="/analytics"><ProtectedRoute><LayoutWrapper component={Analytics} /></ProtectedRoute></Route>
-      <Route path="/admin"><ProtectedRoute roles={["admin", "superadmin"]}><LayoutWrapper component={AdminPanel} /></ProtectedRoute></Route>
-      <Route path="/admin/users"><ProtectedRoute roles={["admin", "superadmin"]}><LayoutWrapper component={UsersAdmin} /></ProtectedRoute></Route>
-      <Route path="/admin/users/:id"><ProtectedRoute roles={["admin", "superadmin"]}><LayoutWrapper component={UserDetail} /></ProtectedRoute></Route>
-      <Route path="/admin/roles"><ProtectedRoute roles={["admin", "superadmin"]}><LayoutWrapper component={RolesAdmin} /></ProtectedRoute></Route>
+      {/*
+        The platform admin console is guarded by the SUPERADMIN session, not
+        the tenant one — a tenant `admin` token must not be able to open these
+        routes. See `ProtectedRoute`'s `platformOnly` prop.
+      */}
+      <Route path="/admin"><ProtectedRoute platformOnly roles={PLATFORM_ROLES}><LayoutWrapper component={AdminPanel} /></ProtectedRoute></Route>
+      {/*
+        The LABORATORY USER DIRECTORY — a DUAL-FAMILY route.
+
+        The backend serves it from `/api/v1/admin/users`, guarded by
+        `require_admin_or_superadmin` (writes) and
+        `require_authenticated_or_superadmin` (reads)
+        (`backend/app/core/deps.py:256-330`), which accept EITHER token
+        family: a tenant `access` token whose role is `admin`, or a
+        superadmin `superadmin_access` token. The client agrees — the page
+        resolves the family from the session that serves it
+        (`useTokenFamily()`) and passes it down explicitly. It must NOT
+        pick "whichever token is in storage": the backend's
+        `require_admin_or_superadmin` returns early for a platform
+        principal and SKIPS the tenant `admin` role check, so a
+        superadmin token would hand a laboratory admin platform authority
+        over their own writes.
+
+        It used to be `platformOnly`, so a laboratory `admin` was bounced to
+        `/superadmin` — a login screen they have no credentials for. That is
+        the bug this route fixes.
+
+        `roles={["admin"]}` is checked against the TENANT role (this is what
+        keeps an `analyst` out — the backend's READ guard admits ANY
+        authenticated tenant user); `allowPlatform` against the PLATFORM role.
+      */}
+      <Route path="/admin/users"><ProtectedRoute roles={["admin"]} allowPlatform={PLATFORM_ROLES}><LayoutWrapper component={UsersAdmin} /></ProtectedRoute></Route>
+      <Route path="/admin/users/:id"><ProtectedRoute roles={["admin"]} allowPlatform={PLATFORM_ROLES}><LayoutWrapper component={UserDetail} /></ProtectedRoute></Route>
+      <Route path="/admin/roles"><ProtectedRoute platformOnly roles={PLATFORM_ROLES}><LayoutWrapper component={RolesAdmin} /></ProtectedRoute></Route>
+      {/*
+        The platform console's OWN settings route.
+
+        `/settings` is a laboratory screen ("Laboratory Details", CR number,
+        VAT registration) and it is listed in the tenant nav for `admin`,
+        `lab_manager`, `analyst`, `client` and `accountant`. Making it
+        `platformOnly` outright would remove it from every laboratory role,
+        so the platform gets a separate route instead and both audiences
+        keep a settings screen.
+      */}
+      <Route path="/admin/settings"><ProtectedRoute platformOnly roles={PLATFORM_ROLES}><LayoutWrapper component={Settings} /></ProtectedRoute></Route>
       <Route path="/client-portal"><ProtectedRoute roles={["client"]}><LayoutWrapper component={ClientPortal} /></ProtectedRoute></Route>
       <Route path="/settings"><ProtectedRoute><LayoutWrapper component={Settings} /></ProtectedRoute></Route>
 

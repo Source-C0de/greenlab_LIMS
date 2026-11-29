@@ -91,21 +91,21 @@
   --sidebar: 160 20% 98%;
   --sidebar-foreground: 160 5% 20%;
   --sidebar-border: 160 10% 90%;
-  --sidebar-primary: 160 80% 25%;
+  --sidebar-primary: 204 100% 36%;
   --sidebar-primary-foreground: 0 0% 100%;
   --sidebar-accent: 160 20% 92%;
   --sidebar-accent-foreground: 160 5% 10%;
-  --sidebar-ring: 160 80% 25%;
+  --sidebar-ring: 204 100% 36%;
 
   --popover: 0 0% 100%;
   --popover-foreground: 160 5% 10%;
   --popover-border: 160 10% 90%;
 
-  --primary: 160 80% 25%; /* Deep Emerald */
+  --primary: 204 100% 36%; /* Brand Blue — #006DB6 */
   --primary-foreground: 0 0% 100%;
 
   --secondary: 160 10% 94%;
-  --secondary-foreground: 160 80% 25%;
+  --secondary-foreground: 204 100% 36%;
 
   --muted: 160 10% 96%;
   --muted-foreground: 160 5% 45%;
@@ -117,9 +117,9 @@
   --destructive-foreground: 0 0% 100%;
 
   --input: 160 10% 88%;
-  --ring: 160 80% 25%;
+  --ring: 204 100% 36%;
 
-  --chart-1: 160 80% 25%;
+  --chart-1: 204 100% 36%;
   --chart-2: 140 60% 45%;
   --chart-3: 180 50% 50%;
   --chart-4: 200 60% 40%;
@@ -178,17 +178,17 @@
   --sidebar: 160 10% 5%;
   --sidebar-foreground: 0 0% 90%;
   --sidebar-border: 160 10% 15%;
-  --sidebar-primary: 160 80% 40%;
+  --sidebar-primary: 204 100% 40%;
   --sidebar-primary-foreground: 0 0% 100%;
   --sidebar-accent: 160 10% 12%;
   --sidebar-accent-foreground: 0 0% 98%;
-  --sidebar-ring: 160 80% 40%;
+  --sidebar-ring: 204 100% 40%;
 
   --popover: 160 10% 6%;
   --popover-foreground: 0 0% 98%;
   --popover-border: 160 10% 15%;
 
-  --primary: 160 80% 40%;
+  --primary: 204 100% 40%;
   --primary-foreground: 0 0% 100%;
 
   --secondary: 160 10% 15%;
@@ -204,9 +204,9 @@
   --destructive-foreground: 0 0% 98%;
 
   --input: 160 10% 20%;
-  --ring: 160 80% 40%;
+  --ring: 204 100% 40%;
 
-  --chart-1: 160 80% 40%;
+  --chart-1: 204 100% 40%;
   --chart-2: 140 60% 50%;
   --chart-3: 180 50% 60%;
   --chart-4: 200 60% 50%;
@@ -253,12 +253,102 @@
  * - `.no-print` hides elements (toolbars, action buttons) when printing.
  * - `.print-break-before-page` / `.print-break-after-page` force logical page
  *   breaks so multi-page reports (e.g. lab COAs) don't split tables mid-row.
- * - `.print-a4` sizes a section to fit exactly one A4 portrait page so
- *   html2canvas captures a known-aspect element for the PDF builder.
+ * - `.print-a4-page` sizes a page wrapper to exactly one A4 portrait page
+ *   (210mm × 297mm ≈ 794 × 1122px at 96dpi) so both the browser print and
+ *   the html2canvas capture agree on the page geometry. The fixed height is
+ *   what makes the browser's own pagination land one wrapper per sheet.
  * =========================================================================== */
+
+/*
+  One page = one A4 sheet at its TRUE width (210mm ≈ 794px at 96dpi).
+
+  The width applies ON SCREEN too, not only at print time. That is what makes
+  the three outputs identical:
+
+    - the screen preview shows the sheet at exactly A4 width, so it is a
+      to-scale preview of the printed page rather than a stretched full-width
+      strip;
+    - the browser print renders the same 794px, so print ≡ preview;
+    - html2canvas captures 794px and the PDF builder scales it back to
+      210mm — 1:1, no shrink. (Previously the wrapper filled its container on
+      screen, so the PDF was a 27%-shrunken copy of the design.)
+
+  The sheet edge (shadow + bottom margin) makes the page boundaries visible
+  in the preview; both are dropped at print time.
+*/
+.print-a4-page {
+  width: 210mm;
+  max-width: 100%;
+  height: 297mm;
+  margin: 0 auto 1.5rem;
+  background: #fff;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 0.12);
+  position: relative;
+  overflow: hidden;
+}
+
+/* The footer is pinned to the sheet's bottom edge. It is taken out of the
+   flow so the body above it keeps exactly the room the paginator budgeted
+   for it — and so the footer always sits on the sheet, whatever the body's
+   height. */
+.print-a4-page > :last-child {
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
+}
+
 @media print {
   .no-print {
     display: none !important;
+  }
+
+  /*
+    The pagination's measuring pass.
+
+    It must stay LAID OUT in print media, because a hidden element has no
+    height: the paginator reads the section heights off this copy, and the
+    browser's Print re-lays the document out under print rules. If the probe
+    were `display: none` there, every height would read 0 and the whole
+    document would collapse onto one sheet.
+
+    So it is kept laid out but pushed off the paper instead — it occupies
+    no sheet and never prints.
+  */
+  .print-measure {
+    display: block !important;
+    position: absolute !important;
+    left: -9999px !important;
+    top: 0 !important;
+    visibility: hidden !important;
+  }
+
+  /* The app shell — sidebar, header, breadcrumb — must not print. Only the
+     `[data-printable]` document should reach the paper.
+
+     The shell opts out with the `no-print` class rather than the rule
+     matching the tags: the document itself has `<header>` elements of its
+     own — the "Customer" and "Quotation Details" section bars — and hiding
+     them by tag stripped those labels off the printed quotation. */
+
+  /* The main region and its width constraints are screen layout. At print
+     time the document must be free to take the full A4 width — otherwise the
+     browser scales the whole quotation down to fit the sheet, which is the
+     same "shrunken single page" defect the PDF builder suffers from. */
+  main {
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  main > div {
+    max-width: none !important;
+    width: 100% !important;
+  }
+
+  /* The wizard / detail container is a grandchild of `main > div`, so it
+     needs its own reset. */
+  .max-w-6xl,
+  .max-w-4xl {
+    max-width: none !important;
   }
 
   .print-break-before-page {
@@ -271,12 +361,136 @@
     page-break-after: always;
   }
 
+  /* One printed page = one A4 sheet.
+
+     The wrapper is EXACTLY one sheet tall (297mm at 96dpi = 1122px) and the
+     footer is pinned to its bottom edge. That is what makes the browser's
+     own pagination agree with the paginator: with a fixed height, the
+     document's flow is exactly N × 1122px, so sheet 1 holds page 1, sheet 2
+     holds page 2, and so on — one wrapper per sheet, no more.
+
+     Without the fixed height the two paginators disagreed. The browser
+     breaks the continuous flow at its own sheet boundaries, and a wrapper
+     whose height was not a multiple of the sheet height ended up straddling
+     a boundary: the browser fragmented it, dropped the overflowing part
+     (the footer and the last clauses of the terms table simply never
+     reached the paper), and the page after it was lost with it.
+
+     The width is NOT capped by the container: Chrome's print layout
+     viewport is narrower than the paper, and a `max-width: 100%` would
+     squeeze the sheet below 210mm, leaving a blank strip down the side of
+     every printed page. */
+  .print-a4-page {
+    width: 210mm;
+    max-width: none;
+    margin: 0 auto;
+    box-shadow: none;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /*
+    A block that must not be split across sheets.
+
+    The browser's print pagination breaks the document into sheets itself.
+    When it meets a block that straddles a boundary it fragments it, and the
+    fragment that does not fit is DROPPED — the text never reaches the
+    paper. A grid of rows is the worst case: the browser renders the first
+    row and loses the rest.
+
+    The paginator already assigns whole sections to a sheet, so the browser
+    must not fragment one either. Three sections are the exceptions — the
+    items table, the terms clauses and the client-requirements lines: their
+    rows are meant to break, and their chrome is repeated on the
+    continuation sheet.
+  */
+  .print-keep,
+  [data-pdf-page] [data-section-key]:not(
+      [data-section-key="items"],
+      [data-section-key="terms"],
+      [data-section-key="requirements"]
+    ) {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /*
+    The terms table is splittable too: the paginator breaks it between
+    clauses and repeats the section heading on the continuation sheet.
+
+    Chrome honours `break-inside: avoid` on a table ONLY when no descendant
+    also asks to break — a `break-inside: avoid` on the rows is read as
+    "this row may start a new page", which unlocks the whole table and lets
+    the browser cut it mid-clause. So the rows must NOT carry the rule.
+
+    The line-items table is exempt for the same reason: it is meant to
+    break, and its column header is repeated on the continuation sheet.
+
+    The customer, quotation-details and totals tables are NOT tagged, so
+    they stay atomic — they are small and must not break.
+  */
+  [data-pdf-page] table:not([data-item-table]):not([data-terms-table]) {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /*
+    A page flagged `data-page-oversized` holds a single section that is
+    genuinely taller than one sheet (e.g. a 40-line items table). The browser
+    is allowed to flow it across sheets rather than pushing it onto a blank
+    one — the PDF builder scales such a page down to fit instead.
+  */
+  [data-page-oversized] {
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+
   /* Preserve background colors (QR codes, logos, status pills) when printed
      or saved to PDF via the browser. Without this, Chrome strips background
      fills and the QR ends up transparent. */
   body {
     -webkit-print-color-adjust: exact;
     print-color-adjust: exact;
+  }
+
+  /* The printable region is a flat document — drop the card chrome so the
+     printed page has no rounded corners or surrounding border, and give it the
+     A4 width so it lines up with its page wrappers.
+
+     The width is NOT capped by the container. Chrome's print layout viewport
+     is narrower than the paper (it reserves the scrollbar), so a
+     `max-width: 100%` here would squeeze the document below 210mm and the
+     printed sheet would carry a blank strip down its side. The document is
+     a fixed A4 sheet, so it keeps the paper's width and overflows the
+     viewport rather than the other way round. */
+  [data-printable] {
+    box-shadow: none !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    width: 210mm;
+    margin: 0 auto;
+
+    /* The screen layout clips the document to its container, which keeps the
+       preview tidy. At print time that clip would silently swallow anything
+       taller than the wrapper — the text is simply missing from the paper
+       with no error. */
+    overflow: visible !important;
+  }
+
+  /* A table that spans sheets repeats its column header row on every
+     continuation sheet. Without this the second sheet's rows appear with no
+     column labels at all — the reader loses the meaning of the numbers.
+
+     The PDF path does not rely on this: the PDF builder gives each
+     `[data-pdf-page]` its own sheet, and each page's DOM already carries its
+     own `<thead>`. This rule is for the browser print, where a single table
+     can flow across sheets. */
+  thead {
+    display: table-header-group;
+  }
+
+  tfoot {
+    display: table-footer-group;
   }
 
   /* When printing, constrain the page to A4 portrait. */
@@ -307,6 +521,28 @@
  * need to be distinguished from eachother visually.
  */
 @layer utilities {
+
+  /**
+   * Whiten the brand logo artwork.
+   *
+   * The SVG's own fill is brand-blue (#056db2), so on the brand-blue panel
+   * it is invisible (1.01:1 contrast). `brightness(0) invert(1)` maps every
+   * pixel to pure white.
+   *
+   * The filter value is held in a custom property rather than written
+   * inline. Tailwind v4's CSS optimiser rewrites the `invert()` function
+   * when it appears directly in a `filter` declaration — it strips the
+   * argument and emits `filter:brightness(0)invert()`, which is invalid and
+   * leaves the logo blue-on-blue (invisible). Routing the value through
+   * `var()` bypasses that rewrite and the declaration ships intact.
+   *
+   * Scope: the login brand panels only. The same asset stays blue-on-white
+   * in the quotation preview.
+   */
+  .logo-invert {
+    --logo-filter: brightness(0) invert(1);
+    filter: var(--logo-filter);
+  }
 
   /* Hide ugly search cancel button in Chrome until we can style it properly */
   input[type="search"]::-webkit-search-cancel-button {

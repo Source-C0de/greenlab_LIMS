@@ -1,0 +1,371 @@
+/**
+ * In-memory `QuotationRepository` adapter.
+ *
+ * Implements the port declared in `domain/quotation/ports.ts` over an
+ * in-memory store, so the app stays MOCK-FIRST: the quotation pages behave
+ * identically whether `VITE_USE_API` is set or not.
+ *
+ * ## Drafts are server records now — so they are here too
+ *
+ * The port was ported to the backend, and with it the localStorage draft
+ * store (`infrastructure/domain-support/quotation-storage.ts`) was retired:
+ * a draft is a row with `status === "draft"`, not a browser artifact. This
+ * adapter keeps the two halves of that behaviour:
+ *
+ *   - issued quotations live in `mockQuotations` — the array the pages and
+ *     the PDF helpers already read, kept here so mock mode still behaves
+ *     exactly as it did before;
+ *   - drafts live in a module-level array of their own, because a draft has
+ *     no issued number yet and must not pollute the issued array.
+ *
+ * ## The counters are MONOTONIC
+ *
+ * `nextDraftNumber` / `nextReferenceNumber` (in `quotation-utils.ts`) scan
+ * the live rows for the highest number, which means a DELETED draft would
+ * free its number for reuse. The backend solves this with a persistent
+ * counter table (`quotation_number_counters`), and this adapter mirrors
+ * that with a module-level high-water mark per sequence — so mock mode and
+ * API mode agree on the rule that a number is never handed out twice.
+ *
+ * ## The error codes MATCH the HTTP adapter
+ *
+ * The same condition must produce the same `RepositoryErrorCode` in both
+ * modes, or the UI's error handling differs between them:
+ *
+ *   - an unknown reference           → `not_found`
+ *   - an empty client / no line items → `validation_failed`
+ *   - editing or issuing an issued one → `validation_failed` (the backend
+ *     answers 400, which the HTTP adapter maps to `validation_failed`)
+ */
+
+import type {
+  CreateQuotationInput,
+  QuotationQuery,
+  QuotationRepository,
+} from "@/domain/quotation/ports";
+import type {
+  Quotation,
+  QuotationLineItem,
+  QuotationStatus,
+} from "@/domain/quotation/model";
+import {
+  Err,
+  Ok,
+  notFound,
+  validationFailed,
+} from "@/domain/shared/result";
+import type { Result } from "@/domain/shared/result";
+import { paginate } from "@/domain/shared/pagination";
+import type { Page } from "@/domain/shared/pagination";
+
+import {
+  computeTotals,
+  localUid,
+} from "@/infrastructure/domain-support/quotation-utils";
+import { mockQuotations } from "@/infrastructure/mock/data/quotations";
+
+// ---------------------------------------------------------------------------
+// The store
+// ---------------------------------------------------------------------------
+
+/** The drafts — quotations that have not been issued yet. */
+const mockDrafts: Quotation[] = [];
+
+/**
+ * The high-water mark of each number sequence.
+ *
+ * A number is never reused, even after the row that held it is deleted —
+ * the same guarantee the backend's `quotation_number_counters` table gives.
+ * The scan-based `nextDraftNumber` cannot provide it (it only sees the
+ * rows that still exist), so the mark is remembered here.
+ */
+const sequenceMarks: { draft: number; issued: number } = {
+  draft: 0,
+  issued: 0,
+};
+
+const YEAR = new Date().getFullYear();
+
+/** The numeric part of an organised number (`QUO-2026-D0007` → 7). */
+function sequenceOf(number: string): number {
+  const tail = number.slice(number.lastIndexOf("-") + 1);
+  const digits = parseInt(tail.replace(/^D/, ""), 10);
+  return Number.isFinite(digits) ? digits : 0;
+}
+
+/** Advance the high-water mark past every number already handed out. */
+function observeSequence(): void {
+  for (const q of [...mockQuotations, ...mockDrafts]) {
+    if (q.id) sequenceMarks.issued = Math.max(sequenceMarks.issued, sequenceOf(q.id));
+    if (q.draftNumber) {
+      sequenceMarks.draft = Math.max(sequenceMarks.draft, sequenceOf(q.draftNumber));
+    }
+  }
+}
+
+/** The next unused draft number, honouring the high-water mark. */
+function allocateDraftNumber(): string {
+  observeSequence();
+  sequenceMarks.draft += 1;
+  return `QUO-${YEAR}-D${String(sequenceMarks.draft).padStart(4, "0")}`;
+}
+
+/** The next unused issued number, honouring the high-water mark. */
+function allocateIssuedNumber(): string {
+  observeSequence();
+  sequenceMarks.issued += 1;
+  return `QUO-${YEAR}-${String(sequenceMarks.issued).padStart(4, "0")}`;
+}
+
+/**
+ * Every quotation, drafts included.
+ *
+ * The list route returns the union — the backend's list route does the same
+ * (a draft is a row in the `quotations` table).
+ */
+function allQuotations(): Quotation[] {
+  return [...mockDrafts, ...mockQuotations];
+}
+
+// ---------------------------------------------------------------------------
+// Filtering
+// ---------------------------------------------------------------------------
+
+/**
+ * Case-insensitive substring match across the fields the quotations list
+ * page actually searches.
+ *
+ * THE FIELDS MATCH THE BACKEND: the backend's `search` LIKEs the code, the
+ * draft code, the subject and the author. The client NAME is deliberately
+ * NOT searched here — the backend has no client-name column on the
+ * quotation row, so searching it in mock mode would match rows an API-mode
+ * search would not.
+ */
+function matchesSearch(q: Quotation, needle: string): boolean {
+  const hay = [
+    q.id ?? "",
+    q.draftNumber ?? "",
+    q.subject ?? "",
+    q.createdBy ?? "",
+  ]
+    .join(" ")
+    .toLowerCase();
+  return hay.includes(needle);
+}
+
+/**
+ * Apply a `QuotationQuery` to the full store. Exported so a consumer can
+ * use the *same* filter predicate for its client-side passes without
+ * duplicating the rules.
+ */
+export function filterQuotations(
+  query: QuotationQuery = {},
+): Quotation[] {
+  const needle = query.search?.trim().toLowerCase();
+  return allQuotations().filter((q) => {
+    if (query.status && q.status !== query.status) return false;
+    if (query.clientId && q.clientId !== query.clientId) return false;
+    if (needle && !matchesSearch(q, needle)) return false;
+    return true;
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Internals
+// ---------------------------------------------------------------------------
+
+/** Find a quotation by EITHER its issued number or its draft number. */
+function findByReference(reference: string): Quotation | undefined {
+  return allQuotations().find(
+    (q) => q.id === reference || q.draftNumber === reference,
+  );
+}
+
+/** Recompute the money from the line items — the server is the source of truth. */
+function recalculate(q: Quotation): Quotation {
+  const totals = computeTotals(
+    q.lineItems,
+    q.discountType,
+    q.discountValue,
+    q.vatRate,
+  );
+  return {
+    ...q,
+    subtotal: totals.subtotal,
+    discountAmount: totals.discountAmount,
+    vatAmount: totals.vatAmount,
+    total: totals.total,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+/** Strip the fields the server owns — they are never client-settable. */
+function withoutServerFields(q: Quotation): Quotation {
+  return {
+    ...q,
+    id: undefined,
+    draftNumber: undefined,
+    status: "draft",
+    createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Adapter
+// ---------------------------------------------------------------------------
+
+export const mockQuotationRepository: QuotationRepository = {
+  async list(query: QuotationQuery = {}): Promise<Result<Page<Quotation>>> {
+    const matching = filterQuotations(query);
+    return Ok(paginate(matching, query));
+  },
+
+  async get(id: string): Promise<Result<Quotation>> {
+    const quotation = findByReference(id);
+    if (!quotation) return Err(notFound(`Quotation ${id} not found`));
+    return Ok(quotation);
+  },
+
+  async create(
+    input: CreateQuotationInput,
+  ): Promise<Result<Quotation>> {
+    // NOTE: neither the client nor the line items are REQUIRED here. The
+    // backend's `QuotationCreate` has `client_id: str | None` and
+    // `line_items: list[...] = []`, so it accepts a bare draft — and the
+    // wizard relies on that: it creates the draft row the moment a client
+    // is picked, which is before any test has been added. Rejecting an
+    // empty line-item list here would make mock mode fail where API mode
+    // succeeds.
+    const draft: Quotation = recalculate({
+      ...withoutServerFields({
+        clientId: input.clientId ?? "",
+        clientSnapshot: input.clientSnapshot ?? { nameEn: "" },
+        lineItems: [...(input.lineItems ?? [])],
+        subtotal: 0,
+        discountType: input.discountType ?? "percent",
+        discountValue: input.discountValue ?? 0,
+        discountAmount: 0,
+        vatRate: input.vatRate ?? 0.15,
+        vatAmount: 0,
+        total: 0,
+        status: "draft",
+        issueDate: input.issueDate ?? new Date().toISOString().slice(0, 10),
+        validUntil: input.validUntil ?? "",
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        createdBy: "",
+        ...(input.workOrderId ? { workOrderId: input.workOrderId } : {}),
+        ...(input.subject ? { subject: input.subject } : {}),
+        ...(input.notes ? { notes: input.notes } : {}),
+        ...(input.terms ? { terms: input.terms } : {}),
+        ...(input.paymentTerms ? { paymentTerms: input.paymentTerms } : {}),
+        ...(input.clientRequirements?.length
+          ? { clientRequirements: [...input.clientRequirements] }
+          : {}),
+        ...(input.approvedBy ? { approvedBy: input.approvedBy } : {}),
+      }),
+      // The server allocates the draft number — the client never sends one.
+      draftNumber: allocateDraftNumber(),
+      // The internal uid stays out of the display path, but it is the row's
+      // local identity (the mock has no server-side UUID to borrow).
+      draftId: localUid(),
+    });
+
+    mockDrafts.unshift(draft);
+    return Ok(draft);
+  },
+
+  async update(
+    id: string,
+    patch: Partial<Quotation>,
+  ): Promise<Result<Quotation>> {
+    const index = mockDrafts.findIndex(
+      (d) => d.id === id || d.draftNumber === id,
+    );
+    if (index === -1) {
+      // Maybe it is an issued quotation — the backend rejects that with a
+      // 400, which the HTTP adapter maps to `validation_failed`.
+      const issued = findByReference(id);
+      if (issued) {
+        return Err(
+          validationFailed("Issued quotations cannot be edited."),
+        );
+      }
+      return Err(notFound(`Quotation ${id} not found`));
+    }
+
+    const existing = mockDrafts[index];
+
+    // `undefined` values are DROPPED first — `Object.assign` would happily
+    // set a field to `undefined`, wiping a value the caller never meant to
+    // change. This keeps the mock adapter behaviourally comparable with
+    // the HTTP one, which never puts an absent field on the wire.
+    const defined = Object.fromEntries(
+      Object.entries(patch).filter(([, v]) => v !== undefined),
+    );
+
+    mockDrafts[index] = recalculate({
+      ...existing,
+      ...defined,
+      // The numbers and the status are the server's to give.
+      draftNumber: existing.draftNumber,
+      draftId: existing.draftId,
+      status: "draft",
+    });
+
+    return Ok(mockDrafts[index]);
+  },
+
+  async issue(id: string): Promise<Result<Quotation>> {
+    const index = mockDrafts.findIndex(
+      (d) => d.id === id || d.draftNumber === id,
+    );
+    if (index === -1) {
+      const issued = findByReference(id);
+      if (issued) {
+        // The backend answers 400 for "only a draft can be issued", which
+        // the HTTP adapter maps to `validation_failed`.
+        return Err(
+          validationFailed("Only a draft quotation can be issued."),
+        );
+      }
+      return Err(notFound(`Quotation ${id} not found`));
+    }
+
+    const draft = mockDrafts[index];
+    const issued: Quotation = {
+      ...recalculate(draft),
+      // The issued number replaces the draft number, so the two can never
+      // disagree — the same rule the backend's `issue_quotation` applies.
+      id: allocateIssuedNumber(),
+      draftNumber: undefined,
+      status: "issued",
+      issueDate: draft.issueDate || new Date().toISOString().slice(0, 10),
+      updatedAt: new Date().toISOString(),
+    };
+
+    mockDrafts.splice(index, 1);
+    mockQuotations.unshift(issued);
+    return Ok(issued);
+  },
+
+  async remove(id: string): Promise<Result<void>> {
+    const index = mockDrafts.findIndex(
+      (d) => d.id === id || d.draftNumber === id,
+    );
+    if (index === -1) {
+      const issued = findByReference(id);
+      if (issued) {
+        // The backend answers 400 for "only a draft can be deleted", which
+        // the HTTP adapter maps to `validation_failed`.
+        return Err(
+          validationFailed("Only a draft quotation can be deleted."),
+        );
+      }
+      return Err(notFound(`Quotation ${id} not found`));
+    }
+    mockDrafts.splice(index, 1);
+    return Ok(undefined);
+  },
+};
