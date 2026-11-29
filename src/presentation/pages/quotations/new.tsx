@@ -64,7 +64,7 @@ import { container } from "@/infrastructure/di/container";
 import { lookupSpecPrice } from "@/infrastructure/domain-support/quotation-utils";
 import { useSpecifications } from "@/presentation/hooks/specifications/useSpecifications";
 import { isApiEnabled } from "@/infrastructure/api/api";
-import { useTestList } from "@/infrastructure/api/tanstack-queries";
+import { useTestListCatalogue } from "@/infrastructure/api/tanstack-queries";
 import { testMasterData } from "@/infrastructure/mock/data/specifications";
 import {
   apiToPickerRow,
@@ -106,6 +106,14 @@ const LABELS = {
                   ar: "تعذّر إصدار عرض السعر." } as const,
   errLoad:      { en: "Could not load the draft.",
                   ar: "تعذّر تحميل المسودة." } as const,
+  // The durable banner shown when issuing fails because the BACKEND has no
+  // quotations domain. A toast disappears in seconds; this stays on screen
+  // and names the missing endpoint, so the failure is diagnosable instead of
+  // looking like "the app is broken".
+  errIssueNoBackend: {
+    en: "The quotation could not be issued: the server has no /api/v1/quotations endpoint yet. Run the app with VITE_USE_API=false to work with local data, or ask the backend team to add the quotations domain.",
+    ar: "تعذّر إصدار عرض السعر: لا يملك الخادم بعد مسار /api/v1/quotations. شغّل التطبيق مع VITE_USE_API=false للعمل بالبيانات المحلية، أو اطلب من فريق الخادم إضافة نطاق عروض الأسعار.",
+  } as const,
 };
 
 /**
@@ -167,6 +175,17 @@ export default function NewQuotation() {
   const [q, setQ] = useState<Quotation>(() => blankQuotation(createdBy));
   const [issued, setIssued] = useState(false);
   /**
+   * A durable, on-screen explanation of why issuing failed.
+   *
+   * A toast disappears in seconds and leaves the user with no idea whether the
+   * draft was wrong or the server was. When the backend has no quotations
+   * domain, EVERY request 404s, so the failure is a server-side gap — this
+   * banner says so, and names the missing endpoint.
+   *
+   * `null` = no error.
+   */
+  const [issueError, setIssueError] = useState<string | null>(null);
+  /**
    * The server-side draft's reference — its organised draft number
    * (`QUO-YYYY-DNNNN`).
    *
@@ -212,59 +231,46 @@ export default function NewQuotation() {
   //
   //   - mock mode : the local `testMasterData` seed collection, filtered
   //                 client-side over the whole set
-  //   - API mode  : GET /api/v1/test-list, filtered SERVER-side
+  //   - API mode  : GET /api/v1/test-list, the WHOLE catalogue, filtered
+  //                 client-side
   //
   // The branch on `isApiEnabled()` mirrors the one already used by
   // `technical-evaluation/[id].tsx` and `specifications/test-master.tsx` —
-  // `useTestList` is gated on `isApiEnabled()`, so in mock mode its `data` is
+  // the query hook is gated on `isApiEnabled()`, so in mock mode its `data` is
   // permanently undefined and the query never runs.
   // ---------------------------------------------------------------------------
   const apiMode = isApiEnabled();
 
   const [testSearch, setTestSearch] = useState("");
-  const [debouncedTestSearch, setDebouncedTestSearch] = useState("");
 
-  // Debounce the picker search so a fast typist does not fire a request per
-  // keystroke (same pattern as the TE page and the test-parameters catalogue).
-  useEffect(() => {
-    const t = setTimeout(() => setDebouncedTestSearch(testSearch), 300);
-    return () => clearTimeout(t);
-  }, [testSearch]);
-
-  const testListQuery = useTestList({
-    limit: 200,
-    offset: 0,
-    search: debouncedTestSearch.trim() || undefined,
-  });
+  const testListQuery = useTestListCatalogue();
 
   /**
    * The rows the picker lists.
    *
-   * API mode: the server already filtered by `search` (which covers `code`,
-   * `parameter` and `spec` — but NOT `reference`), so the client only adds
-   * the `reference` containment test the backend cannot do, and only WITHIN
-   * the page the server returned. It never replaces the server-side filter:
-   * the catalogue is ~660 rows and the endpoint caps `limit` at 200, so a
-   * client-side-only filter would hide most of it.
+   * The whole catalogue is held and the filter is the client's: the endpoint
+   * caps `limit` at 200 and the catalogue is ~660 rows, so a server-side
+   * search could not show the whole catalogue with an EMPTY search box. The
+   * client filters every field itself — `code`, `name`, `parameter`,
+   * `reference` and `specTag` — so every keystroke is local.
    *
-   * Mock mode: the local seed collection, filtered client-side over the same
-   * five fields — the whole set is available, so the filter is complete.
+   * Mock mode: the local seed collection, filtered over the same five fields.
    */
   const testRows = useMemo<TestPickerRow[]>(() => {
-    const query = debouncedTestSearch;
+    const query = testSearch;
     if (apiMode) {
-      const rows = (testListQuery.data?.items ?? []).map(apiToPickerRow);
+      const rows = (testListQuery.data ?? []).map(apiToPickerRow);
       return rows.filter((r) => pickerRowMatches(r, query));
     }
     return testMasterData
       .map(mockToPickerRow)
       .filter((r) => pickerRowMatches(r, query));
-  }, [apiMode, debouncedTestSearch, testListQuery.data]);
+  }, [apiMode, testSearch, testListQuery.data]);
 
   const testRowsLoading = apiMode && testListQuery.isLoading;
   const testRowsError = apiMode && testListQuery.isError ? testListQuery.error : null;
   const testRowsTotal = apiMode
-    ? (testListQuery.data?.pagination.total ?? testRows.length)
+    ? (testListQuery.data?.length ?? testRows.length)
     : testMasterData.length;
 
   // The client list comes through the `ClientRepository` port, so the wizard
@@ -579,9 +585,18 @@ export default function NewQuotation() {
     // The server allocates the ISSUED number and retires the draft number.
     const result = await container.quotations.issue(reference);
     if (!result.ok) {
-      toast.error(pick(LABELS.errIssue));
+      // A `not_found` here means the endpoint itself is missing — the backend
+      // has no `/api/v1/quotations` surface, so EVERY call 404s. That is a
+      // server-side gap, not a bad draft, so it gets a durable banner that
+      // names the missing endpoint instead of a toast that vanishes.
+      if (result.error.code === "not_found" && apiMode) {
+        setIssueError(pick(LABELS.errIssueNoBackend));
+      } else {
+        toast.error(pick(LABELS.errIssue));
+      }
       return;
     }
+    setIssueError(null);
     setIssued(true);
     toast.success(pick(LABELS.issued));
     navigate(`/quotations/${encodeURIComponent(quotationNumber(result.value))}`);
@@ -629,6 +644,18 @@ export default function NewQuotation() {
           )}
         </div>
       </div>
+
+      {/* The durable "why issuing failed" banner. It stays on screen until a
+          later attempt succeeds, so the failure is never a transient toast
+          the user has to catch before it disappears. */}
+      {issueError && (
+        <div
+          role="alert"
+          className="rounded-md border border-red-200 bg-red-50 text-red-900 dark:bg-red-950/30 dark:text-red-200 dark:border-red-800 px-4 py-3 text-sm no-print"
+        >
+          {issueError}
+        </div>
+      )}
 
       {/* Stepper */}
       <div className="no-print">

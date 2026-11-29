@@ -9,7 +9,7 @@ import { useSpecifications } from "@/presentation/hooks/specifications/useSpecif
 import { DataTable } from "@/presentation/components/shared/DataTable";
 import { isApiEnabled } from "@/infrastructure/api/api";
 import {
-  useTestList,
+  useTestListCatalogue,
   useDeleteTestListItem,
   useCreateTestListItem,
   useUpdateTestListItem,
@@ -62,6 +62,35 @@ const emptyForm: FormState = {
   methodReference: "",
   limitRange: "",
 };
+
+/**
+ * The mandatory fields and their bilingual labels, in display order.
+ *
+ * The `*` marker next to each label lives in the JSX; this table is what the
+ * error message is built from.
+ */
+const REQUIRED_FIELDS = [
+  { field: "specificationId", en: "Specification", ar: "المواصفة" },
+  { field: "mu", en: "MU", ar: "عدم اليقين" },
+  { field: "methodReference", en: "Reference", ar: "المرجع" },
+  { field: "limitRange", en: "LIMIT", ar: "الحد" },
+] as const;
+
+/**
+ * The labels of the mandatory fields that are still empty, in display order.
+ *
+ * Exported so the rule can be unit-tested directly — the DOM test for this
+ * page cannot drive the Radix <Select> nested in the <Dialog> without
+ * jsdom tearing the dialog down.
+ */
+export function missingRequiredFields(
+  form: FormState,
+  isRtl: boolean,
+): string[] {
+  return REQUIRED_FIELDS.filter((f) => !form[f.field].trim()).map((f) =>
+    isRtl ? f.ar : f.en,
+  );
+}
 
 /** Parse the legacy/mock `parameterDetails` JSON blob.
  *
@@ -153,7 +182,12 @@ export default function TestMasterPage() {
   // API mode: real rows from `GET /api/v1/test-list` (flat parameter
   // measurements, one row per record). Mock mode: the local `TestMaster[]`
   // collection below.
-  const testListQuery = useTestList({ limit: 200, offset: 0 });
+  //
+  // The CATALOGUE hook is used, not the paginated one: this page lists the
+  // whole test catalogue, and an unfiltered `GET /test-list` currently 500s
+  // because one row's `code` is too short for the backend's numeric sort.
+  // The catalogue hook fetches one spec at a time, which sidesteps it.
+  const testListQuery = useTestListCatalogue();
   const createTestListItemMutation = useCreateTestListItem();
   const updateTestListItemMutation = useUpdateTestListItem();
   const deleteTestListItemMutation = useDeleteTestListItem();
@@ -176,6 +210,18 @@ export default function TestMasterPage() {
     e.preventDefault();
     if (!formData.testName) {
       toast.error(isRtl ? "يرجى ملء الحقول المطلوبة" : "Please fill in required fields");
+      return;
+    }
+
+    // Specification / MU / Reference / LIMIT are all mandatory — the same
+    // fields that carry a `*` next to their label.
+    const missing = missingRequiredFields(formData, isRtl);
+    if (missing.length > 0) {
+      toast.error(
+        isRtl
+          ? `الحقول التالية مطلوبة: ${missing.join("، ")}`
+          : `The following fields are required: ${missing.join(", ")}`,
+      );
       return;
     }
 
@@ -353,7 +399,7 @@ export default function TestMasterPage() {
   // API mode: server rows are already flat; we just translate field names.
   // Mock mode: MU / Reference / LIMIT live in a 1-element `parameterDetails`
   // blob, normalised by `flatFields`.
-  const apiItems = testListQuery.data?.items;
+  const apiItems = testListQuery.data;
   const apiLoading = testListQuery.isLoading || testListQuery.isFetching;
   const apiError = testListQuery.error;
 
@@ -575,7 +621,7 @@ export default function TestMasterPage() {
                   {/* Linked Specification (single select) */}
                   <div className="grid gap-2">
                     <Label>
-                      {isRtl ? "المواصفة" : "Specification"}
+                      {isRtl ? "المواصفة" : "Specification"} <span className="text-destructive">*</span>
                     </Label>
                     <Select
                       value={formData.specificationId || "none"}
@@ -623,7 +669,7 @@ export default function TestMasterPage() {
                   <div className="grid grid-cols-2 gap-4">
                     <div className="grid gap-2">
                       <Label htmlFor="mu">
-                        {isRtl ? "عدم اليقين (MU)" : "MU (Measurement Uncertainty)"}
+                        {isRtl ? "عدم اليقين (MU)" : "MU (Measurement Uncertainty)"} <span className="text-destructive">*</span>
                       </Label>
                       <Input
                         id="mu"
@@ -635,7 +681,7 @@ export default function TestMasterPage() {
                     </div>
                     <div className="grid gap-2">
                       <Label htmlFor="methodReference">
-                        {isRtl ? "المرجع" : "Reference"}
+                        {isRtl ? "المرجع" : "Reference"} <span className="text-destructive">*</span>
                       </Label>
                       <Input
                         id="methodReference"
@@ -649,7 +695,7 @@ export default function TestMasterPage() {
 
                   <div className="grid gap-2">
                     <Label htmlFor="limitRange">
-                      {isRtl ? "الحد" : "LIMIT"}
+                      {isRtl ? "الحد" : "LIMIT"} <span className="text-destructive">*</span>
                     </Label>
                     <Input
                       id="limitRange"
@@ -711,6 +757,15 @@ export default function TestMasterPage() {
               <span className="text-destructive">
                 {(() => {
                   const d = getTestListErrorDetail(apiError);
+                  // A 500 from this endpoint has ONE known cause: a catalogue
+                  // row whose `code` is too short for the backend's numeric
+                  // sort (`CAST(substr(code, 7) AS INTEGER)`), which fails the
+                  // WHOLE request. Say so, instead of showing a bare 500.
+                  if (d.status === 500) {
+                    return isRtl
+                      ? "خطأ في الخادم (500) — يوجد رمز اختبار واحد غير صالح في القائمة يمنع تحميلها. يرجى تصحيحه."
+                      : "Server error (500) — one test code in the catalogue is malformed and blocks the whole list. Please correct it.";
+                  }
                   return isRtl
                     ? `تعذر تحميل القائمة (${d.status}): ${d.message}`
                     : `Failed to load list (${d.status}): ${d.message}`;
@@ -721,8 +776,8 @@ export default function TestMasterPage() {
                 <span className="inline-block h-2 w-2 rounded-full bg-emerald-500" />
                 <span className="text-muted-foreground">
                   {isRtl
-                    ? `متصل بالـ API — إجمالي ${testListQuery.data?.pagination.total ?? rows.length} سجل`
-                    : `Live API — ${testListQuery.data?.pagination.total ?? rows.length} record(s) from DB`}
+                    ? `متصل بالـ API — إجمالي ${testListQuery.data?.length ?? rows.length} سجل`
+                    : `Live API — ${testListQuery.data?.length ?? rows.length} record(s) from DB`}
                 </span>
               </>
             )}

@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { existsSync, readFileSync } from "node:fs";
 import {
   login,
   superadminLogin,
@@ -262,6 +263,113 @@ describe("frontend ↔ backend route contract", () => {
       expect(route).not.toMatch(/^\/api\/v1\/auth\/superadmin/);
       expect(route).not.toMatch(/^\/api\/v1\/api\//);
     }
+  });
+});
+
+/**
+ * The LIVE backend route table, read from the backend repo's own baseline.
+ *
+ * The tables above are hard-coded in THIS file, so checking them against each
+ * other can never detect that the backend lacks a route — both sides would
+ * drift together and the test would keep passing. The backend repo pins its
+ * real route table in `docs/openapi_baseline.json` (its own tripwire is
+ * `scripts/check_routes.py`), so this reads THAT.
+ *
+ * The backend has no `quotations` domain and no `client-requests` domain
+ * yet, so every call to those endpoints 404s. Asserting that would make the
+ * frontend suite permanently red for a reason the FRONTEND cannot fix, so
+ * the routes the backend still lacks are RECORDED here instead of asserted.
+ *
+ * If the backend repo is not on this machine the check SKIPS — the frontend
+ * suite must stay runnable on its own.
+ */
+describe("the backend's real route table", () => {
+  const BACKEND_REPO = "F:/Project/lims_backend";
+  const BASELINE = `${BACKEND_REPO}/docs/openapi_baseline.json`;
+
+  /**
+   * Routes the frontend calls that the backend does not expose yet.
+   *
+   * Empty once the backend ships the quotations and client-requests domains
+   * and the `/auth/me/menus` endpoint.
+   */
+  const EXPECTED_MISSING_BACKEND_ROUTES = [
+    // The tenant-facing "resolved menu set" endpoint. The frontend calls it
+    // from `myMenusApi.ts`, but the backend has no such route — the call
+    // 404s and the sidebar falls back to the local mirror.
+    "GET /api/v1/auth/me/menus",
+    "GET /api/v1/quotations",
+    "POST /api/v1/quotations",
+    "GET /api/v1/quotations/{quotation_id}",
+    "PATCH /api/v1/quotations/{quotation_id}",
+    "POST /api/v1/quotations/{quotation_id}/issue",
+    "DELETE /api/v1/quotations/{quotation_id}",
+    "GET /api/v1/client-request-stages",
+    "GET /api/v1/client-requests",
+    "POST /api/v1/client-requests",
+    "GET /api/v1/client-requests/{work_order_id}",
+    "PATCH /api/v1/client-requests/{work_order_id}",
+    "POST /api/v1/client-requests/{work_order_id}/transitions",
+    "GET /api/v1/client-requests/{work_order_id}/history",
+    "GET /api/v1/client-requests/{work_order_id}/test-rows",
+    "POST /api/v1/client-requests/{work_order_id}/test-rows",
+    "PATCH /api/v1/client-requests/{work_order_id}/test-rows/{test_row_id}",
+    "DELETE /api/v1/client-requests/{work_order_id}/test-rows/{test_row_id}",
+    "GET /api/v1/client-requests/{work_order_id}/attachments",
+    "POST /api/v1/client-requests/{work_order_id}/attachments",
+    "GET /api/v1/client-requests/{work_order_id}/attachments/{attachment_id}/content",
+    "DELETE /api/v1/client-requests/{work_order_id}/attachments/{attachment_id}",
+  ];
+
+  /** The paths the backend actually exposes, or `null` if it is unavailable. */
+  function backendPaths(): string[] | null {
+    if (!existsSync(BASELINE)) return null;
+    const parsed = JSON.parse(readFileSync(BASELINE, "utf8")) as {
+      paths?: string[] | Record<string, unknown>;
+    };
+    const raw = parsed.paths;
+    if (Array.isArray(raw)) return raw;
+    return raw ? Object.keys(raw) : [];
+  }
+
+  it("lists exactly the routes the backend is still missing", () => {
+    const paths = backendPaths();
+    if (!paths) return; // Backend repo not present — skip, do not fail.
+
+    // Every route the frontend calls, checked against the backend's real
+    // table. A route that appears in the backend must be dropped from
+    // EXPECTED_MISSING_BACKEND_ROUTES, and a route that is still absent must
+    // be recorded there — the list and the reality agree in BOTH directions.
+    const noBackend = new Set<string>(FRONTEND_ROUTES_WITH_NO_BACKEND);
+    const missing = BACKEND_ROUTES.map((route) => route.split(" ")[1]!)
+      .filter((path) => !paths.includes(path))
+      .filter((path) => !noBackend.has(path));
+
+    expect([...new Set(missing)].sort()).toEqual(
+      [
+        ...new Set(
+          EXPECTED_MISSING_BACKEND_ROUTES.map((r) => r.split(" ")[1]!),
+        ),
+      ].sort(),
+    );
+  });
+
+  it("exposes every route the frontend already depends on", () => {
+    const paths = backendPaths();
+    if (!paths) return; // Backend repo not present — skip, do not fail.
+
+    // The routes that are NOT in the expected-missing list must exist in the
+    // backend's real table — otherwise the frontend calls a 404 it never
+    // planned for.
+    const missing = new Set(
+      EXPECTED_MISSING_BACKEND_ROUTES.map((r) => r.split(" ")[1]!),
+    );
+    const expectedPresent = BACKEND_ROUTES.map((route) => route.split(" ")[1]!)
+      .filter((path) => !missing.has(path));
+
+    expect(expectedPresent.filter((path) => !paths.includes(path))).toEqual(
+      [],
+    );
   });
 });
 

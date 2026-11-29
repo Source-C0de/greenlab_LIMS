@@ -53,6 +53,7 @@ import {
   type TestListFilters,
   type Paginated,
   listTestList as apiListTestList,
+  listAllTestListBySpec as apiListAllTestListBySpec,
   createTestListItem as apiCreateTestList,
   updateTestListItem as apiUpdateTestList,
   deleteTestListItem as apiDeleteTestList,
@@ -258,7 +259,15 @@ const testListKeys = {
 /** GET /test-list — list with filters + limit/offset pagination.
  *
  *  `limit` / `offset` are passed through so the page can paginate; only
- *  `limit` gets a default when the caller omitted it entirely. */
+ *  `limit` gets a default when the caller omitted it entirely.
+ *
+ *  This hook makes ONE request. It is the right choice for a page that
+ *  filters server-side (the technical-evaluation catalogue searches as you
+ *  type) — the server's `search` narrows the result before the backend's
+ *  numeric sort runs, so the request cannot be broken by a malformed code.
+ *
+ *  For a page that wants the WHOLE catalogue, use `useTestListCatalogue`
+ *  instead: an unfiltered request is exactly the one that 500s. */
 export function useTestList(
   filters: TestListFilters = {},
 ): UseQueryResult<Paginated<TestListItem>> {
@@ -273,6 +282,32 @@ export function useTestList(
     enabled: isApiEnabled(),
     refetchOnWindowFocus: false,
     staleTime: 30_000,
+  });
+}
+
+/**
+ * GET /test-list — the WHOLE catalogue, in one flat array.
+ *
+ * Used by the catalogue PICKERS, which must be able to search every column —
+ * including `reference`, which the backend's own `search` does NOT cover.
+ * Because the endpoint caps `limit` at 200 and the catalogue is ~660 rows,
+ * the rows are paged through server-side (see `listAllTestListBySpec`).
+ *
+ * The whole catalogue is cached under ONE key, so the pages are fetched once
+ * and then every keystroke filters locally with no network at all.
+ *
+ * The rows are fetched ONE SPEC AT A TIME (`listAllTestListBySpec`) because
+ * an UNFILTERED `GET /test-list` currently 500s — one catalogue row has a
+ * `code` too short for the backend's numeric sort. Every per-spec request is
+ * filtered, so the malformed row is never sorted.
+ */
+export function useTestListCatalogue(): UseQueryResult<TestListItem[]> {
+  return useQuery<TestListItem[]>({
+    queryKey: [...testListKeys.all, "catalogue"],
+    queryFn: () => apiListAllTestListBySpec(),
+    enabled: isApiEnabled(),
+    refetchOnWindowFocus: false,
+    staleTime: 5 * 60_000,
   });
 }
 

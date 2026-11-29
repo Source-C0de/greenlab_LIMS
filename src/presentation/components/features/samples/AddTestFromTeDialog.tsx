@@ -26,6 +26,8 @@ import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { ScrollArea } from "@/shared/ui/scroll-area";
 import { StatusBadge } from "@/presentation/components/shared/StatusBadge";
+import { TeTestRowsList } from "@/presentation/components/features/work-orders/TeTestRowsList";
+import { useTeTestRows } from "@/presentation/hooks/work-orders/useTeTestRows";
 import { container } from "@/infrastructure/di/container";
 import type { WorkOrder } from "@/domain/workOrder/model";
 import type { Test } from "@/infrastructure/mock/data/samples";
@@ -92,6 +94,10 @@ export function AddTestFromTeDialog({
   // works the same in mock mode and API mode.
   const [rows, setRows] = useState<readonly WorkOrder[]>([]);
 
+  // The selected TE's test rows, fetched on demand — the list row carries
+  // no `test_rows` at all.
+  const teRows = useTeTestRows();
+
   const reload = useCallback(async (): Promise<void> => {
     const result = await container.workOrders.list({ limit: 200, offset: 0 });
     if (result.ok) {
@@ -104,7 +110,9 @@ export function AddTestFromTeDialog({
     if (isOpen) {
       setSearch("");
       setSelectedTe(null);
+      teRows.reset();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
   useEffect(() => {
@@ -124,12 +132,16 @@ export function AddTestFromTeDialog({
 
   // Non-empty testRequired values from the selected TE. These are the
   // names that will become new Test rows on confirm.
-  const testNames = useMemo(() => {
-    if (!selectedTe) return [];
-    return selectedTe.testRows
-      .map((r) => r.testRequired?.trim() ?? "")
-      .filter(Boolean);
-  }, [selectedTe]);
+  const testNames = teRows.names;
+
+  /** Pick a TE and load its test rows. */
+  const handleSelect = useCallback(
+    async (wo: WorkOrder): Promise<void> => {
+      setSelectedTe(wo);
+      await teRows.load(wo);
+    },
+    [teRows],
+  );
 
   const roleAllowed = ALLOWED_ROLES.has(currentRole);
 
@@ -211,7 +223,7 @@ export function AddTestFromTeDialog({
                     <button
                       key={wo.id}
                       type="button"
-                      onClick={() => setSelectedTe(wo)}
+                      onClick={() => void handleSelect(wo)}
                       className={cn(
                         "w-full text-start rounded-md p-3 border border-transparent hover:border-primary/30 hover:bg-muted/40 transition-colors",
                       )}
@@ -269,14 +281,12 @@ export function AddTestFromTeDialog({
               </div>
               <ScrollArea className="h-[260px] border rounded-md">
                 <div className="p-2 space-y-1">
-                  {testNames.length === 0 ? (
-                    <div className="text-center text-sm text-muted-foreground py-6">
-                      {isRtl
-                        ? "لا توجد أسماء اختبارات في هذا التقييم."
-                        : "No test names in this TE."}
-                    </div>
-                  ) : (
-                    testNames.map((name, idx) => (
+                  <TeTestRowsList
+                    names={testNames}
+                    loading={teRows.loading}
+                    error={teRows.error}
+                    isRtl={isRtl}
+                    renderRow={(name, idx) => (
                       <div
                         key={`${selectedTe.id}-${idx}-${name}`}
                         className="flex items-center gap-2 rounded-md p-2 border bg-background"
@@ -284,8 +294,8 @@ export function AddTestFromTeDialog({
                         <BeakerSmall />
                         <span className="text-sm font-medium">{name}</span>
                       </div>
-                    ))
-                  )}
+                    )}
+                  />
                 </div>
               </ScrollArea>
             </div>
@@ -297,7 +307,10 @@ export function AddTestFromTeDialog({
             <>
               <Button
                 variant="outline"
-                onClick={() => setSelectedTe(null)}
+                onClick={() => {
+                  setSelectedTe(null);
+                  teRows.reset();
+                }}
               >
                 <ArrowLeft className="me-2 h-4 w-4" />
                 {isRtl ? "رجوع" : "Back"}
@@ -312,6 +325,8 @@ export function AddTestFromTeDialog({
                 onClick={handleConfirm}
                 disabled={
                   !roleAllowed ||
+                  teRows.loading ||
+                  teRows.error !== null ||
                   testNames.length === 0
                 }
               >

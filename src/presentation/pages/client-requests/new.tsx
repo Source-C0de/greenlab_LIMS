@@ -182,7 +182,16 @@ export default function NewClientRequest() {
   };
 
   return (
-    <div className="space-y-4 p-4 md:p-6">
+    // The direction is pinned to the APP LANGUAGE, not to the content of each
+    // field. `dir` is inherited, so without this the whole form inherits
+    // `<html dir="rtl">` and typing English into "Sample name" inserts the
+    // characters right-to-left.
+    //
+    // `dir="auto"` is NOT the answer: an empty input has no content to derive
+    // a direction from, and the caret would jump when the first character is
+    // typed. The labels around the field are in the app language, so the field
+    // follows the app language too.
+    <div className="space-y-4 p-4 md:p-6" dir={isRtl ? "rtl" : "ltr"}>
       <div className="flex items-center gap-2">
         <ClipboardList className="h-6 w-6 text-primary" />
         <h1 className="text-2xl font-semibold tracking-tight">

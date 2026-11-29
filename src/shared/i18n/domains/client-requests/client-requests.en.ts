@@ -99,7 +99,7 @@ export const clientRequestsLabels = {
   // --- new-request form ---
   newTitle: "New Client Request",
   clientAndSample: "Client & Sample",
-  requestMetadata: "Request metadata",
+  requestMetadata: "Request Info",
   signatures: "Signatures",
   fieldPreparedByName: "Prepared by (name)",
   fieldPreparedByPosition: "Position",

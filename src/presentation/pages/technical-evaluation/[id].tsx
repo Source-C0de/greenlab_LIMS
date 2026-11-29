@@ -235,15 +235,12 @@ export default function TechnicalEvaluationDetail() {
   /**
    * The rows the catalog panel lists.
    *
-   * API mode: the server already filtered by `search` (which covers `code`,
-   * `parameter` and `spec` — but NOT `reference`), so the client only adds
-   * the `reference` containment test the backend cannot do, and only WITHIN
-   * the page the server returned. It never replaces the server-side filter:
-   * the catalogue is ~660 rows and the endpoint caps `limit` at 200, so a
-   * client-side-only filter would hide most of it.
+   * API mode: the server filters by `search` over `code`, `parameter`,
+   * `spec` AND `reference`, so the client's own `reference` containment test
+   * is a no-op — it only ever confirms what the server already matched.
    *
-   * Mock mode: the local seed collection, filtered client-side exactly as
-   * before — over `title` / `code` / `parameter` / `reference` / `spec`.
+   * Mock mode: the local seed collection, filtered client-side over the
+   * same fields.
    */
   const catalogRows = useMemo<CatalogRow[]>(() => {
     if (!apiMode) {

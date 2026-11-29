@@ -9,6 +9,11 @@
 // Pure: emits the picked WorkOrder to the parent; no store mutation here.
 // Mirrors AddTestFromTeDialog's structure (searchable list -> preview
 // -> confirm) and reuses lookupSpecPrice for price display.
+//
+// THE TEST ROWS ARE FETCHED, NOT READ OFF THE LIST ROW: the backend's
+// list route returns `WorkOrderOut`, which has no `test_rows`, so a listed
+// TE carries no tests at all. The rows come from the test-rows route once
+// a TE is picked.
 // =========================================================================
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -24,6 +29,8 @@ import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { ScrollArea } from "@/shared/ui/scroll-area";
 import { StatusBadge } from "@/presentation/components/shared/StatusBadge";
+import { TeTestRowsList } from "@/presentation/components/features/work-orders/TeTestRowsList";
+import { useTeTestRows } from "@/presentation/hooks/work-orders/useTeTestRows";
 import { container } from "@/infrastructure/di/container";
 import type { WorkOrder } from "@/domain/workOrder/model";
 import { useAppContext } from "@/presentation/providers/AppContext";
@@ -65,6 +72,10 @@ export function CreateQuotationFromTeDialog({
   // mock mode and API mode.
   const [approved, setApproved] = useState<readonly WorkOrder[]>([]);
 
+  // The selected TE's test rows, fetched on demand — the list row carries
+  // no `test_rows` at all.
+  const teRows = useTeTestRows();
+
   // The specification catalogue the prices come from, read through the
   // `SpecificationRepository` port. NOT the mock store: the old
   // `lookupSpecPrice` helper read it directly, so in API mode every price
@@ -87,7 +98,9 @@ export function CreateQuotationFromTeDialog({
     if (isOpen) {
       setSearch("");
       setSelectedTe(null);
+      teRows.reset();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen]);
 
   useEffect(() => {
@@ -109,12 +122,16 @@ export function CreateQuotationFromTeDialog({
   }, [approvedTes, search]);
 
   // Non-empty testRequired values from the selected TE.
-  const testNames = useMemo(() => {
-    if (!selectedTe) return [];
-    return selectedTe.testRows
-      .map((r) => r.testRequired?.trim() ?? "")
-      .filter(Boolean);
-  }, [selectedTe]);
+  const testNames = teRows.names;
+
+  /** Pick a TE and load its test rows. */
+  const handleSelect = useCallback(
+    async (wo: WorkOrder): Promise<void> => {
+      setSelectedTe(wo);
+      await teRows.load(wo);
+    },
+    [teRows],
+  );
 
   const roleAllowed = ALLOWED_ROLES.has(currentRole);
 
@@ -143,7 +160,12 @@ export function CreateQuotationFromTeDialog({
         if (!o) onClose();
       }}
     >
-      <DialogContent className="sm:max-w-[600px]">
+      {/* `flex flex-col` + `max-h-[90vh]` lets the dialog shrink to fit a
+          short viewport — the shared DialogContent is a `grid`, whose
+          content-sized rows would overflow the box rather than shrink into it.
+          The step body carries `flex-1 min-h-0` so the ScrollArea scrolls
+          instead of clipping. */}
+      <DialogContent className="max-w-[calc(100vw-2rem)] sm:max-w-2xl max-h-[90vh] flex flex-col">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <ClipboardList className="h-4 w-4 text-primary" />
@@ -160,7 +182,7 @@ export function CreateQuotationFromTeDialog({
 
         {!selectedTe ? (
           // ===== Step 1: searchable TE list =====
-          <div className="space-y-3">
+          <div className="flex-1 min-h-0 flex flex-col gap-3">
             <div className="relative">
               <Search className="absolute start-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
@@ -174,7 +196,7 @@ export function CreateQuotationFromTeDialog({
               />
             </div>
 
-            <ScrollArea className="h-[320px] border rounded-md">
+            <ScrollArea className="flex-1 min-h-[240px] border rounded-md">
               <div className="p-2 space-y-1">
                 {filteredTes.length === 0 ? (
                   <div className="text-center text-sm text-muted-foreground py-6">
@@ -187,7 +209,7 @@ export function CreateQuotationFromTeDialog({
                     <button
                       key={wo.id}
                       type="button"
-                      onClick={() => setSelectedTe(wo)}
+                      onClick={() => void handleSelect(wo)}
                       className={cn(
                         "w-full text-start rounded-md p-3 border border-transparent hover:border-primary/30 hover:bg-muted/40 transition-colors",
                       )}
@@ -217,7 +239,7 @@ export function CreateQuotationFromTeDialog({
           </div>
         ) : (
           // ===== Step 2: preview with prices =====
-          <div className="space-y-3">
+          <div className="flex-1 min-h-0 flex flex-col gap-3">
             <div className="rounded-md border bg-muted/30 p-3 text-sm">
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs uppercase tracking-wide text-muted-foreground">
@@ -237,22 +259,23 @@ export function CreateQuotationFromTeDialog({
               </div>
             </div>
 
-            <div>
+            {/* The wrapper gives the ScrollArea below a definite height for
+                `flex-1` to resolve against. Without it the ScrollArea
+                collapses and the tests are clipped. */}
+            <div className="flex-1 min-h-0 flex flex-col">
               <div className="text-xs uppercase tracking-wide text-muted-foreground mb-1">
                 {isRtl
                   ? `الاختبارات للإضافة (${testNames.length})`
                   : `Tests to add (${testNames.length})`}
               </div>
-              <ScrollArea className="h-[260px] border rounded-md">
+              <ScrollArea className="flex-1 min-h-[200px] border rounded-md">
                 <div className="p-2 space-y-1">
-                  {testNames.length === 0 ? (
-                    <div className="text-center text-sm text-muted-foreground py-6">
-                      {isRtl
-                        ? "لا توجد أسماء اختبارات في هذا التقييم."
-                        : "No test names in this TE."}
-                    </div>
-                  ) : (
-                    testNames.map((name, idx) => {
+                  <TeTestRowsList
+                    names={testNames}
+                    loading={teRows.loading}
+                    error={teRows.error}
+                    isRtl={isRtl}
+                    renderRow={(name, idx) => {
                       const price = lookupSpecPrice(name, specifications);
                       return (
                         <div
@@ -273,18 +296,26 @@ export function CreateQuotationFromTeDialog({
                           </div>
                         </div>
                       );
-                    })
-                  )}
+                    }}
+                  />
                 </div>
               </ScrollArea>
             </div>
           </div>
         )}
 
-        <DialogFooter className="gap-2 pt-2 border-t">
+        {/* `shrink-0` pins the footer so it can never be compressed by the
+            flex column — the buttons are the thing the user most needs visible. */}
+        <DialogFooter className="gap-2 pt-2 border-t shrink-0">
           {selectedTe ? (
             <>
-              <Button variant="outline" onClick={() => setSelectedTe(null)}>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setSelectedTe(null);
+                  teRows.reset();
+                }}
+              >
                 <ArrowLeft className="me-2 h-4 w-4" />
                 {isRtl ? "رجوع" : "Back"}
               </Button>
@@ -293,7 +324,12 @@ export function CreateQuotationFromTeDialog({
               </Button>
               <Button
                 onClick={handleConfirm}
-                disabled={!roleAllowed || testNames.length === 0}
+                disabled={
+                  !roleAllowed ||
+                  teRows.loading ||
+                  teRows.error !== null ||
+                  testNames.length === 0
+                }
               >
                 <Check className="me-2 h-4 w-4" />
                 {isRtl ? "تأكيد وإنشاء" : "Confirm & Create"}

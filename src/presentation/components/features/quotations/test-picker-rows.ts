@@ -112,10 +112,11 @@ export function apiToPickerRow(it: TestListItem): TestPickerRow {
 /**
  * The fields a picker search matches against.
  *
- * The backend's own `search` parameter covers `code`, `parameter` and `spec`
- * — but NOT `reference`. The client applies the same containment test across
- * all five fields so the behaviour is identical in mock mode and in the
- * client-side pass over an API page.
+ * The backend's own `search` parameter covers `code`, `parameter`, `spec`
+ * and `reference`. The client applies the same containment test across all
+ * five fields, so the behaviour is identical in mock mode and in API mode —
+ * and so the picker's list does not depend on the server having been
+ * re-deployed with the newer search.
  */
 export function pickerRowMatches(row: TestPickerRow, query: string): boolean {
   const t = query.trim().toLowerCase();

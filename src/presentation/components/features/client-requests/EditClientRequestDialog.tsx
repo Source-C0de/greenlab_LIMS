@@ -225,7 +225,10 @@ export function EditClientRequestDialog({
         </DialogHeader>
 
         {form && (
-          <div className="space-y-4">
+          // Direction pinned to the app language — see the note on the
+          // client-request new form. Without it, every field here inherits
+          // `<html dir="rtl">` and typing English inserts right-to-left.
+          <div className="space-y-4" dir={isRtl ? "rtl" : "ltr"}>
             {/* --- client --- */}
             <div className="space-y-2">
               <Label>{labels.fieldClient}</Label>
