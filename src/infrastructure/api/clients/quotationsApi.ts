@@ -32,18 +32,21 @@
 import { apiFetch, fetchEnvelope } from "@/infrastructure/api/api";
 import { buildQuery } from "@/infrastructure/api/query";
 import { unwrapPage, type Pagination, type SuccessEnvelope } from "@/infrastructure/api/response";
+import type { QuotationStatus } from "@/domain/quotation/model";
 
 // ---------------------------------------------------------------------------
 // Wire types
 // ---------------------------------------------------------------------------
 
-/** The wire status vocabulary — mirrors the backend's `QuotationStatus`. */
-type QuotationStatusWire =
-  | "draft"
-  | "issued"
-  | "expired"
-  | "superseded"
-  | "reissued";
+/**
+ * The wire status vocabulary — mirrors the backend's `QuotationStatus`.
+ *
+ * The domain's `QuotationStatus` IS the wire vocabulary (the backend
+ * renders the raw lowercase value), so the wire type is the domain type.
+ * Re-declaring the union here would be a second copy that goes stale:
+ * a status added to the domain would reach the badges and not the wire.
+ */
+type QuotationStatusWire = QuotationStatus;
 
 /** One quoted test. */
 export interface QuotationLineItemWire {

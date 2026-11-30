@@ -11,8 +11,12 @@
  *   issued     → Print / Reissue / Approve / Reject.
  *   reissued   → the same three — a reissued quotation is a current
  *                 version and may itself be reissued again.
+ *   rejected   → the same three — a rejection is a modifier on the current
+ *                 version, not a dead end.
  *   superseded → Print only. It is HISTORY: the version that replaced it
  *                 is the current one, and its content is frozen.
+ *
+ * The actionable set is `LIFECYCLE_STATUSES` in the domain model.
  *
  * ## REISSUE OPENS THE WIZARD ON A DRAFT COPY
  *
@@ -48,7 +52,7 @@ import { useAppContext } from "@/presentation/providers/AppContext";
 import { QuotationPreview } from "@/presentation/components/features/quotations/QuotationPreview";
 import { QuotationActions } from "@/presentation/components/features/quotations/QuotationActions";
 import { RejectQuotationDialog } from "@/presentation/components/features/quotations/RejectQuotationDialog";
-import { quotationNumber } from "@/domain/quotation/model";
+import { quotationNumber, LIFECYCLE_STATUSES } from "@/domain/quotation/model";
 import type { Quotation } from "@/domain/quotation/model";
 import { container } from "@/infrastructure/di/container";
 import { formatDateTime } from "@/shared/lib/date-format";
@@ -144,10 +148,10 @@ export default function QuotationDetail() {
   }
 
   const isDraft = quotation.status === "draft";
-  // A `superseded` quotation is history — the version that replaced it is
-  // the current one, and its content is frozen.
-  const canAct =
-    quotation.status === "issued" || quotation.status === "reissued";
+  // The lifecycle actions apply to the statuses in `LIFECYCLE_STATUSES` —
+  // the rule lives in the domain so the mock repository and this page
+  // cannot disagree about which quotations are actionable.
+  const canAct = LIFECYCLE_STATUSES.has(quotation.status);
   const reference = quotationNumber(quotation);
 
   const handlePrint = () => window.print();

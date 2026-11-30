@@ -36,7 +36,22 @@ const STATUS_VARIANT: Record<QuotationStatus, "default" | "secondary" | "outline
   expired: "destructive",
   superseded: "secondary",
   reissued: "secondary",
+  rejected: "destructive",
 };
+
+/**
+ * The status filter buttons.
+ *
+ * DERIVED from the labels map rather than written out: the map is a
+ * `Record<QuotationStatus, …>`, so it carries every status exactly once.
+ * A hand-written list is a fourth copy of the union, and the copy that
+ * goes stale — a new status reaches the map and the badges but never
+ * reaches the filter.
+ */
+const FILTER_STATUSES: readonly (QuotationStatus | "all")[] = [
+  "all",
+  ...(Object.keys(QUOTATION_STATUS_LABELS) as QuotationStatus[]),
+];
 
 const LABELS = {
   title:    { en: "Quotations",            ar: "عروض الأسعار" } as const,
@@ -258,7 +273,7 @@ export default function QuotationsList() {
       </div>
 
       <div className="flex flex-wrap gap-2">
-        {(["all", "draft", "issued", "expired", "superseded", "reissued"] as const).map((s) => (
+        {FILTER_STATUSES.map((s) => (
           <Button
             key={s}
             size="sm"

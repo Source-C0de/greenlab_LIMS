@@ -421,6 +421,7 @@ describe("approve", () => {
     expect(result.value.approvedBy).toBeTruthy();
     expect(result.value.approvedAt).toBeTruthy();
     // The DOCUMENT is untouched — the sign-off is a record on top of it.
+    // Approving a quotation that was NOT rejected moves nothing.
     expect(result.value.status).toBe("issued");
     expect(result.value.total).toBe(issued.total);
   });
@@ -463,8 +464,10 @@ describe("reject", () => {
     expect(result.value.rejectedBy).toBeTruthy();
     expect(result.value.rejectedAt).toBeTruthy();
     expect(result.value.rejectionReason).toBe("Prices too low");
-    // The document itself is unchanged.
-    expect(result.value.status).toBe("issued");
+    // The STATUS is the displayed state — the list badge reads it, so a
+    // rejected quotation must SAY it is rejected. The document itself is
+    // unchanged.
+    expect(result.value.status).toBe("rejected");
   });
 
   it("refuses a blank reason", async () => {
@@ -486,6 +489,37 @@ describe("reject", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error.code).toBe("validation_failed");
+  });
+});
+
+describe("the rejected status", () => {
+  it("approving a rejected quotation restores `issued` and clears the rejection", async () => {
+    const issued = await issuedQuotation();
+    await repo.reject(issued.id!, "Too expensive");
+
+    const result = await repo.approve(issued.id!);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.status).toBe("issued");
+    expect(result.value.approvedBy).toBeTruthy();
+    // ONE STATE AT A TIME — the approval clears the rejection record.
+    expect(result.value.rejectedBy).toBeUndefined();
+    expect(result.value.rejectedAt).toBeUndefined();
+    expect(result.value.rejectionReason).toBeUndefined();
+  });
+
+  it("rejecting an approved quotation clears the approval", async () => {
+    const issued = await issuedQuotation();
+    await repo.approve(issued.id!);
+
+    const result = await repo.reject(issued.id!, "Sent back anyway");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.status).toBe("rejected");
+    // The stale approval is cleared — otherwise the detail page would
+    // render the approval banner AND the rejection banner at once.
+    expect(result.value.approvedBy).toBeUndefined();
+    expect(result.value.approvedAt).toBeUndefined();
   });
 });
 

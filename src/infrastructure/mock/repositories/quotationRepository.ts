@@ -56,6 +56,7 @@ import type {
   QuotationLineItem,
   QuotationStatus,
 } from "@/domain/quotation/model";
+import { LIFECYCLE_STATUSES } from "@/domain/quotation/model";
 import {
   Err,
   Ok,
@@ -196,12 +197,12 @@ function findByReference(reference: string): Quotation | undefined {
 /**
  * Whether a quotation is in a state the lifecycle actions apply to.
  *
- * The backend accepts `issued` and `reissued` — a draft has nothing to
- * approve, and a `superseded` quotation is history: reissue the version
- * that is current instead.
+ * The rule itself lives in the domain (`LIFECYCLE_STATUSES`) — the detail
+ * page reads it too, and the backend keeps a copy pinned by
+ * `backend/tests/test_quotation_enums.py`.
  */
 function isIssued(q: Quotation): boolean {
-  return q.status === "issued" || q.status === "reissued";
+  return LIFECYCLE_STATUSES.has(q.status);
 }
 
 /**
@@ -446,7 +447,11 @@ export const mockQuotationRepository: QuotationRepository = {
     }
     // The FIRST sign-off wins — a second click must not overwrite the
     // first approver's stamp with a later one. The backend does the same.
-    if (quotation.approvedBy) return Ok(quotation);
+    // The guard protects the APPROVAL stamp only: a REJECTED quotation's
+    // approval is stale (the rejection overrode it), so approving it must
+    // NOT be swallowed by the guard.
+    const wasRejected = quotation.status === "rejected";
+    if (quotation.approvedBy && !wasRejected) return Ok(quotation);
 
     const now = new Date().toISOString();
     const index = mockQuotations.indexOf(quotation);
@@ -455,6 +460,18 @@ export const mockQuotationRepository: QuotationRepository = {
       approvedBy: currentActor(),
       approvedAt: now,
       updatedAt: now,
+      // ONE STATE AT A TIME: the approval clears the rejection record and
+      // restores the lifecycle status. `reissuedFrom` is the immutable
+      // lineage marker — it is set when a reissue draft is issued and
+      // never cleared, so it is the same signal the backend uses.
+      ...(wasRejected
+        ? {
+            status: quotation.reissuedFrom ? "reissued" : "issued",
+            rejectedBy: undefined,
+            rejectedAt: undefined,
+            rejectionReason: undefined,
+          }
+        : {}),
     };
     if (index >= 0) mockQuotations[index] = approved;
     return Ok(approved);
@@ -480,9 +497,17 @@ export const mockQuotationRepository: QuotationRepository = {
     const index = mockQuotations.indexOf(quotation);
     const rejected: Quotation = {
       ...quotation,
+      // THE STATUS IS THE DISPLAYED STATE — the list badge reads it, so a
+      // rejected quotation must SAY it is rejected.
+      status: "rejected",
       rejectedBy: currentActor(),
       rejectedAt: now,
       rejectionReason: cleaned,
+      // ONE STATE AT A TIME: a rejection supersedes an earlier approval.
+      // Leaving both stamps on the row would render the approval banner
+      // and the rejection banner at the same time.
+      approvedBy: undefined,
+      approvedAt: undefined,
       updatedAt: now,
     };
     if (index >= 0) mockQuotations[index] = rejected;

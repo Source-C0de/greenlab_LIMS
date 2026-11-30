@@ -20,8 +20,12 @@
  *   draft → issued → expired | superseded
  *
  * `reissued` marks a quotation that was re-issued in place of a previous
- * version; `superseded` marks the version it replaced. No action produces
- * `reissued` yet.
+ * version; `superseded` marks the version it replaced.
+ *
+ * `rejected` marks a version the lab sent back. It is a MODIFIER on
+ * `issued`/`reissued` rather than a later stage — a rejected quotation is
+ * still the current version, so it can still be reissued, approved or
+ * re-rejected. Approving it restores the status it had before.
  *
  * ## DRAFTS ARE SERVER RECORDS
  *

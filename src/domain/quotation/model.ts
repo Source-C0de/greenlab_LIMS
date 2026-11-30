@@ -30,7 +30,8 @@ export type QuotationStatus =
   | "issued"
   | "expired"
   | "superseded"
-  | "reissued";
+  | "reissued"
+  | "rejected";
 
 /**
  * The bilingual label for each quotation status.
@@ -48,7 +49,32 @@ export const QUOTATION_STATUS_LABELS: Record<
   expired: { en: "Expired", ar: "منتهي" },
   superseded: { en: "Superseded", ar: "ملغى" },
   reissued: { en: "Reissued", ar: "أُعيد إصداره" },
+  rejected: { en: "Rejected", ar: "مرفوض" },
 };
+
+/**
+ * The statuses a quotation's LIFECYCLE actions apply to — the ones that
+ * may be approved, rejected or reissued.
+ *
+ * A DRAFT has nothing to sign off — it is not yet a document anybody
+ * holds. A SUPERSEDED quotation is history: it is the version the client
+ * already has, and its content is frozen forever.
+ *
+ * A REJECTED quotation is INCLUDED: it is still the current version, and
+ * sending a corrected one (reissue), overriding the rejection (approve)
+ * or recording a new one (reject again) are all still sensible.
+ *
+ * This is the ONE place the rule is written down — the mock repository's
+ * `isIssued` and the detail page's `canAct` both read it. The backend
+ * keeps its own copy as `_LIFECYCLE_STATUSES` in
+ * `app/domains/quotations/service.py`; the two are pinned by
+ * `backend/tests/test_quotation_enums.py`.
+ */
+export const LIFECYCLE_STATUSES: ReadonlySet<QuotationStatus> = new Set([
+  "issued",
+  "reissued",
+  "rejected",
+]);
 
 export interface QuotationLineItem {
   /** Local uid. */

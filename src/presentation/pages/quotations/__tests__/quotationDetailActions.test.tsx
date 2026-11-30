@@ -6,6 +6,8 @@
  * ── What is pinned ─────────────────────────────────────────────────────────
  *
  *   - an ISSUED quotation offers Reissue / Approve / Reject;
+ *   - a REJECTED one does too — a rejection is a modifier on the current
+ *     version, not a dead end;
  *   - a DRAFT does not (there is nothing to sign off, and nothing to
  *     reissue) and keeps Edit / Delete instead;
  *   - a SUPERSEDED quotation offers neither — it is history;
@@ -308,6 +310,18 @@ describe("the issued quotation's detail page", () => {
     // A reissued quotation is a CURRENT version — it may itself be
     // reissued again.
     await renderDetail(quotation({ status: "reissued" }));
+
+    expect(buttonWith("Reissue")).toBeTruthy();
+    expect(buttonWith("Approve")).toBeTruthy();
+    expect(buttonWith("Reject")).toBeTruthy();
+  });
+
+  it("offers the same three actions on a rejected quotation", async () => {
+    // A rejection is a MODIFIER on the current version, not a dead end —
+    // it may still be reissued, approved and re-rejected.
+    await renderDetail(
+      quotation({ status: "rejected", rejectedBy: "khaled.admin" }),
+    );
 
     expect(buttonWith("Reissue")).toBeTruthy();
     expect(buttonWith("Approve")).toBeTruthy();
