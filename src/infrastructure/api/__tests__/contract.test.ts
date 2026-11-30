@@ -56,6 +56,9 @@ import {
   updateQuotation,
   issueQuotation,
   deleteQuotation,
+  approveQuotation,
+  rejectQuotation,
+  reissueQuotation,
 } from "@/infrastructure/api/clients/quotationsApi";
 import {
   listSamples,
@@ -215,6 +218,12 @@ const QUOTATION_ROUTES = [
   "PATCH /api/v1/quotations/{quotation_id}",
   "POST /api/v1/quotations/{quotation_id}/issue",
   "DELETE /api/v1/quotations/{quotation_id}",
+  // The lifecycle actions on an ISSUED quotation: a sign-off, a
+  // rejection with a required reason, and a reissue that produces a new
+  // version.
+  "POST /api/v1/quotations/{quotation_id}/approve",
+  "POST /api/v1/quotations/{quotation_id}/reject",
+  "POST /api/v1/quotations/{quotation_id}/reissue",
 ] as const;
 
 /**
@@ -302,46 +311,42 @@ describe("frontend ↔ backend route contract", () => {
  * frontend suite permanently red for a reason the FRONTEND cannot fix, so
  * the routes the backend still lacks are RECORDED here instead of asserted.
  *
+ * That list is now EMPTY — the backend ships both domains. The check stays
+ * because the two sides must keep agreeing in BOTH directions: a route that
+ * disappears from the backend has to be recorded here, or the frontend
+ * would call a 404 it never planned for.
+ *
  * If the backend repo is not on this machine the check SKIPS — the frontend
  * suite must stay runnable on its own.
  */
 describe("the backend's real route table", () => {
-  const BACKEND_REPO = "F:/Project/lims_backend";
-  const BASELINE = `${BACKEND_REPO}/docs/openapi_baseline.json`;
+  /**
+   * The backend working copies this machine may have.
+   *
+   * The same GitHub project has been checked out at more than one path over
+   * time, and the copies are at different commits — so reading a STALE copy
+   * reports routes the backend actually dropped, and reports as MISSING
+   * routes the backend has had for months. The first copy whose baseline
+   * exists wins, and the list is ordered newest-first.
+   */
+  const BACKEND_REPOS = [
+    "F:/Project/Lims Project/backend",
+    "F:/Project/lims_backend",
+  ];
+  const BASELINE =
+    BACKEND_REPOS.map((repo) => `${repo}/docs/openapi_baseline.json`).find(
+      (path) => existsSync(path),
+    ) ?? `${BACKEND_REPOS[0]}/docs/openapi_baseline.json`;
 
   /**
    * Routes the frontend calls that the backend does not expose yet.
    *
-   * Empty once the backend ships the quotations and client-requests domains
-   * and the `/auth/me/menus` endpoint.
+   * EMPTY: the backend now ships the quotations and client-requests domains
+   * and the `/auth/me/menus` endpoint, so every route the frontend calls
+   * resolves. The list stays — a route that disappears from the backend
+   * must be recorded here, so the two sides agree in BOTH directions.
    */
-  const EXPECTED_MISSING_BACKEND_ROUTES = [
-    // The tenant-facing "resolved menu set" endpoint. The frontend calls it
-    // from `myMenusApi.ts`, but the backend has no such route — the call
-    // 404s and the sidebar falls back to the local mirror.
-    "GET /api/v1/auth/me/menus",
-    "GET /api/v1/quotations",
-    "POST /api/v1/quotations",
-    "GET /api/v1/quotations/{quotation_id}",
-    "PATCH /api/v1/quotations/{quotation_id}",
-    "POST /api/v1/quotations/{quotation_id}/issue",
-    "DELETE /api/v1/quotations/{quotation_id}",
-    "GET /api/v1/client-request-stages",
-    "GET /api/v1/client-requests",
-    "POST /api/v1/client-requests",
-    "GET /api/v1/client-requests/{work_order_id}",
-    "PATCH /api/v1/client-requests/{work_order_id}",
-    "POST /api/v1/client-requests/{work_order_id}/transitions",
-    "GET /api/v1/client-requests/{work_order_id}/history",
-    "GET /api/v1/client-requests/{work_order_id}/test-rows",
-    "POST /api/v1/client-requests/{work_order_id}/test-rows",
-    "PATCH /api/v1/client-requests/{work_order_id}/test-rows/{test_row_id}",
-    "DELETE /api/v1/client-requests/{work_order_id}/test-rows/{test_row_id}",
-    "GET /api/v1/client-requests/{work_order_id}/attachments",
-    "POST /api/v1/client-requests/{work_order_id}/attachments",
-    "GET /api/v1/client-requests/{work_order_id}/attachments/{attachment_id}/content",
-    "DELETE /api/v1/client-requests/{work_order_id}/attachments/{attachment_id}",
-  ];
+  const EXPECTED_MISSING_BACKEND_ROUTES: readonly string[] = [];
 
   /** The paths the backend actually exposes, or `null` if it is unavailable. */
   function backendPaths(): string[] | null {
@@ -878,6 +883,32 @@ describe("the quotations client targets real backend routes", () => {
     const url = await requestedUrl(() => deleteQuotation("QUO-2026-D0001"));
     expect(url).toBe("/api/v1/quotations/QUO-2026-D0001");
     expect(BACKEND_ROUTES).toContain("DELETE /api/v1/quotations/{quotation_id}");
+  });
+
+  it("approveQuotation hits POST /api/v1/quotations/{id}/approve", async () => {
+    const url = await requestedUrl(() => approveQuotation("QUO-2026-0001"));
+    expect(url).toBe("/api/v1/quotations/QUO-2026-0001/approve");
+    expect(BACKEND_ROUTES).toContain(
+      "POST /api/v1/quotations/{quotation_id}/approve",
+    );
+  });
+
+  it("rejectQuotation hits POST /api/v1/quotations/{id}/reject", async () => {
+    const url = await requestedUrl(() =>
+      rejectQuotation("QUO-2026-0001", "Prices too low"),
+    );
+    expect(url).toBe("/api/v1/quotations/QUO-2026-0001/reject");
+    expect(BACKEND_ROUTES).toContain(
+      "POST /api/v1/quotations/{quotation_id}/reject",
+    );
+  });
+
+  it("reissueQuotation hits POST /api/v1/quotations/{id}/reissue", async () => {
+    const url = await requestedUrl(() => reissueQuotation("QUO-2026-0001"));
+    expect(url).toBe("/api/v1/quotations/QUO-2026-0001/reissue");
+    expect(BACKEND_ROUTES).toContain(
+      "POST /api/v1/quotations/{quotation_id}/reissue",
+    );
   });
 
   it("addresses a quotation by its organised number, not by a uuid", async () => {

@@ -181,6 +181,22 @@ export interface Quotation {
   readonly createdBy: string;
   /** Id of the BDM responsible for approving it. */
   readonly approvedBy?: string;
+  /** When the sign-off happened. Absent until it is approved. */
+  readonly approvedAt?: string;
+  /** Who rejected it. Absent unless it was rejected. */
+  readonly rejectedBy?: string;
+  /** When it was rejected. Absent unless it was rejected. */
+  readonly rejectedAt?: string;
+  /** WHY it was rejected. Required whenever `rejectedBy` is set. */
+  readonly rejectionReason?: string;
+  /**
+   * The organised number of the quotation this one REISSUED.
+   *
+   * A reissue is a NEW quotation, not an edit of the old one: the original
+   * is preserved and flips to `superseded`, and this one carries a fresh
+   * number plus a link back to it.
+   */
+  readonly reissuedFrom?: string;
 }
 
 /**
@@ -195,4 +211,42 @@ export function quotationNumber(quotation: {
   draftNumber?: string;
 }): string {
   return quotation.id ?? quotation.draftNumber ?? "";
+}
+
+/**
+ * The bilingual label for a TE that already has a quotation.
+ *
+ * WHY A LABEL AND NOT A HIDE: the "New from TE" dialog lists approved
+ * Technical Evaluations. A TE that already produced a quotation must NOT
+ * vanish from that list — a row that silently disappears reads as lost
+ * work, and a lab may legitimately re-quote the same TE. So the dialog
+ * MARKS it instead of hiding it.
+ */
+export const ALREADY_QUOTED_LABELS: { en: string; ar: string } = {
+  en: "Quoted",
+  ar: "تم إنشاء عرض سعر",
+};
+
+/**
+ * The quotations already raised from one Technical Evaluation.
+ *
+ * Issued quotations come first: an issued quotation is the one that
+ * actually went to the client, while a draft is still work in progress.
+ * Within a group the newest comes first.
+ */
+export function quotationsForWorkOrder(
+  quotations: readonly Quotation[],
+  workOrderId: string,
+): Quotation[] {
+  return quotations
+    .filter((q) => q.workOrderId === workOrderId)
+    .sort((a, b) => {
+      const rank = (q: Quotation) => (q.status === "issued" ? 0 : 1);
+      if (rank(a) !== rank(b)) return rank(a) - rank(b);
+      if (a.updatedAt !== b.updatedAt) return a.updatedAt < b.updatedAt ? 1 : -1;
+      // Same timestamp — fall back to the number so the order is stable.
+      // `QUO-YYYY-NNNN` sorts above `QUO-YYYY-DNNNN` (N > D).
+      const num = (q: Quotation) => q.id ?? q.draftNumber ?? "";
+      return num(a) < num(b) ? 1 : -1;
+    });
 }

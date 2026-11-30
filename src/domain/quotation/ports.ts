@@ -58,4 +58,25 @@ export interface QuotationRepository {
   issue(id: string): Promise<Result<Quotation>>;
   /** Deletes a DRAFT. An issued quotation cannot be deleted. */
   remove(id: string): Promise<Result<void>>;
+  /**
+   * Records a sign-off on an ISSUED quotation. The document is unchanged.
+   *
+   * The actor comes from the token, never from the caller — a user cannot
+   * approve in somebody else's name.
+   */
+  approve(id: string): Promise<Result<Quotation>>;
+  /**
+   * Records a rejection on an ISSUED quotation. The reason is REQUIRED.
+   *
+   * A rejection with no reason tells the reader nothing, so the backend
+   * rejects a blank one with a 400.
+   */
+  reject(id: string, reason: string): Promise<Result<Quotation>>;
+  /**
+   * Issues a NEW version and supersedes the original.
+   *
+   * The original is preserved — only its status becomes `superseded`. The
+   * returned quotation is the NEW version, with its own number.
+   */
+  reissue(id: string): Promise<Result<Quotation>>;
 }

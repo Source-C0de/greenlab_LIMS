@@ -202,6 +202,15 @@ function makeRepository(
     async remove() {
       return { ok: true, value: undefined };
     },
+    async approve() {
+      return { ok: true, value: quotation() as never };
+    },
+    async reject() {
+      return { ok: true, value: quotation() as never };
+    },
+    async reissue() {
+      return { ok: true, value: quotation() as never };
+    },
   };
 
   return { repo, created, updated };

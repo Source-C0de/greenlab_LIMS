@@ -399,3 +399,168 @@ describe("client requirements", () => {
     ]);
   });
 });
+
+/** Create a quotation and issue it, so the lifecycle actions apply to it. */
+async function issuedQuotation(): Promise<Quotation> {
+  const created = await repo.create(input());
+  if (!created.ok) throw new Error("create failed");
+  const issued = await repo.issue(created.value.draftNumber!);
+  if (!issued.ok) throw new Error("issue failed");
+  return issued.value;
+}
+
+describe("approve", () => {
+  it("records the approver and the time on an issued quotation", async () => {
+    const issued = await issuedQuotation();
+
+    const result = await repo.approve(issued.id!);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.approvedBy).toBeTruthy();
+    expect(result.value.approvedAt).toBeTruthy();
+    // The DOCUMENT is untouched — the sign-off is a record on top of it.
+    expect(result.value.status).toBe("issued");
+    expect(result.value.total).toBe(issued.total);
+  });
+
+  it("keeps the FIRST approver when approved twice", async () => {
+    const issued = await issuedQuotation();
+
+    const first = await repo.approve(issued.id!);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+
+    const second = await repo.approve(issued.id!);
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.value.approvedBy).toBe(first.value.approvedBy);
+    expect(second.value.approvedAt).toBe(first.value.approvedAt);
+  });
+
+  it("refuses to approve a draft", async () => {
+    const created = await repo.create(input());
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    const result = await repo.approve(created.value.draftNumber!);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    // The backend answers 400, which the HTTP adapter maps to
+    // `validation_failed`. The mock must report the SAME code.
+    expect(result.error.code).toBe("validation_failed");
+  });
+});
+
+describe("reject", () => {
+  it("records the rejecter, the time and the reason", async () => {
+    const issued = await issuedQuotation();
+
+    const result = await repo.reject(issued.id!, "Prices too low");
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.rejectedBy).toBeTruthy();
+    expect(result.value.rejectedAt).toBeTruthy();
+    expect(result.value.rejectionReason).toBe("Prices too low");
+    // The document itself is unchanged.
+    expect(result.value.status).toBe("issued");
+  });
+
+  it("refuses a blank reason", async () => {
+    const issued = await issuedQuotation();
+
+    const result = await repo.reject(issued.id!, "   ");
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    // A rejection with no reason tells the reader nothing.
+    expect(result.error.code).toBe("validation_failed");
+  });
+
+  it("refuses to reject a draft", async () => {
+    const created = await repo.create(input());
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    const result = await repo.reject(created.value.draftNumber!, "nope");
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe("validation_failed");
+  });
+});
+
+describe("reissue", () => {
+  it("creates a NEW version and supersedes the original", async () => {
+    const issued = await issuedQuotation();
+
+    const result = await repo.reissue(issued.id!);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    // The new version has its OWN number and a link back to the original.
+    expect(result.value.id).not.toBe(issued.id);
+    expect(result.value.id).toMatch(/^QUO-\d{4}-\d{4}$/);
+    expect(result.value.status).toBe("reissued");
+    expect(result.value.reissuedFrom).toBe(issued.id);
+
+    // The original is PRESERVED and marked superseded.
+    const original = await repo.get(issued.id!);
+    expect(original.ok).toBe(true);
+    if (!original.ok) return;
+    expect(original.value.status).toBe("superseded");
+    expect(original.value.lineItems.length).toBe(issued.lineItems.length);
+  });
+
+  it("COPIES the line items rather than moving them", async () => {
+    // A shared child would move the original's lines to the new row — the
+    // original would print empty.
+    const issued = await issuedQuotation();
+
+    const result = await repo.reissue(issued.id!);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.lineItems.length).toBe(issued.lineItems.length);
+    // Distinct object identities — a copy, not an alias.
+    expect(result.value.lineItems[0]).not.toBe(issued.lineItems[0]);
+    expect(result.value.lineItems[0].id).toBe(issued.lineItems[0].id);
+
+    const original = await repo.get(issued.id!);
+    expect(original.ok).toBe(true);
+    if (!original.ok) return;
+    expect(original.value.lineItems.length).toBe(issued.lineItems.length);
+  });
+
+  it("refuses to reissue a superseded quotation", async () => {
+    const issued = await issuedQuotation();
+    const first = await repo.reissue(issued.id!);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+
+    const again = await repo.reissue(issued.id!);
+    expect(again.ok).toBe(false);
+    if (again.ok) return;
+    expect(again.error.code).toBe("validation_failed");
+  });
+
+  it("lets a reissued quotation be reissued again", async () => {
+    const issued = await issuedQuotation();
+    const first = await repo.reissue(issued.id!);
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+
+    const second = await repo.reissue(first.value.id!);
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(second.value.id).not.toBe(first.value.id);
+    expect(second.value.reissuedFrom).toBe(first.value.id);
+  });
+
+  it("refuses to reissue a draft", async () => {
+    const created = await repo.create(input());
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    const result = await repo.reissue(created.value.draftNumber!);
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe("validation_failed");
+  });
+});

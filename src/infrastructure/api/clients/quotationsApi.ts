@@ -119,6 +119,20 @@ export interface QuotationWire {
   /** `YYYY-MM-DD`. */
   valid_until: string | null;
   approved_by: string | null;
+  /** When the sign-off happened — null until it is approved. */
+  approved_at: string | null;
+  /** Who rejected it — null unless it was rejected. */
+  rejected_by: string | null;
+  /** When it was rejected — null unless it was rejected. */
+  rejected_at: string | null;
+  /** WHY it was rejected — required whenever `rejected_by` is set. */
+  rejection_reason: string | null;
+  /**
+   * The organised number of the quotation this one reissued.
+   *
+   * Null on a quotation that was never a reissue.
+   */
+  reissued_from: string | null;
   /** Username of the BDM who created the quotation. */
   created_by: string;
   created_at: string;
@@ -283,6 +297,49 @@ export function deleteQuotation(id: string): Promise<{ message: string }> {
   return fetchEnvelope<{ message: string }>(
     `/quotations/${encodeURIComponent(id)}`,
     { method: "DELETE" },
+  );
+}
+
+/**
+ * POST /quotations/{id}/approve — record a sign-off.
+ *
+ * NO BODY: the actor comes from the token, never from the client, so a
+ * caller cannot approve in somebody else's name. The document is
+ * unchanged — only the approval record is written.
+ */
+export function approveQuotation(id: string): Promise<QuotationWire> {
+  return fetchEnvelope<QuotationWire>(
+    `/quotations/${encodeURIComponent(id)}/approve`,
+    { method: "POST" },
+  );
+}
+
+/**
+ * POST /quotations/{id}/reject — record a rejection.
+ *
+ * The reason is REQUIRED — the backend rejects a blank one with a 400,
+ * because a rejection with no reason tells the reader nothing.
+ */
+export function rejectQuotation(
+  id: string,
+  reason: string,
+): Promise<QuotationWire> {
+  return fetchEnvelope<QuotationWire>(
+    `/quotations/${encodeURIComponent(id)}/reject`,
+    { method: "POST", body: { reason } },
+  );
+}
+
+/**
+ * POST /quotations/{id}/reissue — issue a NEW version.
+ *
+ * The original is preserved and flips to `superseded`; the response is the
+ * NEW version, with its own number and a link back to the one it replaced.
+ */
+export function reissueQuotation(id: string): Promise<QuotationWire> {
+  return fetchEnvelope<QuotationWire>(
+    `/quotations/${encodeURIComponent(id)}/reissue`,
+    { method: "POST" },
   );
 }
 

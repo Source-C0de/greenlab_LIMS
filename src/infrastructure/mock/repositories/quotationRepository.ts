@@ -63,6 +63,10 @@ import {
   localUid,
 } from "@/infrastructure/domain-support/quotation-utils";
 import { mockQuotations } from "@/infrastructure/mock/data/quotations";
+import {
+  currentMockRole,
+  mockUserFor,
+} from "@/infrastructure/mock/repositories/authSession";
 
 // ---------------------------------------------------------------------------
 // The store
@@ -179,6 +183,29 @@ function findByReference(reference: string): Quotation | undefined {
   return allQuotations().find(
     (q) => q.id === reference || q.draftNumber === reference,
   );
+}
+
+/**
+ * Whether a quotation is in a state the lifecycle actions apply to.
+ *
+ * The backend accepts `issued` and `reissued` — a draft has nothing to
+ * approve, and a `superseded` quotation is history: reissue the version
+ * that is current instead.
+ */
+function isIssued(q: Quotation): boolean {
+  return q.status === "issued" || q.status === "reissued";
+}
+
+/**
+ * The username of the acting user.
+ *
+ * The backend takes the actor from the token, never from the body, so a
+ * caller cannot approve in somebody else's name. The mock has no token,
+ * so it reads the ambient mock role — the same identity the mock session
+ * presents.
+ */
+function currentActor(): string {
+  return mockUserFor(currentMockRole()).username;
 }
 
 /** Recompute the money from the line items — the server is the source of truth. */
@@ -367,5 +394,100 @@ export const mockQuotationRepository: QuotationRepository = {
     }
     mockDrafts.splice(index, 1);
     return Ok(undefined);
+  },
+
+  async approve(id: string): Promise<Result<Quotation>> {
+    const quotation = findByReference(id);
+    if (!quotation) return Err(notFound(`Quotation ${id} not found`));
+    if (!isIssued(quotation)) {
+      // The backend answers 400 for "only an issued one can be approved".
+      return Err(
+        validationFailed("Only an issued quotation can be approved."),
+      );
+    }
+    // The FIRST sign-off wins — a second click must not overwrite the
+    // first approver's stamp with a later one. The backend does the same.
+    if (quotation.approvedBy) return Ok(quotation);
+
+    const now = new Date().toISOString();
+    const index = mockQuotations.indexOf(quotation);
+    const approved: Quotation = {
+      ...quotation,
+      approvedBy: currentActor(),
+      approvedAt: now,
+      updatedAt: now,
+    };
+    if (index >= 0) mockQuotations[index] = approved;
+    return Ok(approved);
+  },
+
+  async reject(id: string, reason: string): Promise<Result<Quotation>> {
+    const quotation = findByReference(id);
+    if (!quotation) return Err(notFound(`Quotation ${id} not found`));
+    if (!isIssued(quotation)) {
+      // The backend answers 400 for "only an issued one can be rejected".
+      return Err(
+        validationFailed("Only an issued quotation can be rejected."),
+      );
+    }
+    const cleaned = (reason ?? "").trim();
+    if (!cleaned) {
+      // The backend rejects a blank reason with a 400 — a rejection with
+      // no reason tells the reader nothing.
+      return Err(validationFailed("A rejection reason is required."));
+    }
+
+    const now = new Date().toISOString();
+    const index = mockQuotations.indexOf(quotation);
+    const rejected: Quotation = {
+      ...quotation,
+      rejectedBy: currentActor(),
+      rejectedAt: now,
+      rejectionReason: cleaned,
+      updatedAt: now,
+    };
+    if (index >= 0) mockQuotations[index] = rejected;
+    return Ok(rejected);
+  },
+
+  async reissue(id: string): Promise<Result<Quotation>> {
+    const original = findByReference(id);
+    if (!original) return Err(notFound(`Quotation ${id} not found`));
+    if (!isIssued(original)) {
+      // The backend answers 400 for "only an issued one can be reissued" —
+      // and a superseded quotation is no longer current, so reissue the
+      // version that is.
+      return Err(
+        validationFailed("Only an issued quotation can be reissued."),
+      );
+    }
+
+    // The COPY DEEP-COPIES the children: sharing the line items would
+    // move them to the new row and leave the original printing empty.
+    const now = new Date().toISOString();
+    const reissued: Quotation = {
+      ...original,
+      id: allocateIssuedNumber(),
+      draftNumber: undefined,
+      status: "reissued",
+      reissuedFrom: original.id,
+      lineItems: original.lineItems.map((item) => ({ ...item })),
+      clientSnapshot: { ...original.clientSnapshot },
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    // The original is PRESERVED — only its status becomes `superseded`,
+    // so the list shows which version is current.
+    const index = mockQuotations.indexOf(original);
+    if (index >= 0) {
+      mockQuotations[index] = {
+        ...original,
+        status: "superseded",
+        updatedAt: now,
+      };
+    }
+    mockQuotations.unshift(reissued);
+    return Ok(reissued);
   },
 };

@@ -37,7 +37,6 @@ import {
   Loader2,
   Pencil,
   Plus,
-  Printer,
   RotateCcw,
   Search,
   Trash2,
@@ -427,8 +426,6 @@ export default function TechnicalEvaluationDetail() {
     }
   };
 
-  const handlePrint = () => window.print();
-
   return (
     <div className="space-y-4 p-4 md:p-6">
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-3 print:hidden">
@@ -447,10 +444,6 @@ export default function TechnicalEvaluationDetail() {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" onClick={handlePrint}>
-            <Printer className="h-4 w-4 me-1" />
-            {isRtl ? "طباعة" : "Print"}
-          </Button>
           {canEditRows && (
             <>
               <Button

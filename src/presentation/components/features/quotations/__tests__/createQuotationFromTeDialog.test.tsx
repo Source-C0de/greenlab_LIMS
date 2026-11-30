@@ -32,6 +32,7 @@ import { AppProvider } from "@/presentation/providers/AppContext";
 import { container } from "@/infrastructure/di/container";
 import { Ok } from "@/domain/shared/result";
 import type { WorkOrder, WorkOrderTestRow } from "@/domain/workOrder/model";
+import type { Quotation } from "@/domain/quotation/model";
 
 /** A listed TE — no `test_rows`, exactly like the backend's `WorkOrderOut`. */
 function listedWorkOrder(): WorkOrder {
@@ -77,9 +78,11 @@ function testRow(id: string, testRequired: string): WorkOrderTestRow {
 
 describe("CreateQuotationFromTeDialog — the TE's tests come from the test-rows route", () => {
   let originalWorkOrders: typeof container.workOrders;
+  let originalQuotations: typeof container.quotations;
 
   beforeEach(() => {
     originalWorkOrders = container.workOrders;
+    originalQuotations = container.quotations;
     (container as { workOrders: typeof container.workOrders }).workOrders = {
       ...originalWorkOrders,
       // The list carries NO tests — the API-mode shape.
@@ -98,11 +101,19 @@ describe("CreateQuotationFromTeDialog — the TE's tests come from the test-rows
           testRow("R-3", "   "),
         ]),
     };
+    // The dialog loads the quotations in parallel with the TE list, to mark
+    // the TEs that already have one.
+    (container as { quotations: typeof container.quotations }).quotations = {
+      ...originalQuotations,
+      list: async () => Ok({ items: [], total: 0, limit: 200, offset: 0 }),
+    };
   });
 
   afterEach(() => {
     (container as { workOrders: typeof container.workOrders }).workOrders =
       originalWorkOrders;
+    (container as { quotations: typeof container.quotations }).quotations =
+      originalQuotations;
     cleanup();
   });
 
@@ -150,6 +161,131 @@ describe("CreateQuotationFromTeDialog — the TE's tests come from the test-rows
       const confirm = screen.getByText("Confirm & Create").closest("button");
       expect(confirm).not.toBeNull();
       expect(confirm?.hasAttribute("disabled")).toBe(false);
+    });
+  });
+});
+
+/**
+ * Regression test for the "New from TE" dialog DROPPING a TE that already
+ * has a quotation.
+ *
+ * ── What is being pinned ─────────────────────────────────────────────────
+ *
+ * A TE that produced a quotation used to disappear from the "New from TE"
+ * list. Issuing a quotation does NOT change the TE's stage (the backend's
+ * `issue_quotation` never touches the work order), so the `te_approved`
+ * filter still returns the row — the TE was vanishing because the dialog
+ * had no notion of "already quoted" at all.
+ *
+ * The house rule (see `CSR_VISIBLE_WORK_ORDER_STAGES` in
+ * `domain/workOrder/model.ts`): a row that silently disappears reads as
+ * lost work. So the TE must STAY LISTED and be MARKED with a "Quoted"
+ * badge — and the badge must not block picking it, because a lab may
+ * legitimately re-quote the same TE.
+ */
+describe("CreateQuotationFromTeDialog — an already-quoted TE stays listed and is marked", () => {
+  let originalWorkOrders: typeof container.workOrders;
+  let originalQuotations: typeof container.quotations;
+
+  function quotationFor(workOrderId: string, id: string): Quotation {
+    return {
+      id,
+      draftId: "uid-1",
+      clientId: "C001",
+      clientSnapshot: { nameEn: "Probe Client" },
+      workOrderId,
+      lineItems: [],
+      subtotal: 0,
+      discountType: "percent",
+      discountValue: 0,
+      discountAmount: 0,
+      vatRate: 0.15,
+      vatAmount: 0,
+      total: 0,
+      status: "issued",
+      issueDate: "2026-01-01",
+      validUntil: "2026-02-01",
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      createdBy: "probe",
+    };
+  }
+
+  beforeEach(() => {
+    originalWorkOrders = container.workOrders;
+    originalQuotations = container.quotations;
+    (container as { workOrders: typeof container.workOrders }).workOrders = {
+      ...originalWorkOrders,
+      list: async () =>
+        Ok({
+          items: [listedWorkOrder()],
+          total: 1,
+          limit: 200,
+          offset: 0,
+        }),
+      listTestRows: async () => Ok([testRow("R-1", "Moisture")]),
+    };
+    (container as { quotations: typeof container.quotations }).quotations = {
+      ...originalQuotations,
+      list: async () =>
+        Ok({
+          items: [quotationFor("WO-TEST-1", "QUO-2026-0001")],
+          total: 1,
+          limit: 200,
+          offset: 0,
+        }),
+    };
+  });
+
+  afterEach(() => {
+    (container as { workOrders: typeof container.workOrders }).workOrders =
+      originalWorkOrders;
+    (container as { quotations: typeof container.quotations }).quotations =
+      originalQuotations;
+    cleanup();
+  });
+
+  function renderDialog() {
+    return render(
+      <AppProvider>
+        <CreateQuotationFromTeDialog
+          isOpen
+          onClose={() => {}}
+          onPick={() => {}}
+        />
+      </AppProvider>,
+    );
+  }
+
+  it("still lists the TE and marks it as quoted", async () => {
+    renderDialog();
+
+    // The TE is still there — the old failure mode was that it vanished.
+    expect(await screen.findByText("WO-TEST-1")).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.getByText("Quoted")).toBeTruthy();
+    });
+  });
+
+  it("names the existing quotation in the badge tooltip", async () => {
+    renderDialog();
+
+    await waitFor(() => {
+      expect(screen.getByText("Quoted")).toBeTruthy();
+    });
+    expect(screen.getByText("Quoted").getAttribute("title")).toBe(
+      "QUO-2026-0001",
+    );
+  });
+
+  it("does not block picking an already-quoted TE", async () => {
+    renderDialog();
+
+    fireEvent.click(await screen.findByText("WO-TEST-1"));
+
+    // The row still opens the test-preview step.
+    await waitFor(() => {
+      expect(screen.getByText("Tests to add (1)")).toBeTruthy();
     });
   });
 });

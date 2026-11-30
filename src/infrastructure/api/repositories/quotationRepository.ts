@@ -41,11 +41,14 @@ import type { Page } from "@/domain/shared/pagination";
 import { ApiError } from "@/infrastructure/api/api";
 import { extractValidationIssues, getApiErrorCode } from "@/infrastructure/api/response";
 import {
+  approveQuotation,
   createQuotationDraft,
   deleteQuotation,
   getQuotation,
   issueQuotation,
   listQuotations,
+  reissueQuotation,
+  rejectQuotation,
   updateQuotation,
   type QuotationClientSnapshotCreateWire,
   type QuotationLineItemCreateWire,
@@ -206,6 +209,13 @@ function mapQuotation(wire: QuotationWire): Quotation {
     updatedAt: wire.updated_at,
     createdBy: wire.created_by,
     ...(wire.approved_by ? { approvedBy: wire.approved_by } : {}),
+    ...(wire.approved_at ? { approvedAt: wire.approved_at } : {}),
+    ...(wire.rejected_by ? { rejectedBy: wire.rejected_by } : {}),
+    ...(wire.rejected_at ? { rejectedAt: wire.rejected_at } : {}),
+    ...(wire.rejection_reason
+      ? { rejectionReason: wire.rejection_reason }
+      : {}),
+    ...(wire.reissued_from ? { reissuedFrom: wire.reissued_from } : {}),
   };
 }
 
@@ -387,6 +397,30 @@ export const httpQuotationRepository: QuotationRepository = {
     try {
       await deleteQuotation(id);
       return Ok(undefined);
+    } catch (err) {
+      return Err(toRepositoryError(err));
+    }
+  },
+
+  async approve(id: string): Promise<Result<Quotation>> {
+    try {
+      return Ok(mapQuotation(await approveQuotation(id)));
+    } catch (err) {
+      return Err(toRepositoryError(err));
+    }
+  },
+
+  async reject(id: string, reason: string): Promise<Result<Quotation>> {
+    try {
+      return Ok(mapQuotation(await rejectQuotation(id, reason)));
+    } catch (err) {
+      return Err(toRepositoryError(err));
+    }
+  },
+
+  async reissue(id: string): Promise<Result<Quotation>> {
+    try {
+      return Ok(mapQuotation(await reissueQuotation(id)));
     } catch (err) {
       return Err(toRepositoryError(err));
     }

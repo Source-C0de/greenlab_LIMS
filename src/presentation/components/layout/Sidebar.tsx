@@ -320,7 +320,7 @@ export function Sidebar({ isOpen }: SidebarProps) {
           { href: "/samples", labelEn: "Samples List", labelAr: "قائمة العينات", key: "samples" },
           { href: "/samples/receiving", labelEn: "Sample Receiving", labelAr: "استلام العينات", key: "samples_receiving" },
         ] },
-      { href: "/samples/receiving", labelEn: "Sample Receiving", labelAr: "استلام العينات", icon: FlaskConical, roles: ["receptionist"], key: "samples_receiving" },
+      // { href: "/samples/receiving", labelEn: "Sample Receiving", labelAr: "استلام العينات", icon: FlaskConical, roles: ["receptionist"], key: "samples_receiving" },
       { href: "/workflow", labelEn: "Workflow", labelAr: "سير العمل", icon: FolderKanban, roles: ["admin", "lab_manager", "analyst"], key: "workflow" },
       { href: "/quotations", labelEn: "Quotations", labelAr: "عروض الأسعار", icon: FileText, roles: ["admin", "lab_manager"], key: "quotations" },
       { href: "/client-requests", labelEn: "Client Requests", labelAr: "طلبات العملاء", icon: ClipboardList, roles: ["admin", "lab_manager", "receptionist"], key: "client_requests" },

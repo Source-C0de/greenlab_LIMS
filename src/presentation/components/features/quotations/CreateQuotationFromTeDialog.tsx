@@ -29,10 +29,16 @@ import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { ScrollArea } from "@/shared/ui/scroll-area";
 import { StatusBadge } from "@/presentation/components/shared/StatusBadge";
+import { Badge } from "@/shared/ui/badge";
 import { TeTestRowsList } from "@/presentation/components/features/work-orders/TeTestRowsList";
 import { useTeTestRows } from "@/presentation/hooks/work-orders/useTeTestRows";
 import { container } from "@/infrastructure/di/container";
 import type { WorkOrder } from "@/domain/workOrder/model";
+import type { Quotation } from "@/domain/quotation/model";
+import {
+  ALREADY_QUOTED_LABELS,
+  quotationsForWorkOrder,
+} from "@/domain/quotation/model";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import { SAR, lookupSpecPrice } from "@/infrastructure/domain-support/quotation-utils";
 import { useSpecifications } from "@/presentation/hooks/specifications/useSpecifications";
@@ -72,6 +78,11 @@ export function CreateQuotationFromTeDialog({
   // mock mode and API mode.
   const [approved, setApproved] = useState<readonly WorkOrder[]>([]);
 
+  // The quotations already raised from these TEs. Loaded in PARALLEL with
+  // the TE list so a TE that was already quoted can be MARKED rather than
+  // hidden — a row that silently disappears reads as lost work.
+  const [quotations, setQuotations] = useState<readonly Quotation[]>([]);
+
   // The selected TE's test rows, fetched on demand — the list row carries
   // no `test_rows` at all.
   const teRows = useTeTestRows();
@@ -83,13 +94,19 @@ export function CreateQuotationFromTeDialog({
   const { specs: specifications } = useSpecifications();
 
   const reload = useCallback(async (): Promise<void> => {
-    const result = await container.workOrders.list({
-      stage: "te_approved",
-      limit: 200,
-      offset: 0,
-    });
-    if (result.ok) {
-      setApproved(result.value.items);
+    const [teResult, quoResult] = await Promise.all([
+      container.workOrders.list({
+        stage: "te_approved",
+        limit: 200,
+        offset: 0,
+      }),
+      container.quotations.list({ limit: 200, offset: 0 }),
+    ]);
+    if (teResult.ok) {
+      setApproved(teResult.value.items);
+    }
+    if (quoResult.ok) {
+      setQuotations(quoResult.value.items);
     }
   }, []);
 
@@ -111,6 +128,17 @@ export function CreateQuotationFromTeDialog({
 
   // Only approved TEs are pickable.
   const approvedTes = approved;
+
+  // The quotations already raised from each TE, indexed by the TE id. The
+  // dialog MARKS a TE that already has quotations — it never hides it.
+  const quotationsByTe = useMemo(() => {
+    const index = new Map<string, Quotation[]>();
+    for (const wo of approvedTes) {
+      const found = quotationsForWorkOrder(quotations, wo.id);
+      if (found.length > 0) index.set(wo.id, found);
+    }
+    return index;
+  }, [approvedTes, quotations]);
 
   const filteredTes = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -196,6 +224,12 @@ export function CreateQuotationFromTeDialog({
               />
             </div>
 
+            <p className="text-xs text-muted-foreground">
+              {isRtl
+                ? "تظهر شارة «تم إنشاء عرض سعر» للتقييمات التي لها عرض سعر سابق."
+                : 'A "Quoted" badge marks TEs that already have a quotation.'}
+            </p>
+
             <ScrollArea className="flex-1 min-h-[240px] border rounded-md">
               <div className="p-2 space-y-1">
                 {filteredTes.length === 0 ? (
@@ -218,7 +252,25 @@ export function CreateQuotationFromTeDialog({
                         <span className="font-mono font-medium text-primary">
                           {wo.id}
                         </span>
-                        <StatusBadge status={wo.stage} />
+                        <div className="flex items-center gap-1">
+                          {/* A TE that already produced a quotation is MARKED,
+                              not hidden — it stays pickable, because a lab may
+                              legitimately re-quote the same TE. */}
+                          {quotationsByTe.get(wo.id)?.length ? (
+                            <Badge
+                              variant="secondary"
+                              title={quotationsByTe
+                                .get(wo.id)
+                                ?.map((q) => q.id ?? q.draftNumber ?? "—")
+                                .join(", ")}
+                            >
+                              {isRtl
+                                ? ALREADY_QUOTED_LABELS.ar
+                                : ALREADY_QUOTED_LABELS.en}
+                            </Badge>
+                          ) : null}
+                          <StatusBadge status={wo.stage} />
+                        </div>
                       </div>
                       <div className="mt-1 text-sm">
                         <span className="font-medium">{wo.clientName}</span>

@@ -91,8 +91,12 @@ function seededUserFor(role: Role): SaaSUser | undefined {
  * meant to name a REAL person in the user directory. A synthetic
  * `Mock receptionist` / `MOCK-receptionist` has no directory row, so it can
  * never be matched against a real user — the stamp would name nobody.
+ *
+ * EXPORTED so a mock repository that must STAMP AN ACTOR — the quotation
+ * approve/reject actions record who signed off — can name the same user
+ * the session presents, instead of inventing a second identity mapping.
  */
-function mockUserFor(role: Role): AuthUser {
+export function mockUserFor(role: Role): AuthUser {
   const now = new Date().toISOString();
   const seeded = seededUserFor(role);
 
