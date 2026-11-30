@@ -29,8 +29,25 @@ export interface AuthUser {
   /** Display name. Arabic display name is optional — many records omit it. */
   readonly fullName: string;
   readonly fullNameAr?: string | null;
+  /**
+   * Free-text job designation — the same value is shown in EN and AR.
+   *
+   * Deliberately NOT a bilingual pair: it is a job title, not a name, and
+   * the backend stores one column (`users.position_title`).
+   */
+  readonly positionTitle?: string | null;
   readonly role: Role;
   readonly isActive: boolean;
+  /**
+   * The account's lifecycle status — `active` | `trial` | `suspended` |
+   * `disabled`.
+   *
+   * The backend stores it on `users.status` and exposes it on the
+   * self-service profile (`ProfileOut`). It is distinct from `isActive`:
+   * `isActive` is the boolean gate the auth dependency enforces, while
+   * `status` also carries `trial`, which is a legitimate active state.
+   */
+  readonly status?: UserStatus | null;
   /** Set for `client`-role accounts; links to `domain/client`. */
   readonly clientId?: string | null;
   readonly lastLoginAt?: string | null;

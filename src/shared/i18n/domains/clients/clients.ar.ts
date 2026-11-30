@@ -32,6 +32,14 @@ export const clientsLabelsAr: ClientsLabels = {
   createClient: "إضافة العميل",
   createdSuccessfully: "تم إضافة العميل بنجاح",
 
+  // --- the "edit client" dialog ---
+  // Opened from the "Edit Profile" button in the manage sheet.
+  editTitle: "تعديل العميل",
+  editDescription: "تحديث معلومات هذا العميل.",
+  saving: "جارٍ الحفظ...",
+  saveChanges: "حفظ التغييرات",
+  updatedSuccessfully: "تم تحديث العميل بنجاح",
+
   // --- the clients table ---
   columnName: "اسم العميل",
   columnContact: "التواصل",

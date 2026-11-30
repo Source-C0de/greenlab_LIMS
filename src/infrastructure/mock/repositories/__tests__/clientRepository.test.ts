@@ -126,3 +126,63 @@ describe("mock create — the store", () => {
     ).toBe(false);
   });
 });
+
+describe("mock update — the contact block", () => {
+  it("applies the patched fields", async () => {
+    const result = await repo.update("C001", {
+      name: "Al-Marai Renewables",
+      city: "Jeddah",
+      building: "Exit 9",
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.value.nameEn).toBe("Al-Marai Renewables");
+    expect(result.value.city).toBe("Jeddah");
+    expect(result.value.building).toBe("Exit 9");
+  });
+
+  it("LEAVES ALONE a field the patch does not mention", async () => {
+    const before = await repo.get("C001");
+    expect(before.ok).toBe(true);
+    if (!before.ok) return;
+
+    const result = await repo.update("C001", { city: "Jeddah" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    // The same `exclude_unset` semantics the backend's PATCH applies.
+    expect(result.value.vatNo).toBe(before.value.vatNo);
+    expect(result.value.email).toBe(before.value.email);
+    expect(result.value.contactPerson).toBe(before.value.contactPerson);
+    expect(result.value.area).toBe(before.value.area);
+    expect(result.value.postalCode).toBe(before.value.postalCode);
+    expect(result.value.country).toBe(before.value.country);
+  });
+
+  it("clears a field the patch empties", async () => {
+    const result = await repo.update("C001", { building: "" });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    // An explicit empty string IS a change — the value is cleared, not
+    // left as it was.
+    expect(result.value.building).toBeUndefined();
+  });
+
+  it("reports not_found for a client that does not exist", async () => {
+    const result = await repo.update("C999", { city: "Jeddah" });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe("not_found");
+  });
+
+  it("persists the change into the list", async () => {
+    await repo.update("C002", { city: "Jeddah" });
+
+    const after = await repo.get("C002");
+    expect(after.ok).toBe(true);
+    if (!after.ok) return;
+    expect(after.value.city).toBe("Jeddah");
+  });
+});

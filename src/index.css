@@ -55,6 +55,8 @@
   --color-sidebar-accent: hsl(var(--sidebar-accent));
   --color-sidebar-accent-foreground: hsl(var(--sidebar-accent-foreground));
   --color-sidebar-accent-border: var(--sidebar-accent-border);
+  --color-sidebar-active: hsl(var(--sidebar-active));
+  --color-sidebar-active-foreground: hsl(var(--sidebar-active-foreground));
   --color-sidebar-ring: hsl(var(--sidebar-ring));
 
   --font-sans: var(--app-font-sans);
@@ -96,6 +98,10 @@
   --sidebar-accent: 160 20% 92%;
   --sidebar-accent-foreground: 160 5% 10%;
   --sidebar-ring: 204 100% 36%;
+
+  /* The active nav row — a solid pill, not a tint. */
+  --sidebar-active: 160 5% 10%;
+  --sidebar-active-foreground: 0 0% 100%;
 
   --popover: 0 0% 100%;
   --popover-foreground: 160 5% 10%;
@@ -183,6 +189,11 @@
   --sidebar-accent: 160 10% 12%;
   --sidebar-accent-foreground: 0 0% 98%;
   --sidebar-ring: 204 100% 40%;
+
+  /* The active nav row. A near-black pill would be invisible on the
+     near-black dark sidebar, so the pill takes the brand blue here. */
+  --sidebar-active: 204 100% 40%;
+  --sidebar-active-foreground: 0 0% 100%;
 
   --popover: 160 10% 6%;
   --popover-foreground: 0 0% 98%;

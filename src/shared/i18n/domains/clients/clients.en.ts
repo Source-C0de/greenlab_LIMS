@@ -46,6 +46,15 @@ export const clientsLabels = {
   createClient: "Create Client",
   createdSuccessfully: "Client added successfully",
 
+  // --- the "edit client" dialog ---
+  // Opened from the "Edit Profile" button in the manage sheet. Same fields
+  // as the add dialog, so the same canonical contact-block labels apply.
+  editTitle: "Edit Client",
+  editDescription: "Update this client's information.",
+  saving: "Saving...",
+  saveChanges: "Save Changes",
+  updatedSuccessfully: "Client updated successfully",
+
   // --- the clients table ---
   columnName: "Client Name",
   columnContact: "Contact",

@@ -188,10 +188,10 @@ function SidebarRow({
     <Link
       href={href}
       className={`
-        flex items-center ${padding} py-2.5 text-sm font-medium rounded-md transition-colors
+        flex items-center ${padding} py-2.5 text-[15px] font-normal rounded-md transition-colors
         ${isActive
-          ? 'bg-sidebar-accent text-sidebar-accent-foreground'
-          : 'text-sidebar-foreground hover:bg-sidebar-accent/50 hover:text-sidebar-accent-foreground'
+          ? 'bg-sidebar-active text-sidebar-active-foreground'
+          : 'text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground'
         }
       `}
     >
@@ -201,7 +201,7 @@ function SidebarRow({
         mirrors automatically. A `ml-3`/`mr-3` ternary would be a second
         source of truth that can disagree with `dir="rtl"`.
       */}
-      <Icon className={`h-5 w-5 me-3 ${isActive ? 'text-primary' : 'text-muted-foreground'}`} />
+      <Icon className={`h-5 w-5 me-3 ${isActive ? 'text-sidebar-active-foreground' : 'text-muted-foreground'}`} />
       {isRtl ? labelAr : labelEn}
     </Link>
   );

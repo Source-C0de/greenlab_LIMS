@@ -6,7 +6,7 @@
  * (see `@/lib/queries`).
  */
 
-import { getToken, tokenFamilyOf, type TokenFamily } from "@/infrastructure/api/auth";
+import { getToken, tokenFamilyOf, type TokenFamily } from "@/infrastructure/api/tokenStorage";
 import {
   readBodyRequestId,
   unwrapData,

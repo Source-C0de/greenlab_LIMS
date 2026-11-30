@@ -16,6 +16,15 @@ import { apiFetch, isApiEnabled, ApiError } from "@/infrastructure/api/api";
 import { unwrapData, type SuccessEnvelope } from "@/infrastructure/api/response";
 import type { TokenFamily } from "@/infrastructure/api/auth";
 import {
+  me as apiGetMe,
+  updateMe as apiUpdateMe,
+} from "@/infrastructure/api/auth";
+import {
+  normaliseUser,
+  type RawAuthUser,
+} from "@/infrastructure/api/repositories/authUserNormaliser";
+import type { AuthUser as DomainAuthUser } from "@/domain/identity/model";
+import {
   type ListFilters,
   type TestParameter,
   type TestParameterCreate,
@@ -136,6 +145,83 @@ export function useMyMenus(): UseQueryResult<EffectiveMenus> {
     },
     refetchOnWindowFocus: true,
     staleTime: 60_000,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// My profile — the signed-in user's own record
+// ---------------------------------------------------------------------------
+
+/**
+ * Query keys for the current user's own profile.
+ *
+ * The family is `["api", "auth", "me"]` so it is invalidated as a group
+ * whenever the signed-in user changes (`AuthContext.tsx` removes the whole
+ * `["api", "auth", …]` family on every session change) — the next user must
+ * never see the previous user's profile.
+ */
+const myProfileKeys = {
+  all: ["api", "auth", "me"] as const,
+};
+
+/**
+ * GET /auth/me — the signed-in user's own record.
+ *
+ * This is the SELF-SERVICE view (`ProfileOut` on the backend), not the
+ * narrow `UserOut` the login payload carries: it carries the username,
+ * the Arabic name, the position title, the status and the last-login
+ * time — the fields the Profile screen renders.
+ *
+ * The wire shape is normalised to the domain `AuthUser` by the SAME
+ * mapper the session adapter uses, so the Profile screen and the header
+ * agree on what a user is.
+ *
+ * `retry: false` on a 401: an unauthenticated request is not a transient
+ * failure, and retrying it just delays the redirect to the login screen.
+ */
+export function useProfile(): UseQueryResult<DomainAuthUser> {
+  return useQuery<DomainAuthUser>({
+    queryKey: myProfileKeys.all,
+    queryFn: () =>
+      apiGetMe().then((raw) => normaliseUser(raw as RawAuthUser)),
+    enabled: isApiEnabled(),
+    retry: (failureCount, error) => {
+      if (error instanceof ApiError && error.status === 401) return false;
+      return failureCount < 1;
+    },
+    refetchOnWindowFocus: true,
+    staleTime: 30_000,
+  });
+}
+
+/**
+ * PATCH /auth/me — update the signed-in user's own record.
+ *
+ * SELF-SERVICE fields only (`full_name`, `full_name_ar`,
+ * `position_title`). `email` and `username` are not editable here — they
+ * are the login identity and a unique key respectively, and belong to an
+ * administrator.
+ *
+ * On success the profile query is invalidated so the form reflects the
+ * server's version (the server is the authority on what was actually
+ * stored — the client only guessed).
+ */
+export function useUpdateProfile(): UseMutationResult<
+  DomainAuthUser,
+  unknown,
+  {
+    full_name?: string;
+    full_name_ar?: string | null;
+    position_title?: string | null;
+  }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body) => apiUpdateMe(body).then((raw) => normaliseUser(raw as RawAuthUser)),
+    onSuccess: (user) => {
+      qc.setQueryData(myProfileKeys.all, user);
+      qc.invalidateQueries({ queryKey: myProfileKeys.all });
+    },
   });
 }
 

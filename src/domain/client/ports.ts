@@ -35,8 +35,31 @@ export interface ClientDraft {
   readonly country?: string;
 }
 
+/**
+ * A partial update to a client.
+ *
+ * EVERY field is optional, and a field that is ABSENT means "leave it alone"
+ * — not "clear it". That distinction is the whole point of a PATCH, and the
+ * backend enforces it with `exclude_unset=True`: a key the caller did not
+ * send is never written. So an adapter must omit an unsupplied key from the
+ * request body rather than sending `null` or `""` for it.
+ *
+ * `name` is optional here for the same reason it is in `ClientDraft` — a
+ * PATCH need not rename the client.
+ */
+export type ClientPatch = Partial<Omit<ClientDraft, "name">> & {
+  readonly name?: string;
+};
+
 export interface ClientRepository {
   list(query?: ClientQuery): Promise<Result<Page<Client>>>;
   get(id: string): Promise<Result<Client>>;
   create(draft: ClientDraft): Promise<Result<Client>>;
+  /**
+   * Apply a partial update.
+   *
+   * Fields the patch does not mention are left untouched. A client that does
+   * not exist is `not_found`, not an exception.
+   */
+  update(id: string, patch: ClientPatch): Promise<Result<Client>>;
 }

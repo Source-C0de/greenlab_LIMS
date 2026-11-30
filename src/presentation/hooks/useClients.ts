@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { container } from "@/infrastructure/di/container";
-import type { ClientDraft } from "@/domain/client/ports";
+import type { ClientDraft, ClientPatch } from "@/domain/client/ports";
 import type { Client } from "@/domain/client/model";
 import type { Result } from "@/domain/shared/result";
 
@@ -20,6 +20,7 @@ export function useClients(limit = 200): {
   isLoading: boolean;
   refresh: () => void;
   createClient: (draft: ClientDraft) => Promise<Result<Client>>;
+  updateClient: (id: string, patch: ClientPatch) => Promise<Result<Client>>;
 } {
   const [clients, setClients] = useState<readonly Client[]>([]);
   const [isLoading, setIsLoading] = useState(true);
@@ -49,5 +50,14 @@ export function useClients(limit = 200): {
     return result;
   }, [refresh]);
 
-  return { clients, isLoading, refresh, createClient };
+  const updateClient = useCallback(
+    async (id: string, patch: ClientPatch) => {
+      const result = await container.clients.update(id, patch);
+      if (result.ok) refresh();
+      return result;
+    },
+    [refresh],
+  );
+
+  return { clients, isLoading, refresh, createClient, updateClient };
 }

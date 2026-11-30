@@ -9,10 +9,10 @@
  * looked nothing like the main-menu row:
  *
  *   - no icon at all (`NavChild` had no `icon` field)
- *   - `text-xs` instead of `text-sm`
+ *   - `text-xs` instead of the row's own type size
  *   - `px-3 py-2` instead of `px-3 py-2.5`
  *   - `bg-primary/10 text-primary` instead of
- *     `bg-sidebar-accent text-sidebar-accent-foreground`
+ *     `bg-sidebar-active text-sidebar-active-foreground`
  *   - `text-muted-foreground` instead of `text-sidebar-foreground` at rest
  *
  * The active test was `location === child.href` — EXACT only. So on a
@@ -182,12 +182,12 @@ function tokens(el: Element): string[] {
  * Is this row in the ACTIVE state?
  *
  * TOKEN-EXACT on purpose: the idle hover class is
- * `hover:bg-sidebar-accent/50`, whose token is NOT `bg-sidebar-accent`.
- * A naive `className.includes("bg-sidebar-accent")` would match idle rows
+ * `hover:bg-sidebar-accent`, whose token is NOT `bg-sidebar-active`.
+ * A naive `className.includes("bg-sidebar-active")` would match idle rows
  * too and make every active assertion vacuous.
  */
 function isActive(el: Element): boolean {
-  return tokens(el).includes("bg-sidebar-accent");
+  return tokens(el).includes("bg-sidebar-active");
 }
 
 /** Every nav link that carries the active highlight. */
@@ -237,9 +237,9 @@ describe("Sidebar — sub-menu format and active highlight", () => {
     const childTokens = tokens(linkByLabel("Samples List"));
     const parentTokens = tokens(linkByLabel("Samples"));
 
-    expect(childTokens).toContain("text-sm");
+    expect(childTokens).toContain("text-[15px]");
     expect(childTokens).not.toContain("text-xs");
-    expect(parentTokens).toContain("text-sm");
+    expect(parentTokens).toContain("text-[15px]");
   });
 
   it("uses the same ACTIVE palette on the child as on the parent", async () => {
@@ -250,8 +250,8 @@ describe("Sidebar — sub-menu format and active highlight", () => {
 
     // The child owns the highlight here (longest match), so it must carry
     // the SAME palette the parent row uses.
-    expect(childTokens).toContain("bg-sidebar-accent");
-    expect(childTokens).toContain("text-sidebar-accent-foreground");
+    expect(childTokens).toContain("bg-sidebar-active");
+    expect(childTokens).toContain("text-sidebar-active-foreground");
 
     // The OLD sub-menu palette must be gone.
     expect(childTokens).not.toContain("bg-primary/10");
@@ -259,15 +259,15 @@ describe("Sidebar — sub-menu format and active highlight", () => {
 
     // The parent is NOT highlighted (the child owns the route) — but when
     // the parent IS the owner it uses the very same tokens.
-    expect(parentTokens).not.toContain("bg-sidebar-accent");
+    expect(parentTokens).not.toContain("bg-sidebar-active");
   });
 
   it("uses the same ACTIVE palette on the parent row", async () => {
     await renderSidebarAt("/dashboard");
 
     const dashboardTokens = tokens(linkByLabel("Dashboard"));
-    expect(dashboardTokens).toContain("bg-sidebar-accent");
-    expect(dashboardTokens).toContain("text-sidebar-accent-foreground");
+    expect(dashboardTokens).toContain("bg-sidebar-active");
+    expect(dashboardTokens).toContain("text-sidebar-active-foreground");
   });
 
   it("highlights the child on a NESTED route", async () => {

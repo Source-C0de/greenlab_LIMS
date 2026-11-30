@@ -32,9 +32,19 @@
  * slow login to be thrown away.
  */
 
-import type { AuthSession, Credentials, Session } from "@/domain/identity/ports";
-import type { AuthUser } from "@/domain/identity/model";
-import { PLATFORM_ROLES, TENANT_ROLES } from "@/shared/lib/types";
+import type {
+  AuthSession,
+  Credentials,
+  ProfilePatch,
+  Session,
+} from "@/domain/identity/ports";
+import { applyProfilePatch } from "@/domain/identity/ports";
+
+import {
+  denormaliseProfilePatch,
+  normaliseUser,
+  type RawAuthUser,
+} from "@/infrastructure/api/repositories/authUserNormaliser";
 
 import {
   clearToken,
@@ -56,6 +66,7 @@ import {
   superadminLogout as superadminLogoutRequest,
   superadminMe as superadminMeRequest,
   superadminRefresh as superadminRefreshRequest,
+  updateMe as updateMeRequest,
   type LoginResponse,
 } from "@/infrastructure/api/auth";
 import { ApiError, setTokenRefresher } from "@/infrastructure/api/api";
@@ -80,101 +91,12 @@ function nextGeneration(): number {
 // ---------------------------------------------------------------------------
 
 /**
- * The backend returns snake_case; the domain speaks camelCase. Tolerate BOTH
- * shapes — several endpoints already return camelCase in practice, and a hard
- * failure on the "wrong" one would log everyone out.
- *
- * The backend's auth `UserOut` carries only `id`, `email`, `full_name`,
- * `role`, `is_active`, `created_at` (`app/domains/auth/schemas.py:53-61`).
- * The remaining fields below exist because the admin directory's `UserOut`
- * is a richer schema, and because the mock adapter produces them — they are
- * absent (and defaulted) in API mode.
+ * The wire → domain mapping lives in
+ * `@/infrastructure/api/repositories/authUserNormaliser` — it is shared with
+ * the Profile query hook, which reads the SAME `/auth/me` payload. One
+ * mapping for one wire shape; a second copy in the hook would be free to
+ * drift.
  */
-interface RawAuthUser extends Partial<Omit<AuthUser, "role">> {
-  id?: string;
-  email?: string | null;
-  /** The wire may carry a role the SPA has not enumerated yet. */
-  role?: string;
-  username?: string;
-  full_name?: string;
-  full_name_ar?: string;
-  is_active?: boolean;
-  /** Superadmin only (`SuperadminUserOut.status`). */
-  status?: string;
-  client_id?: string | null;
-  last_login_at?: string | null;
-  created_at?: string;
-  updated_at?: string;
-}
-
-/**
- * The roles the backend can actually mint, per surface.
- *
- * Tenant: `app/domains/shared/enums.py:7-15` → admin, lab_manager, analyst,
- * reviewer, client, accountant, receptionist.
- * Superadmin: `app/domains/shared/enums.py:51-55` → superadmin,
- * platform_support, platform_billing, platform_readonly.
- *
- * The previous code cast `raw.role` blindly (`as AuthUser["role"]`), so a
- * backend role the SPA had never heard of — `reviewer`, say — became an
- * invalid role that matched no nav rule and no route guard. An UNRECOGNISED
- * role now degrades to the least-privileged sensible default for the surface
- * rather than passing through as a garbage value.
- *
- * The role lists themselves live in `@/shared/lib/types` — one source of
- * truth for what a role IS. The only addition here is `reviewer`, which the
- * backend mints but the SPA has no equivalent for.
- */
-const TENANT_ROLE_VALUES: readonly string[] = [...TENANT_ROLES, "reviewer"];
-
-function normaliseRole(rawRole: string | undefined): AuthUser["role"] {
-  if (!rawRole) return "admin";
-  if ((PLATFORM_ROLES as readonly string[]).includes(rawRole)) {
-    return rawRole as AuthUser["role"];
-  }
-  if (TENANT_ROLE_VALUES.includes(rawRole)) {
-    // `reviewer` exists on the backend but has no SPA equivalent. It is not
-    // in `Role`, so it cannot be surfaced as one — fall back to `analyst`,
-    // the closest laboratory role with the same read-mostly access.
-    return rawRole === "reviewer" ? "analyst" : (rawRole as AuthUser["role"]);
-  }
-  return "admin";
-}
-
-/**
- * Whether the account is allowed to act.
- *
- * The two surfaces report liveness differently:
- *  - tenant: a boolean `is_active`
- *  - superadmin: a `status` of `active` | `suspended` | `disabled`
- *    (`app/domains/superadmin/schemas_auth.py:26`)
- *
- * The backend refuses a non-active superadmin at the dependency layer with
- * 403 (`app/core/deps.py:175-182`). Mirroring that here keeps the SPA from
- * rendering an admin console for an account the server will reject.
- */
-function normaliseIsActive(raw: RawAuthUser): boolean {
-  if (raw.status) return raw.status === "active";
-  return raw.isActive ?? raw.is_active ?? true;
-}
-
-function normaliseUser(raw: RawAuthUser): AuthUser {
-  const now = new Date().toISOString();
-  return {
-    id: raw.id ?? "",
-    username: raw.username ?? "",
-    email: raw.email ?? null,
-    fullName: raw.fullName ?? raw.full_name ?? "",
-    fullNameAr: raw.fullNameAr ?? raw.full_name_ar ?? null,
-    role: normaliseRole(raw.role),
-    isActive: normaliseIsActive(raw),
-    clientId: raw.clientId ?? raw.client_id ?? null,
-    lastLoginAt: raw.lastLoginAt ?? raw.last_login_at ?? null,
-    // The login payload often omits these; backfill so nothing reads undefined.
-    createdAt: raw.createdAt ?? raw.created_at ?? now,
-    updatedAt: raw.updatedAt ?? raw.updated_at ?? now,
-  };
-}
 
 function sessionFromLogin(response: LoginResponse): Session {
   const now = new Date();
@@ -402,6 +324,34 @@ export const httpAuthSession: AuthSession = {
     setToken(session.token);
     currentSession = session;
     publish();
+  },
+
+  async updateCurrentUser(patch: ProfilePatch): Promise<Session> {
+    // Bump the generation: this is a mutation of the session, so an
+    // in-flight `restore()` must not republish the pre-patch user over it.
+    const generation = nextGeneration();
+
+    const raw = (await updateMeRequest(
+      denormaliseProfilePatch(patch),
+    )) as RawAuthUser;
+
+    // A newer mutation landed while this was in flight — that newer session
+    // wins, not ours.
+    if (authGeneration !== generation) {
+      if (currentSession) return currentSession;
+      throw new Error("The session ended while the profile was being saved.");
+    }
+
+    const session: Session = {
+      user: normaliseUser(raw),
+      token: currentSession?.token ?? getToken() ?? "",
+      expiresAt:
+        currentSession?.expiresAt ??
+        new Date(Date.now() + 12 * 60 * 60 * 1000).toISOString(),
+    };
+    currentSession = session;
+    publish();
+    return session;
   },
 
   async signOut(): Promise<void> {
@@ -653,6 +603,34 @@ export const httpSuperadminSession: AuthSession = {
     setSuperadminToken(session.token);
     superadminSession = session;
     publishSuperadmin();
+  },
+
+  async updateCurrentUser(patch: ProfilePatch): Promise<Session> {
+    // The superadmin surface has its OWN identity and its OWN token family
+    // (`app/core/deps.py:49-83,109-183`). Its profile endpoint is
+    // `PATCH /api/superadmin/auth/me/password` — a PASSWORD change, not a
+    // name change — so there is no name-update route to call here.
+    //
+    // The shared `updateCurrentUser` contract is therefore honoured by
+    // updating the LOCAL session only: the superadmin console's Profile
+    // tab is not the surface this contract was written for, and silently
+    // pretending a server write happened would be a lie.
+    if (!superadminSession) {
+      throw new Error("There is no signed-in superadmin to update.");
+    }
+    const generation = nextSuperadminGeneration();
+    superadminSession = {
+      ...superadminSession,
+      user: {
+        ...applyProfilePatch(superadminSession.user, patch),
+        updatedAt: new Date().toISOString(),
+      },
+    };
+    if (superadminGeneration !== generation && superadminSession) {
+      return superadminSession;
+    }
+    publishSuperadmin();
+    return superadminSession;
   },
 
   async signOut(): Promise<void> {

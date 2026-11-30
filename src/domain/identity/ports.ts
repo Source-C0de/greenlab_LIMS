@@ -48,6 +48,30 @@ export interface AuthSession {
    * exists to remove.
    */
   adoptSession(session: Session): void;
+  /**
+   * Update the signed-in user's own record and publish the result.
+   *
+   * This is the self-service profile write (`PATCH /auth/me`). It exists on
+   * the port — rather than being a call the page makes directly — because
+   * the header renders the user's name (`RoleAvatar`), and that name is read
+   * from the SESSION, not from a query. Without a publish, saving a new
+   * full name would update the database but leave the avatar showing the
+   * old one until the next page load.
+   *
+   * The adapter persists the change and publishes a new session; the
+   * provider's existing subscription then propagates it to the UI for free.
+   *
+   * Only the SELF-SERVICE fields are writable here — `email` and
+   * `username` belong to an administrator.
+   *
+   * OPTIONAL: a caller must feature-detect before calling. The port is
+   * implemented by test doubles across the suite, and making the method
+   * required would force every one of them to grow a stub they never use.
+   * A caller that finds it absent falls back to refreshing its own query
+   * cache — the header name then updates on the next session refresh
+   * rather than immediately.
+   */
+  updateCurrentUser?(patch: ProfilePatch): Promise<Session>;
   signOut(): Promise<void>;
   /** Bearer token for outgoing HTTP calls (or null when unauthenticated). */
   currentToken(): string | null;
@@ -58,6 +82,44 @@ export interface AuthSession {
 export interface Credentials {
   readonly email: string;
   readonly password: string;
+}
+
+/**
+ * The SELF-SERVICE fields a signed-in user may change on their own record.
+ *
+ * `email` and `username` are deliberately absent — `email` is the login
+ * identity and `users.username` carries a unique index, so both belong to
+ * an administrator (`PATCH /admin/users/:id`).
+ */
+export interface ProfilePatch {
+  readonly fullName?: string;
+  readonly fullNameAr?: string | null;
+  readonly positionTitle?: string | null;
+}
+
+/**
+ * Apply a `ProfilePatch` to a user's fields.
+ *
+ * `undefined` means "leave unchanged" — a field the patch does not mention
+ * keeps its current value. This is the PATCH convention the backend uses
+ * too (`UserUpdate`: `None` means unchanged).
+ *
+ * It lives here, beside `ProfilePatch`, because every session adapter needs
+ * the same three-field merge and the rule is easy to get subtly wrong
+ * (dropping a field silently differs from clearing it).
+ */
+export function applyProfilePatch<T extends ProfilePatch>(
+  current: T,
+  patch: ProfilePatch,
+): T {
+  return {
+    ...current,
+    ...(patch.fullName !== undefined ? { fullName: patch.fullName } : {}),
+    ...(patch.fullNameAr !== undefined ? { fullNameAr: patch.fullNameAr } : {}),
+    ...(patch.positionTitle !== undefined
+      ? { positionTitle: patch.positionTitle }
+      : {}),
+  };
 }
 
 export interface Session {

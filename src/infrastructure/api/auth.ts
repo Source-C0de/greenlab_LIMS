@@ -23,166 +23,56 @@ import {
   fetchEnvelope,
   getSuperadminBaseUrl,
 } from "@/infrastructure/api/api";
-
-const TOKEN_KEY = "glims_auth_token";
-const REFRESH_KEY = "glims_auth_refresh";
-
-/**
- * The superadmin surface has its OWN token family, kept in a SEPARATE slot.
- *
- * The backend mints two parallel token families and enforces the distinction
- * server-side (`app/core/security.py:54-58`):
- *
- *   | family     | access type          | refresh type             |
- *   |------------|----------------------|--------------------------|
- *   | tenant     | `access`             | `refresh`                |
- *   | superadmin | `superadmin_access`  | `superadmin_refresh`     |
- *
- * `get_current_user` accepts `ACCESS` only; `get_current_superadmin`
- * accepts `SUPERADMIN_ACCESS` only and rejects anything else with
- * "Wrong token type" (`app/core/deps.py:53,142-149`). So a superadmin token
- * written into the shared tenant slot would 401 every tenant endpoint, and a
- * tenant token in the superadmin slot would 401 every superadmin endpoint.
- *
- * They also live in different tables — a `SuperadminUser` id does not resolve
- * against `User` — so one slot can never hold both.
- *
- * THIS IS THE CANONICAL DESCRIPTION of the two token families. The other
- * places that mention them (`api/repositories/authSession.ts`,
- * `api/clients/rolesApi.ts`) point here.
- */
-const SUPERADMIN_TOKEN_KEY = "glims_sa_auth_token";
-const SUPERADMIN_REFRESH_KEY = "glims_sa_auth_refresh";
-
-// ---------------------------------------------------------------------------
-// Token storage
-// ---------------------------------------------------------------------------
-
-function readKey(key: string): string | null {
-  if (typeof window === "undefined") return null;
-  try {
-    return window.localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function writeKey(key: string, token: string): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.setItem(key, token);
-  } catch {
-    // localStorage may be unavailable (private mode, quota). The token simply
-    // won't survive a refresh in that case — the user will need to log in again.
-  }
-}
-
-function removeKey(key: string): void {
-  if (typeof window === "undefined") return;
-  try {
-    window.localStorage.removeItem(key);
-  } catch {
-    // ignore
-  }
-}
-
-export function getToken(): string | null {
-  return readKey(TOKEN_KEY);
-}
-
-export function setToken(token: string): void {
-  writeKey(TOKEN_KEY, token);
-}
-
-export function getRefreshToken(): string | null {
-  return readKey(REFRESH_KEY);
-}
-
-export function setRefreshToken(token: string): void {
-  writeKey(REFRESH_KEY, token);
-}
-
-export function clearToken(): void {
-  removeKey(TOKEN_KEY);
-  removeKey(REFRESH_KEY);
-}
-
-/** The superadmin access token, or null when no superadmin session is stored. */
-export function getSuperadminToken(): string | null {
-  return readKey(SUPERADMIN_TOKEN_KEY);
-}
-
-export function setSuperadminToken(token: string): void {
-  writeKey(SUPERADMIN_TOKEN_KEY, token);
-}
-
-export function getSuperadminRefreshToken(): string | null {
-  return readKey(SUPERADMIN_REFRESH_KEY);
-}
-
-export function setSuperadminRefreshToken(token: string): void {
-  writeKey(SUPERADMIN_REFRESH_KEY, token);
-}
-
-export function clearSuperadminToken(): void {
-  removeKey(SUPERADMIN_TOKEN_KEY);
-  removeKey(SUPERADMIN_REFRESH_KEY);
-}
-
-// ---------------------------------------------------------------------------
-// Token family
-// ---------------------------------------------------------------------------
+import {
+  getRefreshToken,
+  getSuperadminRefreshToken,
+  getSuperadminToken,
+} from "@/infrastructure/api/tokenStorage";
 
 /**
- * The two token families the backend enforces (see the table above).
+ * Token storage — the two token families and their `localStorage` slots.
  *
- * The name is deliberate: a "family" is the *whole* set of artefacts derived
- * from one sign-in — the access token, the refresh token, and the session
- * state built on them. The two families are mutually exclusive, so anything
- * that renews a token MUST know which family it belongs to.
+ * The implementation lives in `@/infrastructure/api/tokenStorage` because
+ * `api.ts` needs it too, and having `api.ts` import it from HERE would
+ * recreate the `api.ts ↔ api/auth.ts` cycle documented in that module —
+ * a cycle that breaks every request with "unwrap is not a function" the
+ * moment a third module joins the import path.
+ *
+ * Re-exported from this module so the existing call sites (and their tests)
+ * keep working unchanged.
  */
-export type TokenFamily = "tenant" | "superadmin";
-
-/**
- * Which token family does this token belong to?
- *
- * The backend encodes the family in the JWT `type` claim (`access` vs
- * `superadmin_access`, `app/core/security.py:54-58`), but decoding a JWT on
- * every request would be wasteful and would add a failure mode (a token that
- * is not a readable JWT). Instead this compares the token against the two
- * storage slots the client already owns — the slots ARE the client's own
- * record of which family it holds, the comparison is exact, and it needs no
- * crypto and no `atob` on the hot path.
- *
- * Why this matters: `apiFetch` retries a 401 after refreshing the token, and
- * the refresher must belong to the SAME family as the failed request.
- * Refreshing the wrong family cannot recover the request AND destroys the
- * other session — the tenant refresher returns `null` for a superadmin (there
- * is no tenant refresh token in a pure superadmin session), the 401 stands,
- * and the superadmin adapter's catch then clears the superadmin token and
- * publishes `null`. That is the "the session goes out after a few clicks"
- * symptom.
- *
- * Returns `"tenant"` for a token in neither slot — the `VITE_API_TOKEN` env
- * fallback, or a token the caller passed explicitly that the client never
- * stored. That is the safe default: every route that uses an env token is a
- * tenant route.
- */
-export function tokenFamilyOf(token: string | null | undefined): TokenFamily {
-  if (!token) return "tenant";
-  if (token === getSuperadminToken()) return "superadmin";
-  if (token === getToken()) return "tenant";
-  return "tenant";
-}
+export {
+  clearSuperadminToken,
+  clearToken,
+  getRefreshToken,
+  getSuperadminRefreshToken,
+  getSuperadminToken,
+  getToken,
+  setRefreshToken,
+  setSuperadminRefreshToken,
+  setSuperadminToken,
+  setToken,
+  tokenFamilyOf,
+  type TokenFamily,
+} from "@/infrastructure/api/tokenStorage";
 
 // ---------------------------------------------------------------------------
 // Types — mirror docs/api/openapi.yaml User schema
 // ---------------------------------------------------------------------------
 
 /**
- * The wire shape of the user returned by the **auth** endpoints — six fields
- * (`app/domains/auth/schemas.py:53-61`). The adapter maps this onto the
- * richer domain `AuthUser` (`src/domain/identity/model.ts`).
+ * The wire shape of the user returned by the **auth** endpoints.
+ *
+ * Two shapes feed this one interface:
+ *
+ *  - the login/refresh payloads, which carry a NARROW `UserOut`
+ *    (`app/domains/auth/schemas.py:84-97`) — six fields only;
+ *  - `GET /api/v1/auth/me`, which carries the full `ProfileOut`
+ *    (`app/domains/auth/schemas.py`) — the self-service view the
+ *    Profile screen reads.
+ *
+ * The adapter maps this onto the richer domain `AuthUser`
+ * (`src/domain/identity/model.ts`).
  *
  * The superadmin surface returns a DIFFERENT shape — `SuperadminUserOut`
  * (`app/domains/superadmin/schemas_auth.py:18-30`) — with `status` and
@@ -192,16 +82,20 @@ export function tokenFamilyOf(token: string | null | undefined): TokenFamily {
  */
 export interface AuthUser {
   id: string;
+  username?: string | null;
   email?: string | null;
   full_name?: string;
   full_name_ar?: string | null;
+  position_title?: string | null;
   role: Role;
   is_active?: boolean;
   /** Superadmin only — `active` | `suspended` | `disabled`. */
   status?: "active" | "suspended" | "disabled";
   /** Superadmin only (`SuperadminUserOut.mfa_enabled`). */
   mfa_enabled?: boolean;
+  last_login_at?: string | null;
   created_at?: string;
+  updated_at?: string;
 }
 
 export interface LoginRequest {
@@ -351,6 +245,24 @@ export const superadminRefresh = (body: {
 
 export const me = (): Promise<AuthUser> =>
   unwrap<AuthUser>("/auth/me");
+
+/**
+ * Update the signed-in user's own record — `PATCH /api/v1/auth/me`.
+ *
+ * SELF-SERVICE fields only. `email` and `username` are deliberately not
+ * exposed: `email` is the login identity and `users.username` carries a
+ * unique index, so both stay under an administrator's control
+ * (`PATCH /admin/users/:id`).
+ *
+ * The body is snake_case to match the backend's wire format
+ * (`app/domains/auth/schemas.py::UserUpdate`).
+ */
+export const updateMe = (body: {
+  full_name?: string;
+  full_name_ar?: string | null;
+  position_title?: string | null;
+}): Promise<AuthUser> =>
+  unwrap<AuthUser>("/auth/me", { method: "PATCH", body });
 
 /**
  * Exchange a refresh token for a fresh token pair.

@@ -372,3 +372,133 @@ describe("create", () => {
     expect(result.error.code).toBe("validation_failed");
   });
 });
+
+describe("update", () => {
+  it("PATCHes the supplied fields to /api/v1/clients/{id}", async () => {
+    const fetchMock = stubFetch(() =>
+      jsonResponse({ data: WIRE_CLIENT, meta: {} }),
+    );
+
+    const result = await repo.update("3f2a9c11-0000-4000-8000-000000000001", {
+      name: "Alkhuzama Medical Factory",
+      city: "Jeddah",
+    });
+
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const [url, init] = fetchMock.mock.calls.at(-1) ?? [];
+    expect(String(url)).toContain(
+      "/api/v1/clients/3f2a9c11-0000-4000-8000-000000000001",
+    );
+    expect((init as RequestInit).method).toBe("PATCH");
+
+    const body = JSON.parse(String((init as RequestInit).body));
+    expect(body.name).toBe("Alkhuzama Medical Factory");
+    expect(body.city).toBe("Jeddah");
+  });
+
+  it("OMITS a field the patch does not mention", async () => {
+    const fetchMock = stubFetch(() =>
+      jsonResponse({ data: WIRE_CLIENT, meta: {} }),
+    );
+
+    await repo.update("3f2a9c11-0000-4000-8000-000000000001", { city: "Jeddah" });
+
+    const body = JSON.parse(
+      String((fetchMock.mock.calls.at(-1)?.[1] as RequestInit).body),
+    );
+    // A PATCH is partial — a key the caller did not send must NOT appear,
+    // because the backend writes only the keys it receives.
+    expect(body.city).toBe("Jeddah");
+    expect(body.name).toBeUndefined();
+    expect(body.vat_no).toBeUndefined();
+    expect(body.building).toBeUndefined();
+    expect(body.area).toBeUndefined();
+    expect(body.postal_code).toBeUndefined();
+    expect(body.country).toBeUndefined();
+    expect(body.contact_email).toBeUndefined();
+    expect(body.contact_phone).toBeUndefined();
+    expect(body.contact_person).toBeUndefined();
+    expect(body.address).toBeUndefined();
+  });
+
+  it("sends an empty string when the user CLEARS a field", async () => {
+    const fetchMock = stubFetch(() =>
+      jsonResponse({ data: WIRE_CLIENT_BARE, meta: {} }),
+    );
+
+    await repo.update("3f2a9c11-0000-4000-8000-000000000001", {
+      building: "",
+    });
+
+    const body = JSON.parse(
+      String((fetchMock.mock.calls.at(-1)?.[1] as RequestInit).body),
+    );
+    // Clearing a field IS a change — the key must be present, and empty.
+    // Omitting it would leave the old value in place.
+    expect(body.building).toBe("");
+    expect(body.city).toBeUndefined();
+  });
+
+  it("maps the response back onto the domain model", async () => {
+    stubFetch(() =>
+      jsonResponse({
+        data: { ...WIRE_CLIENT, city: "Jeddah", building: "Exit 9" },
+        meta: {},
+      }),
+    );
+
+    const result = await repo.update(
+      "3f2a9c11-0000-4000-8000-000000000001",
+      { city: "Jeddah", building: "Exit 9" },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.city).toBe("Jeddah");
+    expect(result.value.building).toBe("Exit 9");
+    expect(result.value.vatNo).toBe("300012345600003");
+  });
+
+  it("maps a 404 onto the domain's not_found code", async () => {
+    stubFetch(() =>
+      jsonResponse(
+        { error: { code: "not_found", message: "Client not found" } },
+        404,
+      ),
+    );
+
+    const result = await repo.update("nope", { city: "Jeddah" });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe("not_found");
+  });
+
+  it("maps a 403 onto the domain's forbidden code", async () => {
+    stubFetch(() =>
+      jsonResponse({ error: { code: "forbidden", message: "nope" } }, 403),
+    );
+
+    const result = await repo.update(
+      "3f2a9c11-0000-4000-8000-000000000001",
+      { city: "Jeddah" },
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe("forbidden");
+  });
+
+  it("maps a network failure onto the domain's network code", async () => {
+    stubFetch(() => {
+      throw new Error("connection refused");
+    });
+
+    const result = await repo.update(
+      "3f2a9c11-0000-4000-8000-000000000001",
+      { city: "Jeddah" },
+    );
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe("network");
+  });
+});

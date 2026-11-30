@@ -34,7 +34,7 @@
  * `contactPerson` treatment.
  */
 
-import type { ClientQuery, ClientRepository, ClientDraft } from "@/domain/client/ports";
+import type { ClientQuery, ClientRepository, ClientDraft, ClientPatch } from "@/domain/client/ports";
 import type { Client, ClientSector } from "@/domain/client/model";
 import { Err, Ok, notFound, validationFailed } from "@/domain/shared/result";
 import type { RepositoryError, Result, ValidationIssue } from "@/domain/shared/result";
@@ -46,6 +46,7 @@ import {
   createClient,
   getClient,
   listClients,
+  updateClient,
   type ClientWire,
 } from "@/infrastructure/api/clients/clientsApi";
 
@@ -206,6 +207,36 @@ export const httpClientRepository: ClientRepository = {
         ...(draft.city ? { city: draft.city } : {}),
         ...(draft.postalCode ? { postal_code: draft.postalCode } : {}),
         ...(draft.country ? { country: draft.country } : {}),
+      });
+      return Ok(mapClient(wire));
+    } catch (err) {
+      return Err(toRepositoryError(err));
+    }
+  },
+
+  async update(id: string, patch: ClientPatch): Promise<Result<Client>> {
+    try {
+      const wire = await updateClient(id, {
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.contactEmail !== undefined
+          ? { contact_email: patch.contactEmail }
+          : {}),
+        ...(patch.contactPhone !== undefined
+          ? { contact_phone: patch.contactPhone }
+          : {}),
+        ...(patch.contactPerson !== undefined
+          ? { contact_person: patch.contactPerson }
+          : {}),
+        ...(patch.address !== undefined ? { address: patch.address } : {}),
+        ...(patch.code !== undefined ? { code: patch.code } : {}),
+        ...(patch.vatNo !== undefined ? { vat_no: patch.vatNo } : {}),
+        ...(patch.building !== undefined ? { building: patch.building } : {}),
+        ...(patch.area !== undefined ? { area: patch.area } : {}),
+        ...(patch.city !== undefined ? { city: patch.city } : {}),
+        ...(patch.postalCode !== undefined
+          ? { postal_code: patch.postalCode }
+          : {}),
+        ...(patch.country !== undefined ? { country: patch.country } : {}),
       });
       return Ok(mapClient(wire));
     } catch (err) {

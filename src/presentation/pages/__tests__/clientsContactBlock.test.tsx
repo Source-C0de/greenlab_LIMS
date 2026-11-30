@@ -43,7 +43,7 @@ import { container } from "@/infrastructure/di/container";
 import { clientsLabels } from "@/shared/i18n/domains/clients/clients.en";
 import { clientsLabelsAr } from "@/shared/i18n/domains/clients/clients.ar";
 import type { Client } from "@/domain/client/model";
-import type { ClientDraft } from "@/domain/client/ports";
+import type { ClientDraft, ClientPatch } from "@/domain/client/ports";
 import { Ok } from "@/domain/shared/result";
 
 const SAMPLE_CLIENT: Client = {
@@ -67,6 +67,9 @@ const SAMPLE_CLIENT: Client = {
 /** The drafts the stubbed `create` port received, in order. */
 let createdDrafts: ClientDraft[] = [];
 
+/** The patches the stubbed `update` port received, in order. */
+let updateCalls: { id: string; patch: ClientPatch }[] = [];
+
 /** Swap the clients port for one that serves a single fixed row. */
 function stubClients() {
   (container as { clients: typeof container.clients }).clients = {
@@ -82,6 +85,10 @@ function stubClients() {
     create: async (draft: ClientDraft) => {
       createdDrafts.push(draft);
       return Ok(SAMPLE_CLIENT);
+    },
+    update: async (id: string, patch: ClientPatch) => {
+      updateCalls.push({ id, patch });
+      return Ok({ ...SAMPLE_CLIENT, ...patch, nameEn: patch.name ?? SAMPLE_CLIENT.nameEn });
     },
   };
 }
@@ -100,6 +107,21 @@ async function openAddDialog() {
     name: clientsLabels.addClient,
   });
   fireEvent.click(trigger);
+  return screen.findByRole("dialog");
+}
+
+/** Open the manage sheet, then the edit dialog, and return the dialog. */
+async function openEditDialog() {
+  const manage = await screen.findByRole("button", {
+    name: clientsLabels.manage,
+  });
+  fireEvent.click(manage);
+
+  const edit = await screen.findByRole("button", {
+    name: clientsLabels.editProfile,
+  });
+  fireEvent.click(edit);
+
   return screen.findByRole("dialog");
 }
 
@@ -248,6 +270,150 @@ describe("clients page — the add-client dialog", () => {
     expect(draft.area).toBeUndefined();
     expect(draft.postalCode).toBeUndefined();
     expect(draft.country).toBeUndefined();
+  });
+});
+
+describe("clients page — the edit-client flow", () => {
+  let originalClients: typeof container.clients;
+
+  beforeEach(() => {
+    vi.stubEnv("VITE_USE_API", "false");
+    originalClients = container.clients;
+    createdDrafts = [];
+    updateCalls = [];
+    stubClients();
+  });
+
+  afterEach(() => {
+    (container as { clients: typeof container.clients }).clients = originalClients;
+    cleanup();
+    vi.unstubAllEnvs();
+  });
+
+  it("OPENS the edit dialog from the Edit Profile button", async () => {
+    renderPage();
+    const dialog = await openEditDialog();
+
+    // The edit dialog has its own title and the same canonical field
+    // labels as the add dialog.
+    expect(dialog.textContent).toContain(clientsLabels.editTitle);
+    for (const label of [
+      clientsLabels.mobile,
+      clientsLabels.building,
+      clientsLabels.address,
+      clientsLabels.city,
+      clientsLabels.area,
+      clientsLabels.postalCode,
+      clientsLabels.country,
+      clientsLabels.vatNo,
+    ]) {
+      expect(dialog.textContent).toContain(label);
+    }
+  });
+
+  it("PREFILLS the edit dialog with the client's current values", async () => {
+    renderPage();
+    const dialog = await openEditDialog();
+
+    const valueOf = (id: string) =>
+      (dialog.querySelector(`#${id}`) as HTMLInputElement | null)?.value;
+
+    expect(valueOf("name")).toBe("Al-Marai Company");
+    expect(valueOf("contactPerson")).toBe("Eng. Abdullah Al-Otaibi");
+    expect(valueOf("email")).toBe("lab@almarai.com");
+    expect(valueOf("vatNo")).toBe("300001234500003");
+    expect(valueOf("building")).toBe("Exit 7");
+    expect(valueOf("city")).toBe("Riyadh");
+    expect(valueOf("area")).toBe("Al Kharj Road");
+    expect(valueOf("postalCode")).toBe("11432");
+    expect(valueOf("country")).toBe("Kingdom of Saudi Arabia");
+  });
+
+  it("saves the edit through the port", async () => {
+    renderPage();
+    const dialog = await openEditDialog();
+
+    const set = (id: string, value: string) => {
+      const input = dialog.querySelector(`#${id}`);
+      if (!input) throw new Error(`missing input #${id}`);
+      fireEvent.change(input, { target: { value } });
+    };
+
+    set("name", "Al-Marai Renewables");
+    set("city", "Jeddah");
+    set("building", "Exit 9");
+
+    fireEvent.click(
+      screen.getByRole("button", { name: clientsLabels.saveChanges }),
+    );
+
+    await waitFor(() => {
+      expect(updateCalls).toHaveLength(1);
+    });
+
+    const call = updateCalls[0];
+    expect(call.id).toBe("C001");
+    expect(call.patch.name).toBe("Al-Marai Renewables");
+    expect(call.patch.city).toBe("Jeddah");
+    expect(call.patch.building).toBe("Exit 9");
+  });
+
+  it("CLEARS a field the user empties", async () => {
+    renderPage();
+    const dialog = await openEditDialog();
+
+    const input = dialog.querySelector("#building");
+    if (!input) throw new Error("missing input #building");
+    fireEvent.change(input, { target: { value: "" } });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: clientsLabels.saveChanges }),
+    );
+
+    await waitFor(() => {
+      expect(updateCalls).toHaveLength(1);
+    });
+
+    // An emptied field IS a change — the patch must carry it so the
+    // backend clears it rather than leaving the old value.
+    expect(updateCalls[0].patch.building).toBe("");
+  });
+
+  it("does NOT save when a required field is invalid", async () => {
+    renderPage();
+    const dialog = await openEditDialog();
+
+    const input = dialog.querySelector("#name");
+    if (!input) throw new Error("missing input #name");
+    fireEvent.change(input, { target: { value: "A" } });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: clientsLabels.saveChanges }),
+    );
+
+    // The form's own validation blocks the submit — no port call.
+    await waitFor(() => {
+      expect(dialog.textContent).toContain(
+        "Company name must be at least 3 characters",
+      );
+    });
+    expect(updateCalls).toHaveLength(0);
+  });
+
+  it("closes the edit dialog on cancel without saving", async () => {
+    renderPage();
+    const dialog = await openEditDialog();
+
+    fireEvent.click(
+      screen.getByRole("button", { name: clientsLabels.cancel }),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.queryByRole("dialog", { name: clientsLabels.editTitle }),
+      ).toBeNull();
+    });
+    expect(updateCalls).toHaveLength(0);
   });
 });
 

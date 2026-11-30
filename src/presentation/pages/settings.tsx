@@ -1,9 +1,23 @@
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/shared/ui/card";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { Switch } from "@/shared/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/shared/ui/tabs";
+import { Badge } from "@/shared/ui/badge";
+import { isApiEnabled } from "@/infrastructure/api/api";
+import { describeApiError } from "@/infrastructure/api/errors";
+import {
+  useProfile,
+  useUpdateProfile,
+} from "@/infrastructure/api/tanstack-queries";
+import { useAuth } from "@/presentation/providers/AuthContext";
+import { useRoleLabelRecord } from "@/presentation/hooks/useRoleLabels";
+import { formatDateTime } from "@/shared/lib/date-format";
+import { container } from "@/infrastructure/di/container";
+import type { AuthUser } from "@/domain/identity/model";
 
 export default function Settings() {
   return (
@@ -19,33 +33,11 @@ export default function Settings() {
           <TabsTrigger value="laboratory">Laboratory Details</TabsTrigger>
           <TabsTrigger value="notifications">Notifications</TabsTrigger>
         </TabsList>
-        
+
         <TabsContent value="profile">
-          <Card>
-            <CardHeader>
-              <CardTitle>Personal Information</CardTitle>
-              <CardDescription>Update your profile details and preferences.</CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div className="grid gap-4 md:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="firstName">First Name</Label>
-                  <Input id="firstName" defaultValue="Demo" />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="lastName">Last Name</Label>
-                  <Input id="lastName" defaultValue="User" />
-                </div>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="email">Email</Label>
-                <Input id="email" type="email" defaultValue="demo@greenlablims.sa" />
-              </div>
-              <Button>Save Changes</Button>
-            </CardContent>
-          </Card>
+          <PersonalInformation />
         </TabsContent>
-        
+
         <TabsContent value="laboratory">
           <Card>
             <CardHeader>
@@ -79,7 +71,7 @@ export default function Settings() {
             </CardContent>
           </Card>
         </TabsContent>
-        
+
         <TabsContent value="notifications">
           <Card>
             <CardHeader>
@@ -112,6 +104,330 @@ export default function Settings() {
           </Card>
         </TabsContent>
       </Tabs>
+    </div>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Personal Information
+// ---------------------------------------------------------------------------
+
+/**
+ * The editable fields of the signed-in user's own record.
+ *
+ * ONLY the self-service fields are here. `email` is the login identity and
+ * `users.username` carries a unique index, so both belong to an
+ * administrator (`PATCH /admin/users/:id`) — they are rendered read-only
+ * below, never submitted.
+ */
+interface ProfileForm {
+  fullNameEn: string;
+  fullNameAr: string;
+  positionTitle: string;
+}
+
+const EMPTY_FORM: ProfileForm = {
+  fullNameEn: "",
+  fullNameAr: "",
+  positionTitle: "",
+};
+
+/** The human-readable labels for the user lifecycle statuses. */
+const STATUS_LABELS: Record<string, string> = {
+  active: "Active",
+  trial: "Trial",
+  suspended: "Suspended",
+  disabled: "Disabled",
+};
+
+/**
+ * The signed-in user's own record, read from the server and editable.
+ *
+ * ── Where the data comes from ────────────────────────────────────────────
+ *
+ * API mode: `GET /api/v1/auth/me` (`useProfile`). That endpoint returns the
+ * SELF-SERVICE view of the user — `ProfileOut` on the backend — carrying the
+ * username, the Arabic name, the position title, the status and the
+ * last-login time.
+ *
+ * Mock mode: the session's user (`useAuth`). The mock adapter already
+ * produces one from the seeded directory (`mock/repositories/authSession.ts`),
+ * so the page shows a real record in both modes.
+ */
+function PersonalInformation() {
+  const api = isApiEnabled();
+  const { user: sessionUser } = useAuth();
+  const profileQuery = useProfile();
+  const updateProfile = useUpdateProfile();
+
+  const serverUser: AuthUser | null = api
+    ? (profileQuery.data ?? null)
+    : sessionUser;
+
+  // ── Form state ──────────────────────────────────────────────────────────
+  const [form, setForm] = useState<ProfileForm>(EMPTY_FORM);
+  const [errors, setErrors] = useState<Partial<Record<keyof ProfileForm, string>>>({});
+
+  // Seed the form from the loaded record.
+  //
+  // The effect is keyed on the SERVER values, not on the form state, so it
+  // only re-seeds when the record itself changes — a re-render (a keystroke,
+  // a re-render of a parent) never wipes what the user is typing.
+  const fullNameEn = serverUser?.fullName ?? "";
+  const fullNameAr = serverUser?.fullNameAr ?? "";
+  const positionTitle = serverUser?.positionTitle ?? "";
+
+  useEffect(() => {
+    setForm({
+      fullNameEn,
+      fullNameAr,
+      positionTitle,
+    });
+    setErrors({});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fullNameEn, fullNameAr, positionTitle]);
+
+  const roleRecord = useRoleLabelRecord(serverUser?.role ?? "");
+
+  // `useMemo` would buy nothing here — three string comparisons are cheaper
+  // than the hook's own dependency bookkeeping.
+  const dirty =
+    form.fullNameEn !== fullNameEn ||
+    form.fullNameAr !== fullNameAr ||
+    form.positionTitle !== positionTitle;
+
+  function validate(values: ProfileForm): Partial<Record<keyof ProfileForm, string>> {
+    const found: Partial<Record<keyof ProfileForm, string>> = {};
+    // The backend's `UserUpdate.full_name` has `min_length=1`.
+    if (values.fullNameEn.trim().length < 1) found.fullNameEn = "Full name is required";
+    if (values.fullNameEn.length > 255) found.fullNameEn = "Must be 255 characters or fewer";
+    if (values.fullNameAr.length > 255) found.fullNameAr = "Must be 255 characters or fewer";
+    if (values.positionTitle.length > 255)
+      found.positionTitle = "Must be 255 characters or fewer";
+    return found;
+  }
+
+  function handleSubmit() {
+    const found = validate(form);
+    setErrors(found);
+    if (Object.keys(found).length > 0) return;
+
+    // The payload carries ONLY the self-service fields, in the backend's
+    // snake_case wire format (`app/domains/auth/schemas.py::UserUpdate`).
+    const body = {
+      full_name: form.fullNameEn.trim(),
+      full_name_ar: form.fullNameAr.trim() || null,
+      position_title: form.positionTitle.trim() || null,
+    };
+
+    updateProfile.mutate(body, {
+      onSuccess: async () => {
+        toast.success("Profile updated");
+
+        // The header renders the user's name from the SESSION, not from a
+        // query (`RoleAvatar` reads `AuthContext.user`). Publishing the
+        // updated user through the session port is what makes the avatar
+        // follow a name change without a page reload.
+        const updateCurrentUser = container.auth.updateCurrentUser;
+        if (updateCurrentUser) {
+          try {
+            await updateCurrentUser({
+              fullName: body.full_name,
+              fullNameAr: body.full_name_ar,
+              positionTitle: body.position_title,
+            });
+          } catch {
+            // The profile WAS saved — only the session publish failed. The
+            // header catches up on the next session refresh, so this is not
+            // worth failing the whole action over.
+          }
+        }
+      },
+      onError: (err) => {
+        const message = describeApiError(err, "en");
+        toast.error(message.en);
+      },
+    });
+  }
+
+  // ── Loading / error states ──────────────────────────────────────────────
+  if (api && profileQuery.isLoading) {
+    return (
+      <Card>
+        <CardContent className="py-8 text-center text-sm text-muted-foreground">
+          Loading your profile…
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (api && profileQuery.isError) {
+    const message = describeApiError(profileQuery.error, "en");
+    return (
+      <Card>
+        <CardContent className="py-8 text-center text-sm text-destructive">
+          {message.en}
+        </CardContent>
+      </Card>
+    );
+  }
+
+  if (!serverUser) {
+    return (
+      <Card>
+        <CardContent className="py-8 text-center text-sm text-muted-foreground">
+          No profile is loaded for the signed-in user.
+        </CardContent>
+      </Card>
+    );
+  }
+
+  const status = serverUser.status ?? (serverUser.isActive ? "active" : "disabled");
+
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>Personal Information</CardTitle>
+        <CardDescription>
+          Your account details. Some fields are managed by your laboratory administrator.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-6">
+        {/* ── Editable ───────────────────────────────────────────────── */}
+        <div className="grid gap-4 md:grid-cols-2">
+          <ProfileField
+            id="profileFullNameEn"
+            label="Full Name (English)"
+            error={errors.fullNameEn}
+          >
+            <Input
+              id="profileFullNameEn"
+              value={form.fullNameEn}
+              onChange={(e) =>
+                setForm((f) => ({ ...f, fullNameEn: e.target.value }))
+              }
+            />
+          </ProfileField>
+          <ProfileField
+            id="profileFullNameAr"
+            label="Full Name (Arabic)"
+            error={errors.fullNameAr}
+          >
+            <Input
+              id="profileFullNameAr"
+              value={form.fullNameAr}
+              onChange={(e) =>
+                setForm((f) => ({ ...f, fullNameAr: e.target.value }))
+              }
+              dir="rtl"
+            />
+          </ProfileField>
+        </div>
+
+        <ProfileField
+          id="profilePositionTitle"
+          label="Position Title"
+          error={errors.positionTitle}
+        >
+          <Input
+            id="profilePositionTitle"
+            value={form.positionTitle}
+            onChange={(e) =>
+              setForm((f) => ({ ...f, positionTitle: e.target.value }))
+            }
+          />
+        </ProfileField>
+
+        {/* ── Read-only ──────────────────────────────────────────────── */}
+        <div className="grid gap-4 md:grid-cols-2">
+          <ProfileField
+            id="profileEmail"
+            label="Email"
+            hint="Your login identifier — managed by your administrator."
+          >
+            <Input id="profileEmail" value={serverUser.email ?? ""} readOnly disabled />
+          </ProfileField>
+          <ProfileField
+            id="profileUsername"
+            label="Username"
+            hint="Managed by your administrator."
+          >
+            <Input id="profileUsername" value={serverUser.username ?? ""} readOnly disabled />
+          </ProfileField>
+        </div>
+
+        <div className="grid gap-4 md:grid-cols-2">
+          <ProfileField id="profileRole" label="Role">
+            <Input id="profileRole" value={roleRecord.labelEn} readOnly disabled />
+          </ProfileField>
+          <ProfileField id="profileStatus" label="Status">
+            <div className="flex h-9 items-center">
+              {/* A badge is not a form control, so it cannot be associated
+                  with the label by `htmlFor`. The `aria-label` carries the
+                  field name instead. */}
+              <Badge variant="outline" aria-label="Status">
+                {STATUS_LABELS[status] ?? status}
+              </Badge>
+            </div>
+          </ProfileField>
+        </div>
+
+        <ProfileField id="profileLastLogin" label="Last Login">
+          <Input
+            id="profileLastLogin"
+            value={formatDateTime(serverUser.lastLoginAt, "en")}
+            readOnly
+            disabled
+          />
+        </ProfileField>
+
+        <div className="flex items-center gap-3">
+          <Button
+            onClick={handleSubmit}
+            disabled={updateProfile.isPending || !dirty}
+          >
+            {updateProfile.isPending ? "Saving…" : "Save Changes"}
+          </Button>
+          {dirty && !updateProfile.isPending && (
+            <span className="text-sm text-muted-foreground">
+              You have unsaved changes.
+            </span>
+          )}
+        </div>
+      </CardContent>
+    </Card>
+  );
+}
+
+/**
+ * A labelled field with an optional error message and an optional hint.
+ *
+ * The label is associated with the control by `htmlFor`. Read-only fields
+ * that are NOT form controls (the status badge) carry their own
+ * `aria-label` instead, so the label text still reaches the user.
+ */
+function ProfileField({
+  id,
+  label,
+  error,
+  hint,
+  children,
+}: {
+  id: string;
+  label: string;
+  error?: string;
+  hint?: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <div className="space-y-2">
+      <Label htmlFor={id}>{label}</Label>
+      {children}
+      {error ? (
+        <p className="text-xs text-destructive">{error}</p>
+      ) : hint ? (
+        <p className="text-xs text-muted-foreground">{hint}</p>
+      ) : null}
     </div>
   );
 }

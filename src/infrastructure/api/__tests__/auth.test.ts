@@ -4,8 +4,10 @@ import {
   getTokenExpiry,
   forgotPassword,
   login,
+  me,
   superadminLogin,
   superadminLogout,
+  updateMe,
   verifyOtp,
 } from "@/infrastructure/api/auth";
 
@@ -105,6 +107,20 @@ describe("auth endpoint paths", () => {
     await verifyOtp({ email: "a@b.com", code: "123456" }).catch(() => undefined);
     expect(lastCall().url).toBe("/api/v1/auth/otp-verify");
   });
+
+  it("reads the signed-in user's own profile from /auth/me", async () => {
+    // `app/domains/auth/router.py:102` — `GET /api/v1/auth/me`
+    await me().catch(() => undefined);
+    expect(lastCall().url).toBe("/api/v1/auth/me");
+    expect(lastCall().init.method ?? "GET").toBe("GET");
+  });
+
+  it("patches the signed-in user's own profile on /auth/me", async () => {
+    // `app/domains/auth/router.py:135` — `PATCH /api/v1/auth/me`
+    await updateMe({ full_name: "Sarah A. Al-Otaibi" }).catch(() => undefined);
+    expect(lastCall().url).toBe("/api/v1/auth/me");
+    expect(lastCall().init.method).toBe("PATCH");
+  });
 });
 
 describe("auth request bodies", () => {
@@ -118,6 +134,22 @@ describe("auth request bodies", () => {
   it("sends `email` for forgot-password", async () => {
     await forgotPassword("a@b.com").catch(() => undefined);
     expect(lastCall().init.body).toEqual({ email: "a@b.com" });
+  });
+
+  it("sends the self-service profile fields in snake_case", async () => {
+    // `UserUpdate` declares `full_name`, `full_name_ar` and `position_title`
+    // only (`app/domains/auth/schemas.py`). The wire is snake_case; the
+    // backend rejects an unknown field, so the spelling is load-bearing.
+    await updateMe({
+      full_name: "Sarah A. Al-Otaibi",
+      full_name_ar: "سارة العتيبي",
+      position_title: "Laboratory Director",
+    }).catch(() => undefined);
+    expect(lastCall().init.body).toEqual({
+      full_name: "Sarah A. Al-Otaibi",
+      full_name_ar: "سارة العتيبي",
+      position_title: "Laboratory Director",
+    });
   });
 });
 

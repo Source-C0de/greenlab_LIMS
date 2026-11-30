@@ -25,6 +25,7 @@ import type {
   ClientRepository,
   ClientQuery,
   ClientDraft,
+  ClientPatch,
 } from "@/domain/client/ports";
 import type { Result } from "@/domain/shared/result";
 import { Ok, Err, notFound } from "@/domain/shared/result";
@@ -167,5 +168,62 @@ export const mockClientRepository: ClientRepository = {
     };
     store = [created, ...store];
     return Ok(created);
+  },
+
+  async update(id: string, patch: ClientPatch): Promise<Result<Client>> {
+    const index = store.findIndex((c) => c.id === id);
+    if (index === -1) {
+      return Err(notFound(`Client ${id} not found`));
+    }
+
+    const current = store[index];
+    // A field the patch does not mention is LEFT ALONE — the same
+    // `exclude_unset` semantics the backend's PATCH applies. An explicit
+    // `""` clears the value (the backend stores NULL for that); an omitted
+    // key changes nothing.
+    const updated: Client = {
+      ...current,
+      ...(patch.name !== undefined ? { nameEn: patch.name } : {}),
+      ...(patch.contactEmail !== undefined
+        ? { email: patch.contactEmail }
+        : {}),
+      ...(patch.contactPhone !== undefined
+        ? {
+            phone: patch.contactPhone,
+            ...(patch.contactPhone
+              ? { contactPhone: patch.contactPhone }
+              : { contactPhone: undefined }),
+          }
+        : {}),
+      ...(patch.contactPerson !== undefined
+        ? {
+            contactPerson: patch.contactPerson
+              ? patch.contactPerson
+              : undefined,
+          }
+        : {}),
+      ...(patch.address !== undefined ? { address: patch.address } : {}),
+      ...(patch.vatNo !== undefined ? { vatNo: patch.vatNo } : {}),
+      ...(patch.city !== undefined ? { city: patch.city } : {}),
+      ...(patch.building !== undefined
+        ? {
+            building: patch.building ? patch.building : undefined,
+          }
+        : {}),
+      ...(patch.area !== undefined
+        ? { area: patch.area ? patch.area : undefined }
+        : {}),
+      ...(patch.postalCode !== undefined
+        ? {
+            postalCode: patch.postalCode ? patch.postalCode : undefined,
+          }
+        : {}),
+      ...(patch.country !== undefined
+        ? { country: patch.country ? patch.country : undefined }
+        : {}),
+    };
+
+    store = store.map((c, i) => (i === index ? updated : c));
+    return Ok(updated);
   },
 };

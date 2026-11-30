@@ -23,7 +23,13 @@
  * AuthContext refactor.
  */
 
-import type { AuthSession, Credentials, Session } from "@/domain/identity/ports";
+import type {
+  AuthSession,
+  Credentials,
+  ProfilePatch,
+  Session,
+} from "@/domain/identity/ports";
+import { applyProfilePatch } from "@/domain/identity/ports";
 import type { AuthUser } from "@/domain/identity/model";
 import { mockUsers, type SaaSUser } from "@/infrastructure/mock/data/users";
 import { PLATFORM_ROLES, TENANT_ROLES, type Role } from "@/shared/lib/types";
@@ -107,8 +113,10 @@ export function mockUserFor(role: Role): AuthUser {
       email: seeded.email,
       fullName: seeded.fullNameEn,
       fullNameAr: seeded.fullNameAr || null,
+      positionTitle: seeded.positionTitle ?? null,
       role: seeded.role,
       isActive: seeded.status !== "suspended" && seeded.status !== "disabled",
+      status: seeded.status,
       // `SaaSUser` carries no `clientId`, so the client role keeps the seeded
       // `C001` linkage the mock has always used.
       clientId: role === "client" ? "C001" : null,
@@ -130,8 +138,10 @@ export function mockUserFor(role: Role): AuthUser {
       .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
       .join(" "),
     fullNameAr: null,
+    positionTitle: null,
     role,
     isActive: true,
+    status: "active",
     clientId: null,
     lastLoginAt: now,
     createdAt: now,
@@ -201,6 +211,26 @@ function createMockAuthSession(): AuthSession & { setRole(role: Role): void } {
       nextGeneration();
       currentSession = session;
       publish();
+    },
+
+    async updateCurrentUser(patch: ProfilePatch): Promise<Session> {
+      // Mock mode has no server, so the "server" is the session itself: apply
+      // the patch to the current user and publish. The HTTP adapter does the
+      // same thing after a real `PATCH /auth/me`, so the page behaves
+      // identically in both modes.
+      if (!currentSession) {
+        throw new Error("There is no signed-in user to update.");
+      }
+      nextGeneration();
+      currentSession = {
+        ...currentSession,
+        user: {
+          ...applyProfilePatch(currentSession.user, patch),
+          updatedAt: new Date().toISOString(),
+        },
+      };
+      publish();
+      return currentSession;
     },
 
     async signOut(): Promise<void> {
