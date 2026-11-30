@@ -36,6 +36,14 @@
  *   - an empty client / no line items → `validation_failed`
  *   - editing or issuing an issued one → `validation_failed` (the backend
  *     answers 400, which the HTTP adapter maps to `validation_failed`)
+ *
+ * ## A REISSUE IS A DRAFT, THEN AN ISSUE
+ *
+ * `reissue` does NOT mint a new issued number. It copies the issued
+ * quotation into an editable DRAFT — the user edits it in the wizard and
+ * issues it afterwards. The ORIGINAL STAYS `issued` until that draft is
+ * itself issued; only then does the original become `superseded` and the
+ * new version become `reissued`. The backend does exactly the same.
  */
 
 import type {
@@ -361,16 +369,47 @@ export const mockQuotationRepository: QuotationRepository = {
     }
 
     const draft = mockDrafts[index];
+
+    // A REISSUE DRAFT issues as `reissued` and supersedes the version it
+    // replaces — in the same step, exactly as the backend does. The
+    // "no longer current" guard stops two drafts from the same original
+    // from both becoming a current version.
+    let original: Quotation | undefined;
+    if (draft.reissuedFrom) {
+      original = mockQuotations.find((q) => q.id === draft.reissuedFrom);
+      if (!original || !isIssued(original)) {
+        return Err(
+          validationFailed(
+            "The quotation this reissue replaces is no longer current.",
+          ),
+        );
+      }
+    }
+
+    const now = new Date().toISOString();
     const issued: Quotation = {
       ...recalculate(draft),
       // The issued number replaces the draft number, so the two can never
       // disagree — the same rule the backend's `issue_quotation` applies.
       id: allocateIssuedNumber(),
       draftNumber: undefined,
-      status: "issued",
+      status: draft.reissuedFrom ? "reissued" : "issued",
       issueDate: draft.issueDate || new Date().toISOString().slice(0, 10),
-      updatedAt: new Date().toISOString(),
+      updatedAt: now,
     };
+
+    // The original becomes `superseded` only now — while the reissue draft
+    // was being edited it was still the current version.
+    if (original) {
+      const originalIndex = mockQuotations.indexOf(original);
+      if (originalIndex >= 0) {
+        mockQuotations[originalIndex] = {
+          ...original,
+          status: "superseded",
+          updatedAt: now,
+        };
+      }
+    }
 
     mockDrafts.splice(index, 1);
     mockQuotations.unshift(issued);
@@ -465,29 +504,30 @@ export const mockQuotationRepository: QuotationRepository = {
     // The COPY DEEP-COPIES the children: sharing the line items would
     // move them to the new row and leave the original printing empty.
     const now = new Date().toISOString();
-    const reissued: Quotation = {
+    const draft: Quotation = {
       ...original,
-      id: allocateIssuedNumber(),
-      draftNumber: undefined,
-      status: "reissued",
+      // A reissue starts as an editable DRAFT — it consumes a D number,
+      // not an issued one, and it does not touch the original's status.
+      id: undefined,
+      draftNumber: allocateDraftNumber(),
+      status: "draft",
       reissuedFrom: original.id,
       lineItems: original.lineItems.map((item) => ({ ...item })),
       clientSnapshot: { ...original.clientSnapshot },
+      // The sign-off is NOT carried over: a fresh version needs its own
+      // approval. The backend's fresh row has these NULL.
+      approvedBy: undefined,
+      approvedAt: undefined,
+      rejectedBy: undefined,
+      rejectedAt: undefined,
+      rejectionReason: undefined,
+      createdBy: currentActor(),
       createdAt: now,
       updatedAt: now,
+      draftId: localUid(),
     };
 
-    // The original is PRESERVED — only its status becomes `superseded`,
-    // so the list shows which version is current.
-    const index = mockQuotations.indexOf(original);
-    if (index >= 0) {
-      mockQuotations[index] = {
-        ...original,
-        status: "superseded",
-        updatedAt: now,
-      };
-    }
-    mockQuotations.unshift(reissued);
-    return Ok(reissued);
+    mockDrafts.unshift(draft);
+    return Ok(draft);
   },
 };

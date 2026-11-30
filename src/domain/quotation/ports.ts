@@ -73,10 +73,11 @@ export interface QuotationRepository {
    */
   reject(id: string, reason: string): Promise<Result<Quotation>>;
   /**
-   * Issues a NEW version and supersedes the original.
+   * Starts a reissue: copies an ISSUED quotation into an editable DRAFT.
    *
-   * The original is preserved — only its status becomes `superseded`. The
-   * returned quotation is the NEW version, with its own number.
+   * The returned quotation is that draft — it carries a DRAFT number, not
+   * an issued one, and the original stays `issued` until the draft is
+   * itself issued.
    */
   reissue(id: string): Promise<Result<Quotation>>;
 }

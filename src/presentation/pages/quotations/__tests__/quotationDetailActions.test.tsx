@@ -121,7 +121,7 @@ function quotation(overrides: Record<string, unknown> = {}) {
 }
 
 /** A repository that serves one quotation and records the lifecycle calls. */
-function makeRepository(row: Record<string, unknown>) {
+function makeRepository(row: Record<string, unknown>, reissueFails = false) {
   const calls: { approve: string[]; reject: string[]; reissue: string[] } = {
     approve: [],
     reject: [],
@@ -166,9 +166,19 @@ function makeRepository(row: Record<string, unknown>) {
     },
     async reissue(id) {
       calls.reissue.push(id);
+      if (reissueFails) {
+        return { ok: false, error: { code: "validation_failed", message: "no" } } as never;
+      }
+      // The reissue is now an editable DRAFT copy — it carries a DRAFT
+      // number, not an issued one, and the original stays `issued`.
       return {
         ok: true,
-        value: quotation({ id: "QUO-2026-0002", status: "reissued", reissuedFrom: id }) as never,
+        value: quotation({
+          id: undefined,
+          draftNumber: "QUO-2026-D0007",
+          status: "draft",
+          reissuedFrom: id,
+        }) as never,
       };
     },
   };
@@ -201,8 +211,11 @@ function submitButton(): HTMLButtonElement | undefined {
 
 // ── Render ─────────────────────────────────────────────────────────────────
 
-async function renderDetail(row: Record<string, unknown>) {
-  const { repo, calls } = makeRepository(row);
+async function renderDetail(
+  row: Record<string, unknown>,
+  reissueFails = false,
+) {
+  const { repo, calls } = makeRepository(row, reissueFails);
   (container as { quotations: QuotationRepository }).quotations = repo;
 
   // `QuotationPreview` awaits `document.fonts.ready` before laying the
@@ -425,7 +438,7 @@ describe("the issued quotation's detail page", () => {
     expect(calls.reject).toEqual(["QUO-2026-0001:Prices too low"]);
   });
 
-  it("reissues to a NEW quotation and lands on it", async () => {
+  it("opens the wizard on the reissue DRAFT", async () => {
     const { calls, loc } = await renderDetail(quotation({ status: "issued" }));
 
     await act(async () => {
@@ -434,7 +447,22 @@ describe("the issued quotation's detail page", () => {
     });
 
     expect(calls.reissue).toEqual(["QUO-2026-0001"]);
-    // The user lands on the version they just made.
-    expect(loc.history[loc.history.length - 1]).toBe("/quotations/QUO-2026-0002");
+    // The reissue is an editable DRAFT — the user lands in the wizard on
+    // it, so they can change what needs changing and issue it again.
+    expect(loc.history[loc.history.length - 1]).toBe(
+      "/quotations/new?draft=QUO-2026-D0007",
+    );
+  });
+
+  it("stays on the page when the reissue fails", async () => {
+    const { loc } = await renderDetail(quotation({ status: "issued" }), true);
+
+    await act(async () => {
+      (buttonWith("Reissue") as HTMLButtonElement).click();
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    });
+
+    // No navigation — the user is still looking at the quotation.
+    expect(loc.history[loc.history.length - 1]).toBe("/quotations/QUO-2026-0001");
   });
 });

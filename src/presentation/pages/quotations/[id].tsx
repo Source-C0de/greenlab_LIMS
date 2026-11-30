@@ -14,14 +14,17 @@
  *   superseded → Print only. It is HISTORY: the version that replaced it
  *                 is the current one, and its content is frozen.
  *
- * ## REISSUE MAKES A NEW QUOTATION, NOT AN EDIT
+ * ## REISSUE OPENS THE WIZARD ON A DRAFT COPY
  *
  * An issued quotation is a contractual document — the client may be
  * holding its PDF. So "edit" on an issued quotation cannot edit it: it
- * creates a NEW version with a fresh number, and the original flips to
- * `superseded` and is preserved. The page therefore navigates to the NEW
- * quotation's detail page after a reissue — the user lands on the thing
- * they just made.
+ * creates a NEW version with a fresh number, and the original is
+ * preserved and stays `issued` until that new version is itself issued
+ * (only then does the original become `superseded`).
+ *
+ * The reissue therefore lands the user in the WIZARD on the new draft,
+ * pre-loaded with the original's content — they change what needs
+ * changing and issue it again.
  *
  * ## APPROVE / REJECT ARE SIGN-OFF RECORDS
  *
@@ -76,7 +79,8 @@ const LABELS = {
                    ar: "تعذّر اعتماد عرض السعر." } as const,
   rejectFailed: { en: "Could not record the rejection.",
                   ar: "تعذّر تسجيل الرفض." } as const,
-  reissueDone: { en: "Reissued as {number}.", ar: "أُعيد إصداره برقم {number}." } as const,
+  reissueDraftDone: { en: "Reissue draft {number} created. Edit it, then issue it.",
+                      ar: "تم إنشاء مسودة إعادة الإصدار {number}. عدّلها ثم أصدرها." } as const,
   approveDone: { en: "Quotation approved.", ar: "تم اعتماد عرض السعر." } as const,
   rejectDone:  { en: "Rejection recorded.", ar: "تم تسجيل الرفض." } as const,
 };
@@ -194,12 +198,14 @@ export default function QuotationDetail() {
         toast.error(pick(LABELS.reissueFailed));
         return;
       }
-      // The new version is a DIFFERENT quotation — land the user on it.
-      const next = quotationNumber(result.value);
+      // The reissue is now an editable DRAFT — a copy of the issued
+      // quotation, with its own draft number. Open the wizard on it so the
+      // user can change what needs changing and issue it again.
+      const draft = quotationNumber(result.value);
       toast.success(
-        pick(LABELS.reissueDone).replace("{number}", next),
+        pick(LABELS.reissueDraftDone).replace("{number}", draft),
       );
-      navigate(`/quotations/${encodeURIComponent(next)}`);
+      navigate(`/quotations/new?draft=${encodeURIComponent(draft)}`);
     } finally {
       setBusy(false);
     }

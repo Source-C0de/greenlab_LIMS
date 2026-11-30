@@ -193,8 +193,11 @@ export interface Quotation {
    * The organised number of the quotation this one REISSUED.
    *
    * A reissue is a NEW quotation, not an edit of the old one: the original
-   * is preserved and flips to `superseded`, and this one carries a fresh
-   * number plus a link back to it.
+   * is preserved and stays `issued` until the new version is itself
+   * issued, and this one carries a fresh number plus a link back to it.
+   *
+   * The link is written when the reissue DRAFT is created, so a draft
+   * that will become a reissue already carries its lineage.
    */
   readonly reissuedFrom?: string;
 }

@@ -219,8 +219,8 @@ const QUOTATION_ROUTES = [
   "POST /api/v1/quotations/{quotation_id}/issue",
   "DELETE /api/v1/quotations/{quotation_id}",
   // The lifecycle actions on an ISSUED quotation: a sign-off, a
-  // rejection with a required reason, and a reissue that produces a new
-  // version.
+  // rejection with a required reason, and a reissue that starts an
+  // editable draft copy.
   "POST /api/v1/quotations/{quotation_id}/approve",
   "POST /api/v1/quotations/{quotation_id}/reject",
   "POST /api/v1/quotations/{quotation_id}/reissue",

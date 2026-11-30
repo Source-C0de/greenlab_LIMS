@@ -331,10 +331,11 @@ export function rejectQuotation(
 }
 
 /**
- * POST /quotations/{id}/reissue — issue a NEW version.
+ * POST /quotations/{id}/reissue — START a reissue.
  *
- * The original is preserved and flips to `superseded`; the response is the
- * NEW version, with its own number and a link back to the one it replaced.
+ * The response is the new editable DRAFT — a copy of the issued
+ * quotation, with a draft number and a link back to the version it will
+ * replace. The original stays `issued` until that draft is itself issued.
  */
 export function reissueQuotation(id: string): Promise<QuotationWire> {
   return fetchEnvelope<QuotationWire>(

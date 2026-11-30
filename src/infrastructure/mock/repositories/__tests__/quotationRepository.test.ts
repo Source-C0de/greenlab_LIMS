@@ -14,6 +14,8 @@
  *   - a number is NEVER reused, even after the row holding it is deleted
  *   - the draft and issued sequences are INDEPENDENT
  *   - an issued quotation cannot be edited, re-issued or deleted
+ *   - a REISSUE is two steps: it starts an editable DRAFT copy, and only
+ *     when that draft is issued does the original become `superseded`
  *   - the error CODE for a given condition matches the HTTP adapter's
  *
  * The store is module-level and mutable, so every test resets it.
@@ -488,25 +490,41 @@ describe("reject", () => {
 });
 
 describe("reissue", () => {
-  it("creates a NEW version and supersedes the original", async () => {
+  it("creates an editable DRAFT copy and leaves the original issued", async () => {
     const issued = await issuedQuotation();
 
     const result = await repo.reissue(issued.id!);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
 
-    // The new version has its OWN number and a link back to the original.
-    expect(result.value.id).not.toBe(issued.id);
-    expect(result.value.id).toMatch(/^QUO-\d{4}-\d{4}$/);
-    expect(result.value.status).toBe("reissued");
+    // The copy is a DRAFT — it carries a D number, not an issued one.
+    expect(result.value.status).toBe("draft");
+    expect(result.value.id).toBeUndefined();
+    expect(result.value.draftNumber).toMatch(/^QUO-\d{4}-D\d{4}$/);
     expect(result.value.reissuedFrom).toBe(issued.id);
 
-    // The original is PRESERVED and marked superseded.
+    // The original is PRESERVED and stays the current version until the
+    // reissue draft is itself issued.
     const original = await repo.get(issued.id!);
     expect(original.ok).toBe(true);
     if (!original.ok) return;
-    expect(original.value.status).toBe("superseded");
-    expect(original.value.lineItems.length).toBe(issued.lineItems.length);
+    expect(original.value.status).toBe("issued");
+  });
+
+  it("lets the reissue draft be edited", async () => {
+    // The whole point of the flow: the wizard's autosave PATCHes the
+    // reissue draft.
+    const issued = await issuedQuotation();
+    const reissued = await repo.reissue(issued.id!);
+    expect(reissued.ok).toBe(true);
+    if (!reissued.ok) return;
+
+    const patched = await repo.update(reissued.value.draftNumber!, {
+      subject: "Revised",
+    });
+    expect(patched.ok).toBe(true);
+    if (!patched.ok) return;
+    expect(patched.value.subject).toBe("Revised");
   });
 
   it("COPIES the line items rather than moving them", async () => {
@@ -520,7 +538,6 @@ describe("reissue", () => {
     expect(result.value.lineItems.length).toBe(issued.lineItems.length);
     // Distinct object identities — a copy, not an alias.
     expect(result.value.lineItems[0]).not.toBe(issued.lineItems[0]);
-    expect(result.value.lineItems[0].id).toBe(issued.lineItems[0].id);
 
     const original = await repo.get(issued.id!);
     expect(original.ok).toBe(true);
@@ -528,29 +545,37 @@ describe("reissue", () => {
     expect(original.value.lineItems.length).toBe(issued.lineItems.length);
   });
 
+  it("starts the reissue draft with a CLEAN sign-off", async () => {
+    // A fresh version needs its own approval — it must not inherit the
+    // original's.
+    const issued = await issuedQuotation();
+    await repo.approve(issued.id!);
+    await repo.reject(issued.id!, "Prices too low");
+
+    const result = await repo.reissue(issued.id!);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.approvedBy).toBeUndefined();
+    expect(result.value.approvedAt).toBeUndefined();
+    expect(result.value.rejectedBy).toBeUndefined();
+    expect(result.value.rejectedAt).toBeUndefined();
+    expect(result.value.rejectionReason).toBeUndefined();
+  });
+
   it("refuses to reissue a superseded quotation", async () => {
     const issued = await issuedQuotation();
     const first = await repo.reissue(issued.id!);
     expect(first.ok).toBe(true);
     if (!first.ok) return;
+    // Issue the reissue draft — only then does the original become
+    // `superseded`.
+    const version2 = await repo.issue(first.value.draftNumber!);
+    expect(version2.ok).toBe(true);
 
     const again = await repo.reissue(issued.id!);
     expect(again.ok).toBe(false);
     if (again.ok) return;
     expect(again.error.code).toBe("validation_failed");
-  });
-
-  it("lets a reissued quotation be reissued again", async () => {
-    const issued = await issuedQuotation();
-    const first = await repo.reissue(issued.id!);
-    expect(first.ok).toBe(true);
-    if (!first.ok) return;
-
-    const second = await repo.reissue(first.value.id!);
-    expect(second.ok).toBe(true);
-    if (!second.ok) return;
-    expect(second.value.id).not.toBe(first.value.id);
-    expect(second.value.reissuedFrom).toBe(first.value.id);
   });
 
   it("refuses to reissue a draft", async () => {
@@ -562,5 +587,60 @@ describe("reissue", () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error.code).toBe("validation_failed");
+  });
+});
+
+describe("issuing a reissue draft", () => {
+  it("marks the issued reissue as reissued and supersedes the original", async () => {
+    const issued = await issuedQuotation();
+    const reissued = await repo.reissue(issued.id!);
+    expect(reissued.ok).toBe(true);
+    if (!reissued.ok) return;
+
+    const version2 = await repo.issue(reissued.value.draftNumber!);
+    expect(version2.ok).toBe(true);
+    if (!version2.ok) return;
+    expect(version2.value.status).toBe("reissued");
+    expect(version2.value.id).toMatch(/^QUO-\d{4}-\d{4}$/);
+    expect(version2.value.draftNumber).toBeUndefined();
+    expect(version2.value.reissuedFrom).toBe(issued.id);
+
+    // The original becomes `superseded` only now.
+    const original = await repo.get(issued.id!);
+    expect(original.ok).toBe(true);
+    if (!original.ok) return;
+    expect(original.value.status).toBe("superseded");
+    expect(original.value.total).toBe(issued.total);
+  });
+
+  it("issues an ordinary draft as issued, not reissued", async () => {
+    // Guards against an inverted branch.
+    const created = await repo.create(input());
+    expect(created.ok).toBe(true);
+    if (!created.ok) return;
+
+    const issued = await repo.issue(created.value.draftNumber!);
+    expect(issued.ok).toBe(true);
+    if (!issued.ok) return;
+    expect(issued.value.status).toBe("issued");
+    expect(issued.value.reissuedFrom).toBeUndefined();
+  });
+
+  it("refuses to issue a reissue draft whose original was superseded", async () => {
+    // The race guard — two drafts from the same original must not both
+    // become the current version.
+    const issued = await issuedQuotation();
+    const draftA = await repo.reissue(issued.id!);
+    const draftB = await repo.reissue(issued.id!);
+    expect(draftA.ok && draftB.ok).toBe(true);
+    if (!draftA.ok || !draftB.ok) return;
+
+    const version2 = await repo.issue(draftA.value.draftNumber!);
+    expect(version2.ok).toBe(true);
+
+    const version3 = await repo.issue(draftB.value.draftNumber!);
+    expect(version3.ok).toBe(false);
+    if (version3.ok) return;
+    expect(version3.error.code).toBe("validation_failed");
   });
 });
