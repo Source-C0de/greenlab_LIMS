@@ -63,19 +63,24 @@ const LABELS = {
   selected:  { en: "Selected",                         ar: "محدد" } as Label,
   cancel:    { en: "Cancel",                           ar: "إلغاء" } as Label,
   create:    { en: "Create client",                    ar: "إنشاء العميل" } as Label,
-  // Add-new sub-form
+  // Add-new sub-form.
+  //
+  // The contact-block labels below are the CANONICAL wording, shared with
+  // the clients page (`shared/i18n/domains/clients`) and the printed
+  // quotation's customer block (`QuotationPreview.tsx`). A client must not
+  // see "VAT number" on one screen and "VAT Ref." on another.
   nameEn:    { en: "Company name (EN)",                ar: "اسم الشركة (إنجليزي)" } as Label,
   nameAr:    { en: "Company name (AR)",                ar: "اسم الشركة (عربي)" } as Label,
-  vatNo:     { en: "VAT number",                       ar: "الرقم الضريبي" } as Label,
+  vatNo:     { en: "VAT Ref.",                         ar: "الرقم الضريبي للعميل" } as Label,
   contact:   { en: "Contact person",                   ar: "الشخص المسؤول" } as Label,
   email:     { en: "Email",                            ar: "البريد الإلكتروني" } as Label,
   phone:     { en: "Phone",                            ar: "الهاتف" } as Label,
-  mobile:    { en: "Mobile number",                    ar: "رقم الجوال" } as Label,
+  mobile:    { en: "Mobile",                           ar: "رقم الجوال" } as Label,
   address:   { en: "Address",                          ar: "العنوان" } as Label,
   city:      { en: "City",                             ar: "المدينة" } as Label,
   building:  { en: "Building",                         ar: "المبنى" } as Label,
-  area:      { en: "Area / District",                  ar: "المنطقة / الحي" } as Label,
-  postalCode: { en: "Postal code",                     ar: "الرمز البريدي" } as Label,
+  area:      { en: "Area",                             ar: "المنطقة" } as Label,
+  postalCode: { en: "Post code",                       ar: "الرمز البريدي" } as Label,
   country:   { en: "Country",                          ar: "الدولة" } as Label,
 } as const;
 

@@ -18,10 +18,21 @@ export interface ClientQuery extends PageRequest {
 export interface ClientDraft {
   readonly name: string;
   readonly contactEmail?: string;
+  /** The client's mobile number — the form's "Mobile" field. */
   readonly contactPhone?: string;
   readonly contactPerson?: string;
   readonly address?: string;
   readonly code?: string;
+  // --- The client contact block -------------------------------------------
+  // The columns the backend added for the client information block. All
+  // optional — a client created through the legacy customer-master export
+  // carries none of them.
+  readonly vatNo?: string;
+  readonly building?: string;
+  readonly area?: string;
+  readonly city?: string;
+  readonly postalCode?: string;
+  readonly country?: string;
 }
 
 export interface ClientRepository {

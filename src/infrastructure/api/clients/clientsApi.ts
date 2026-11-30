@@ -58,6 +58,19 @@ export interface ClientWire {
   financial_account: string | null;
   /** The named contact on the account. */
   contact_person: string | null;
+  // --- The client contact block -------------------------------------------
+  // The columns the backend added for the client information block. The
+  // backend always emits these keys — `null` when the client has no value.
+  /** Saudi VAT registration number, e.g. `"300012345600003"`. */
+  vat_no: string | null;
+  /** Building name or number. */
+  building: string | null;
+  /** District / area / street. */
+  area: string | null;
+  city: string | null;
+  /** Postal code, e.g. `"11432"`. */
+  postal_code: string | null;
+  country: string | null;
   is_active: boolean;
   created_at: string;
   updated_at: string;
@@ -75,6 +88,12 @@ interface ClientCreateWire {
   code?: string | null;
   financial_account?: string | null;
   contact_person?: string | null;
+  vat_no?: string | null;
+  building?: string | null;
+  area?: string | null;
+  city?: string | null;
+  postal_code?: string | null;
+  country?: string | null;
   is_active?: boolean;
 }
 
@@ -86,6 +105,12 @@ interface ClientUpdateWire {
   code?: string | null;
   financial_account?: string | null;
   contact_person?: string | null;
+  vat_no?: string | null;
+  building?: string | null;
+  area?: string | null;
+  city?: string | null;
+  postal_code?: string | null;
+  country?: string | null;
   is_active?: boolean;
 }
 

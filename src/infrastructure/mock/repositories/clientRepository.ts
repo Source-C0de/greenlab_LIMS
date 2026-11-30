@@ -145,18 +145,25 @@ export const mockClientRepository: ClientRepository = {
     // The fixture is a frozen module-level array; the mock store keeps its own
     // copy so a created client shows up in the list without mutating the
     // shared fixture (which other tests read).
+    //
+    // The shape matches the HTTP adapter's `mapClient` exactly — the two
+    // adapters must not disagree about what a client looks like.
     const created: Client = {
       id: `C${String(store.length + 1).padStart(3, "0")}`,
       nameEn: draft.name,
       nameAr: "",
       sector: "Other",
-      vatNo: "",
+      vatNo: draft.vatNo ?? "",
       email: draft.contactEmail ?? "",
       phone: draft.contactPhone ?? "",
       ...(draft.contactPhone ? { contactPhone: draft.contactPhone } : {}),
       ...(draft.contactPerson ? { contactPerson: draft.contactPerson } : {}),
       address: draft.address ?? "",
-      city: "",
+      city: draft.city ?? "",
+      ...(draft.building ? { building: draft.building } : {}),
+      ...(draft.area ? { area: draft.area } : {}),
+      ...(draft.postalCode ? { postalCode: draft.postalCode } : {}),
+      ...(draft.country ? { country: draft.country } : {}),
     };
     store = [created, ...store];
     return Ok(created);

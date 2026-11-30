@@ -193,6 +193,13 @@ const LABELS = {
   quotationNumber:   { en: "Quotation number",          ar: "رقم عرض السعر" } as Label,
 
   // ---- The two-column info block: customer ǀ quotation details ----
+  //
+  // The CUSTOMER block's field labels below are the CANONICAL wording for
+  // the client contact block — the same strings the clients page uses
+  // (`shared/i18n/domains/clients`) and the quotation wizard's client
+  // picker (`ClientPicker.tsx`). A client must not see "VAT Ref." on one
+  // screen and "VAT number" on another, so the three files point at each
+  // other.
   customerHeading:   { en: "Customer",                  ar: "العميل" } as Label,
   quotationHeading:  { en: "Quotation details",         ar: "بيانات عرض السعر" } as Label,
   customerName:      { en: "Customer Name",             ar: "اسم العميل" } as Label,

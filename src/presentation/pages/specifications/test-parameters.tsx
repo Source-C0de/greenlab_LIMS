@@ -78,7 +78,12 @@ function truncateUuid(id: string): string {
 export default function TestParameterCatalogue() {
   const { language, currentRole } = useAppContext();
   const isRtl = language === "ar";
-  const isAdmin = currentRole === "admin";
+  // The catalogue is a LAB-OWNED resource: the Lab Manager maintains the
+  // test parameters, exactly as they maintain the specifications
+  // themselves. The backend allows the same two roles to write
+  // (`require_role(UserRole.admin, UserRole.lab_manager)` on the
+  // specification routes), so the two sides agree.
+  const canWrite = currentRole === "admin" || currentRole === "lab_manager";
   const apiOn = isApiEnabled();
 
   // --- Filters / search state ---
@@ -329,7 +334,7 @@ export default function TestParameterCatalogue() {
           <Button variant="outline">
             <Download className="me-2 h-4 w-4" /> {isRtl ? "تصدير" : "Export"}
           </Button>
-          {isAdmin && (
+          {canWrite && (
             <Button onClick={() => setAddOpen(true)} disabled={!apiOn}>
               <Plus className="me-2 h-4 w-4" />
               {isRtl ? "إضافة معلمة" : "Add Parameter"}
@@ -559,7 +564,7 @@ export default function TestParameterCatalogue() {
                     )}
                   </TableCell>
                   <TableCell>
-                    {isAdmin ? (
+                    {canWrite ? (
                       <button
                         type="button"
                         onClick={() => handleToggleActive(row)}
@@ -608,7 +613,7 @@ export default function TestParameterCatalogue() {
                       >
                         <Eye className="h-4 w-4" />
                       </Button>
-                      {isAdmin && (
+                      {canWrite && (
                         <>
                           <Button
                             variant="ghost"
@@ -706,11 +711,11 @@ export default function TestParameterCatalogue() {
         </div>
       )}
 
-      {!isAdmin && (
+      {!canWrite && (
         <p className="text-xs text-muted-foreground italic">
           {isRtl
-            ? "الإضافة والتعديل والحذف متاحة فقط لحساب المسؤول."
-            : "Add, edit, and delete are available for admin only."}
+            ? "الإضافة والتعديل والحذف متاحة فقط للمسؤول ومدير المختبر."
+            : "Add, edit, and delete are available to the admin and the lab manager."}
         </p>
       )}
 
@@ -940,7 +945,7 @@ export default function TestParameterCatalogue() {
             <Button variant="outline" onClick={() => setViewTarget(null)}>
               {isRtl ? "إغلاق" : "Close"}
             </Button>
-            {isAdmin && viewTarget && (
+            {canWrite && viewTarget && (
               <Button
                 onClick={() => {
                   const t = viewTarget;

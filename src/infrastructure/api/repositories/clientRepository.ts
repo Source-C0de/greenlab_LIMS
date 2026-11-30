@@ -23,18 +23,15 @@
  *   - the backend has no sector column, so `sector` maps to `"Other"` — the
  *     same fallback the mock adapter's `toSector()` uses for a value outside
  *     the closed union.
- *   - the backend has no VAT number column, so `vatNo` maps to `""`.
- *   - the backend has no structured address (city / building / area /
- *     postal code / country), so `city` maps to `""` and the rest stay
- *     `undefined`. The whole postal line lands in `address`.
  *
- * THE DOMAIN MODEL IS RICHER THAN THE TABLE. The `clients` table carries a
- * name, a contact email, a contact phone, an address, a legacy account code
- * and a legacy account number. The domain model also wants a sector, a VAT
- * number and a structured address. Those columns do not exist yet, so the
- * adapter supplies the documented defaults rather than `undefined` where the
- * domain requires a value — the same three-tier rule the specification
- * adapter follows.
+ * THE CONTACT BLOCK IS REAL DATA NOW. The `clients` table grew the six
+ * client-information columns (vat_no, building, area, city, postal_code,
+ * country), so they map straight across. `vatNo` and `city` are REQUIRED in
+ * the domain model, so a NULL becomes `""` rather than `undefined` — a
+ * required field that is `undefined` renders as the literal string
+ * "undefined" in the customer block. The four optional ones stay
+ * `undefined` when absent, matching the existing `contactPhone` /
+ * `contactPerson` treatment.
  */
 
 import type { ClientQuery, ClientRepository, ClientDraft } from "@/domain/client/ports";
@@ -147,15 +144,19 @@ function mapClient(wire: ClientWire): Client {
     nameAr: "",
     // The backend has no sector column.
     sector: toSector(undefined),
-    // The backend has no VAT number column.
-    vatNo: "",
+    // Required in the domain model, so a NULL becomes "" — never undefined.
+    vatNo: wire.vat_no ?? "",
     email: wire.contact_email ?? "",
     phone: wire.contact_phone ?? "",
     ...(wire.contact_phone ? { contactPhone: wire.contact_phone } : {}),
     ...(wire.contact_person ? { contactPerson: wire.contact_person } : {}),
     address: wire.address ?? "",
-    // The backend has no structured address.
-    city: "",
+    // Required in the domain model, so a NULL becomes "" — never undefined.
+    city: wire.city ?? "",
+    ...(wire.building ? { building: wire.building } : {}),
+    ...(wire.area ? { area: wire.area } : {}),
+    ...(wire.postal_code ? { postalCode: wire.postal_code } : {}),
+    ...(wire.country ? { country: wire.country } : {}),
   };
 }
 
@@ -199,6 +200,12 @@ export const httpClientRepository: ClientRepository = {
         ...(draft.contactPerson ? { contact_person: draft.contactPerson } : {}),
         ...(draft.address ? { address: draft.address } : {}),
         ...(draft.code ? { code: draft.code } : {}),
+        ...(draft.vatNo ? { vat_no: draft.vatNo } : {}),
+        ...(draft.building ? { building: draft.building } : {}),
+        ...(draft.area ? { area: draft.area } : {}),
+        ...(draft.city ? { city: draft.city } : {}),
+        ...(draft.postalCode ? { postal_code: draft.postalCode } : {}),
+        ...(draft.country ? { country: draft.country } : {}),
       });
       return Ok(mapClient(wire));
     } catch (err) {

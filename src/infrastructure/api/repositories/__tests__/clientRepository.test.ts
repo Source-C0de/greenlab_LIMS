@@ -1,7 +1,7 @@
 /**
  * HTTP `ClientRepository` adapter — wire ↔ domain mapping and error mapping.
  *
- * The customer master is the one domain where the DOMAIN MODEL IS RICHER
+ * The customer master is the one domain where the DOMAIN MODEL WAS RICHER
  * THAN THE TABLE, so most of these tests are about what the adapter does
  * with the columns the backend does not have:
  *
@@ -10,16 +10,22 @@
  *     not agree on the shape of a client identifier — anything that joins a
  *     sample to a client by id must not assume one or the other.
  *
- *  2. **The missing columns.** The `clients` table has no Arabic name, no
- *     sector, no VAT number and no structured address. The domain model
- *     requires the first three, so the adapter supplies documented defaults
- *     (`""`, `"Other"`, `""`) rather than `undefined`. A `undefined` in a
- *     required field renders as "undefined" in the customer block.
+ *  2. **The columns the backend still does not have.** The `clients` table
+ *     has no Arabic name and no sector. The domain model requires both, so
+ *     the adapter supplies documented defaults (`""` and `"Other"`) rather
+ *     than `undefined`. A `undefined` in a required field renders as
+ *     "undefined" in the customer block.
  *
  *  3. **The nullable contact fields.** `contact_email` and `contact_phone`
  *     are `null` for source records that carried no valid address. They map
  *     to `""` for the required `email`/`phone` and stay `undefined` for the
  *     optional `contactPhone`/`contactPerson`.
+ *
+ *  4. **The client contact block.** The table grew six columns for the
+ *     client information block (vat_no, building, area, city, postal_code,
+ *     country). They map straight across — `vatNo` and `city` are required
+ *     in the domain model, so a NULL becomes `""`; the four optional ones
+ *     stay `undefined` when absent.
  *
  * The tests stub `fetch` and assert on the request the adapter actually made.
  * They run in a Node environment (no `window`), so they are immune to the
@@ -47,6 +53,12 @@ const WIRE_CLIENT = {
   code: "GL/7001-106",
   financial_account: "1130135",
   contact_person: "Molham Asfar",
+  vat_no: "300012345600003",
+  building: "Exit 7",
+  area: "Al Kharj Road",
+  city: "Riyadh",
+  postal_code: "11432",
+  country: "Kingdom of Saudi Arabia",
   is_active: true,
   created_at: "2024-01-01T08:00:00Z",
   updated_at: "2024-01-02T09:30:00Z",
@@ -63,6 +75,12 @@ const WIRE_CLIENT_BARE = {
   code: null,
   financial_account: null,
   contact_person: null,
+  vat_no: null,
+  building: null,
+  area: null,
+  city: null,
+  postal_code: null,
+  country: null,
 };
 
 function stubFetch(
@@ -124,7 +142,22 @@ describe("list", () => {
     expect(result.value.items[0].id).not.toBe(WIRE_CLIENT.code);
   });
 
-  it("defaults the columns the backend does not have", async () => {
+  it("maps the client contact block from the wire", async () => {
+    stubFetch(() => jsonResponse(pageEnvelope([WIRE_CLIENT], 1)));
+
+    const result = await repo.list();
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const client = result.value.items[0];
+    expect(client.vatNo).toBe("300012345600003");
+    expect(client.building).toBe("Exit 7");
+    expect(client.area).toBe("Al Kharj Road");
+    expect(client.city).toBe("Riyadh");
+    expect(client.postalCode).toBe("11432");
+    expect(client.country).toBe("Kingdom of Saudi Arabia");
+  });
+
+  it("defaults only the columns the backend still does not have", async () => {
     stubFetch(() => jsonResponse(pageEnvelope([WIRE_CLIENT], 1)));
 
     const result = await repo.list();
@@ -135,10 +168,19 @@ describe("list", () => {
     expect(client.nameAr).toBe("");
     // No sector column — "Other" is the fallback for an unknown sector.
     expect(client.sector).toBe("Other");
-    // No VAT number column.
+  });
+
+  it("maps a null contact block onto empty strings and undefined", async () => {
+    stubFetch(() => jsonResponse(pageEnvelope([WIRE_CLIENT_BARE], 1)));
+
+    const result = await repo.list();
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const client = result.value.items[0];
+    // Required in the domain model — a NULL becomes "", never undefined.
     expect(client.vatNo).toBe("");
-    // No structured address.
     expect(client.city).toBe("");
+    // Optional — absent when the backend has no value.
     expect(client.building).toBeUndefined();
     expect(client.area).toBeUndefined();
     expect(client.postalCode).toBeUndefined();
@@ -255,6 +297,12 @@ describe("create", () => {
       contactPhone: "+966502765853",
       contactPerson: "Molham Asfar",
       address: "Riyadh, KSA",
+      vatNo: "300012345600003",
+      building: "Exit 7",
+      area: "Al Kharj Road",
+      city: "Riyadh",
+      postalCode: "11432",
+      country: "Kingdom of Saudi Arabia",
     });
 
     expect(result.ok).toBe(true);
@@ -270,6 +318,13 @@ describe("create", () => {
     expect(body.contact_phone).toBe("+966502765853");
     expect(body.contact_person).toBe("Molham Asfar");
     expect(body.address).toBe("Riyadh, KSA");
+    // The client contact block.
+    expect(body.vat_no).toBe("300012345600003");
+    expect(body.building).toBe("Exit 7");
+    expect(body.area).toBe("Al Kharj Road");
+    expect(body.city).toBe("Riyadh");
+    expect(body.postal_code).toBe("11432");
+    expect(body.country).toBe("Kingdom of Saudi Arabia");
   });
 
   it("omits optional fields the draft did not supply", async () => {
@@ -287,6 +342,14 @@ describe("create", () => {
     expect(body.contact_phone).toBeUndefined();
     expect(body.contact_person).toBeUndefined();
     expect(body.address).toBeUndefined();
+    // The client contact block — omitted too, so the backend stores NULL
+    // rather than an empty string.
+    expect(body.vat_no).toBeUndefined();
+    expect(body.building).toBeUndefined();
+    expect(body.area).toBeUndefined();
+    expect(body.city).toBeUndefined();
+    expect(body.postal_code).toBeUndefined();
+    expect(body.country).toBeUndefined();
   });
 
   it("maps a 422 onto the domain's validation_failed code", async () => {
