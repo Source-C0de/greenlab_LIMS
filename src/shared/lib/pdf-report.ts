@@ -60,7 +60,7 @@ async function captureSection(
   node: HTMLDivElement,
   scale: number,
   label: string,
-): Promise<{ canvas: HTMLCanvasElement; dataUrl: string; pxWidth: number; pxHeight: number }> {
+): Promise<{ canvas: HTMLCanvasElement; pxWidth: number; pxHeight: number }> {
   // Pre-flight: log what we're about to capture so silent failures show up in
   // the browser console. This is the single most useful debugging hook when
   // html2canvas silently produces a blank canvas.
@@ -77,6 +77,55 @@ async function captureSection(
     // can parse the result.
     stripOklchFromSubtree(node);
 
+    /*
+      THE CAPTURE — and why the clone has to be reduced to the page alone.
+
+      html2canvas does not capture "the element"; it clones the WHOLE
+      document into a hidden iframe, lays that clone out, and rasterises a
+      region of it. Two consequences matter here.
+
+      1. THE CAPTURE IS SIZED FROM THE CLONE'S DOCUMENT, NOT THE ELEMENT.
+
+         In html2canvas's `renderElement`:
+
+             isBodyElement(clonedElement) || isHTMLElement(clonedElement)
+               ? parseDocumentSize(clonedElement.ownerDocument)
+               : parseBounds(context, clonedElement)
+
+         Our target is a `<div>`, so `isHTMLElement` is true and the capture
+         is sized from `parseDocumentSize` — the CLONE DOCUMENT's scroll
+         size. The clone carries the entire application: the sidebar, the
+         `MAIN` padding, the live preview, AND the hidden `.print-measure`
+         copy of the document. On the quotation page that clone document is
+         794×2587, while the page node occupies a 794×1123 box at offset
+         (0, 256) inside it. `parseDocumentSize` reports the offset as
+         (0, 0), so the rasterisation is translated by the wrong amount and
+         the page is smeared diagonally across the sheet.
+
+      2. THE APP SHELL STEALS THE WIDTH.
+
+         The shell is a flex row: the sidebar takes 256px and `MAIN`'s
+         `p-4 md:p-6 lg:p-8` takes another 48px, so the page's `w-full`
+         resolves to 490px instead of 794px. The document — sized for
+         794px — then overflows a 490px box and is squeezed and sheared
+         across the canvas.
+
+      Both are fixed by ONE move: in `onclone`, lift the captured node out
+      of the application tree and make it the sole child of the clone's
+      `<body>`. The clone document then IS the page — its size is the page's
+      size, the offset is (0, 0), and no shell can take any width.
+
+      The node has to be found again inside the clone: the clone is a fresh
+      document, so node identity does not survive. The node is therefore
+      stamped with a unique attribute that the clone preserves, and `onclone`
+      looks it up by that attribute.
+    */
+    const width = Math.max(node.scrollWidth, node.offsetWidth);
+    const height = Math.max(node.scrollHeight, node.offsetHeight);
+
+    const captureId = `pdf-capture-${Math.random().toString(36).slice(2)}`;
+    node.setAttribute("data-pdf-capture-id", captureId);
+
     canvas = await html2canvas(node, {
       scale,
       logging: false,
@@ -86,22 +135,51 @@ async function captureSection(
       useCORS: false,
       allowTaint: true,
       backgroundColor: RGB_WHITE,
+      // The capture region — the node's own box.
+      windowWidth: width,
+      windowHeight: height,
       /*
-        Bound the capture window to the node's OWN box.
+        Reduce the clone to the page alone.
 
-        html2canvas renders the region of the document at the node's position,
-        inside a canvas of `windowWidth × windowHeight`. If that window is
-        wider than the node, the canvas carries the node's content PLUS the
-        empty space beside it — and the node is then scaled down when it is
-        fitted onto the A4 sheet, so the content comes out smaller than the
-        design and its edges sit off-centre.
+        The target becomes the only child of `<body>`, so the clone's
+        document size equals the page's size and the page's offset inside
+        it is (0, 0) — which is what html2canvas assumes when it sizes the
+        capture from `parseDocumentSize`.
 
-        The node's own size is therefore used exactly: `scrollWidth`/
-        `scrollHeight` so a section taller than its box is not clipped, but
-        never wider than the node itself.
+        `<html>` and `<body>` are pinned to the capture box, and the page is
+        pinned to the capture width, so the layout cannot depend on the
+        shell that was just removed.
       */
-      windowWidth: Math.max(node.scrollWidth, node.offsetWidth),
-      windowHeight: Math.max(node.scrollHeight, node.offsetHeight),
+      onclone: (clonedDoc) => {
+        const target = clonedDoc.querySelector<HTMLElement>(
+          `[data-pdf-capture-id="${captureId}"]`,
+        );
+        if (!target) return;
+
+        const body = clonedDoc.body;
+        while (body.firstChild) body.removeChild(body.firstChild);
+        body.appendChild(target);
+
+        const root = clonedDoc.documentElement;
+        root.style.width = `${width}px`;
+        root.style.height = `${height}px`;
+        root.style.margin = "0";
+        root.style.padding = "0";
+        root.style.overflow = "hidden";
+
+        body.style.width = `${width}px`;
+        body.style.height = `${height}px`;
+        body.style.maxWidth = "none";
+        body.style.margin = "0";
+        body.style.padding = "0";
+        body.style.overflow = "hidden";
+
+        target.style.width = `${width}px`;
+        target.style.maxWidth = "none";
+        target.style.margin = "0";
+        target.style.padding = "0";
+        target.style.overflow = "visible";
+      },
       // Foreign objects (e.g. SVGs from qrcode.react) need this off; they're
       // rendered as images by html2canvas either way.
       foreignObjectRendering: false,
@@ -110,6 +188,10 @@ async function captureSection(
     // Re-throw with the section label so the toast surfaces something useful.
     const msg = err instanceof Error ? err.message : String(err);
     throw new Error(`Failed to capture section "${label}": ${msg}`);
+  } finally {
+    // The stamp is only needed for the duration of the capture — leaving it
+    // on the live DOM would leak an attribute into the printed document.
+    node.removeAttribute("data-pdf-capture-id");
   }
 
   if (canvas.width === 0 || canvas.height === 0) {
@@ -119,10 +201,8 @@ async function captureSection(
     );
   }
 
-  const dataUrl = canvas.toDataURL("image/png");
   return {
     canvas,
-    dataUrl,
     pxWidth: canvas.width,
     pxHeight: canvas.height,
   };
@@ -137,7 +217,7 @@ async function captureSection(
  */
 function drawSectionOnCurrentPage(
   pdf: jsPDF,
-  dataUrl: string,
+  canvas: HTMLCanvasElement,
   pxWidth: number,
   pxHeight: number,
 ): void {
@@ -164,8 +244,11 @@ function drawSectionOnCurrentPage(
   const offsetX = (pageWidth - renderWidth) / 2;
   const offsetY = 0;
 
+  // The CANVAS is handed to jsPDF, not a PNG data URL. jsPDF re-encodes the
+  // canvas itself, which avoids a needless encode/decode round trip of every
+  // page's pixels.
   pdf.addImage(
-    dataUrl,
+    canvas,
     "PNG",
     offsetX,
     offsetY,
@@ -210,7 +293,7 @@ export async function buildAndDownloadPdf(options: BuildPdfOptions): Promise<num
     if (!section.ref.current) {
       throw new Error(`PDF section "${section.label}" has no DOM ref attached`);
     }
-    const { dataUrl, pxWidth, pxHeight } = await captureSection(
+    const { canvas, pxWidth, pxHeight } = await captureSection(
       section.ref.current,
       scale,
       section.label,
@@ -219,10 +302,10 @@ export async function buildAndDownloadPdf(options: BuildPdfOptions): Promise<num
     if (pagesWritten === 0) {
       // jsPDF pre-creates one blank page; reuse it instead of adding a
       // duplicate. Subsequent sections each get their own fresh page.
-      drawSectionOnCurrentPage(pdf, dataUrl, pxWidth, pxHeight);
+      drawSectionOnCurrentPage(pdf, canvas, pxWidth, pxHeight);
     } else {
       pdf.addPage("a4", "portrait");
-      drawSectionOnCurrentPage(pdf, dataUrl, pxWidth, pxHeight);
+      drawSectionOnCurrentPage(pdf, canvas, pxWidth, pxHeight);
     }
     pagesWritten += 1;
   }

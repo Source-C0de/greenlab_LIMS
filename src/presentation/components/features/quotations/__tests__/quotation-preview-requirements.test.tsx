@@ -115,20 +115,43 @@ afterEach(() => {
 });
 
 describe("quotation preview — client requirements", () => {
-  it("renders five ruled lines when nothing is typed", () => {
+  it("renders five ruled lines in the editable wizard when nothing is typed", () => {
     // The template's five blank lines are the printed form's space to write
-    // in — the box must look the same whether or not the BDM typed anything.
-    const { container } = renderPreview();
+    // in — in the EDITABLE wizard the box must look the same whether or not
+    // the BDM typed anything.
+    const { container } = renderPreview({ editable: true, onChange: vi.fn() });
     expect(realPageRows(container)).toHaveLength(5);
   });
 
-  it("renders one ruled line per requirement", () => {
+  it("renders only the lines that hold a requirement on the read-only document", () => {
+    // On the ISSUED quotation — and therefore on everything the PDF
+    // captures — five empty ruled lines are dead space. The read-only
+    // document draws one line per stored requirement and nothing more.
     const { container } = renderPreview({
       quotation: quotation({
         clientRequirements: ["Provide 5 water samples", "Send the CoA"],
       }),
     });
-    // Five is the minimum, so two requirements still print five lines.
+    expect(realPageRows(container)).toHaveLength(2);
+  });
+
+  it("draws a single ruled line when the read-only document has no requirement", () => {
+    // Not zero lines: the block still needs its one ruled line so the
+    // section's chrome and its height stay measurable.
+    const { container } = renderPreview();
+    expect(realPageRows(container)).toHaveLength(1);
+  });
+
+  it("renders one ruled line per requirement in the editable wizard", () => {
+    const { container } = renderPreview({
+      quotation: quotation({
+        clientRequirements: ["Provide 5 water samples", "Send the CoA"],
+      }),
+      editable: true,
+      onChange: vi.fn(),
+    });
+    // Five is the minimum in the editable form, so two requirements still
+    // print five lines.
     expect(realPageRows(container)).toHaveLength(5);
   });
 
@@ -155,7 +178,7 @@ describe("quotation preview — client requirements", () => {
     expect(rows[0].textContent).toContain("first");
     expect(rows[1].textContent).toContain("second");
     expect(rows[2].textContent).toContain("third");
-    expect(rows[3].textContent).not.toContain("first");
+    expect(rows.length).toBe(3);
   });
 
   it("keeps a requirement on its own line when another is edited", () => {
@@ -170,6 +193,20 @@ describe("quotation preview — client requirements", () => {
     expect(rows[0].textContent).toContain("first");
     expect(rows[1].textContent).toBe("");
     expect(rows[2].textContent).toContain("third");
+  });
+
+  it("keeps the ruled lines in the measuring pass identical to the real page", () => {
+    // The measuring pass drives the paginator's row heights, and the real
+    // page is what the PDF rasterises. If the two diverged, the browser print
+    // and the PDF would show different layouts — and the paginator would
+    // split a box it had measured at a different length.
+    const { container } = renderPreview({
+      quotation: quotation({
+        clientRequirements: ["a", "b", "c", "d", "e", "f"],
+      }),
+    });
+    expect(measuredRows(container)).toHaveLength(realPageRows(container).length);
+    expect(measuredRows(container)).toHaveLength(6);
   });
 
   it("renders the requirement controls only when the document is editable", () => {
@@ -234,20 +271,6 @@ describe("quotation preview — client requirements", () => {
 
     const next = onChange.mock.calls[0][0] as Quotation;
     expect(next.clientRequirements).toEqual(["first", "", "", "fourth"]);
-  });
-
-  it("keeps the ruled lines in the measuring pass identical to the real page", () => {
-    // The measuring pass drives the paginator's row heights, and the real
-    // page is what the PDF rasterises. If the two diverged, the browser print
-    // and the PDF would show different layouts — and the paginator would
-    // split a box it had measured at a different length.
-    const { container } = renderPreview({
-      quotation: quotation({
-        clientRequirements: ["a", "b", "c", "d", "e", "f"],
-      }),
-    });
-    expect(measuredRows(container)).toHaveLength(realPageRows(container).length);
-    expect(measuredRows(container)).toHaveLength(6);
   });
 
   it("shows the requirement text in the measuring pass, not just the page", () => {
@@ -340,7 +363,7 @@ describe("quotation preview — client requirements", () => {
     const { container } = renderPreview();
     const section = container.querySelector('[data-section-key="requirements"]');
     expect(section).not.toBeNull();
-    expect(section!.textContent).toContain("Client Requirements");
+    expect(section!.textContent).toContain("Requirements from Client");
     expect(section!.textContent).toContain("متطلبات العميل");
   });
 

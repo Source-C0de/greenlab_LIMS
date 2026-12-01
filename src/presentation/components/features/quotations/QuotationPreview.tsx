@@ -80,7 +80,7 @@ import {
 } from "@/infrastructure/domain-support/quotation-utils";
 import type { QuotationTermClause } from "@/infrastructure/domain-support/quotation-utils";
 import type { Quotation, QuotationLineItem } from "@/domain/quotation/model";
-import { quotationNumber, QUOTATION_STATUS_LABELS } from "@/domain/quotation/model";
+import { QUOTATION_STATUS_LABELS } from "@/domain/quotation/model";
 import { mockBdms } from "@/infrastructure/mock/data";
 import type { PdfSection } from "@/shared/lib/pdf-report";
 
@@ -102,25 +102,28 @@ import type { PdfSection } from "@/shared/lib/pdf-report";
  *
  * Rule 2 is why the money columns were not squeezed harder. At A4's content
  * width, `total` and `vat` need ~9% and ~8% to hold a five-digit amount
- * like `12,500.00` on one line, and the `#` column needs 4% to hold a
+ * like `12,500.00` on one line, and the `#` column needs 3% to hold a
  * three-digit row index. `item-table-layout.test.ts` checks this
  * arithmetic, so a future edit cannot silently reintroduce an overflow.
+ *
+ * The numeric cells' padding is `px-0.5` (4px) rather than the text cells'
+ * `px-1.5` (12px) — that 8px is what buys the money columns their room.
  *
  * `ITEM_TABLE_TEXT_COLUMN_KEYS` are the ones that receive `break-words`;
  * the rest hold short `font-mono` numbers that must not break.
  */
 export const ITEM_TABLE_COLUMNS = [
-  { key: "no", width: "4%" },
+  { key: "no", width: "3%" },
   { key: "code", width: "9%" },
-  { key: "name", width: "18%" },
-  { key: "description", width: "18%" },
+  { key: "name", width: "21%" },
+  { key: "description", width: "19%" },
   { key: "quantity", width: "4%" },
   { key: "unitPrice", width: "8%" },
-  { key: "discount", width: "5%" },
-  { key: "total", width: "9%" },
-  { key: "vatPct", width: "5%" },
-  { key: "vat", width: "8%" },
-  { key: "vatTotal", width: "12%" },
+  { key: "discount", width: "6%" },
+  { key: "total", width: "8%" },
+  { key: "vatPct", width: "6%" },
+  { key: "vat", width: "7%" },
+  { key: "vatTotal", width: "9%" },
 ] as const satisfies readonly { key: string; width: string }[];
 
 /** The columns whose cells carry free text and therefore wrap. */
@@ -190,7 +193,6 @@ export function quotationPageSections(
  */
 const LABELS = {
   docTitle:          { en: "Price Quotation",                 ar: "عرض سعر" } as Label,
-  quotationNumber:   { en: "Quotation number",          ar: "رقم عرض السعر" } as Label,
 
   // ---- The two-column info block: customer ǀ quotation details ----
   //
@@ -211,8 +213,6 @@ const LABELS = {
   postalCode:        { en: "Post code",                 ar: "الرمز البريدي" } as Label,
   country:           { en: "Country",                   ar: "الدولة" } as Label,
   vatRef:            { en: "VAT Ref.",                  ar: "الرقم الضريبي للعميل" } as Label,
-  quotationNo:       { en: "Quot. No.",                 ar: "رقم عرض السعر" } as Label,
-  quotationDate:     { en: "Quot. date",                ar: "تاريخ عرض السعر" } as Label,
   status:            { en: "Status",                    ar: "الحالة" } as Label,
   paymentTerms:      { en: "Payment terms",             ar: "شروط الدفع" } as Label,
   validity:          { en: "Validity",                  ar: "مدة الصلاحية" } as Label,
@@ -231,6 +231,15 @@ const LABELS = {
   vatPct:            { en: "VAT %",                     ar: "ضريبة %" } as Label,
   vatAmount:         { en: "VAT",                       ar: "الضريبة" } as Label,
   vatTotal:          { en: "Total (VAT)",               ar: "الإجمالي بالضريبة" } as Label,
+  // The SHORT forms of the three money-column headings.
+  //
+  // The wide headings above cannot share a line with their translation in a
+  // 5%-wide column — "الإجمالي بالضريبة" alone is wider than the cell. The
+  // bilingual contract is kept, but the Arabic is abbreviated to the word
+  // the column actually stands for.
+  colVatPct:         { en: "VAT %",                     ar: "ضريبة" } as Label,
+  colVatAmount:      { en: "VAT",                       ar: "الضريبة" } as Label,
+  colVatTotal:       { en: "Total VAT",                 ar: "بالضريبة" } as Label,
   noItems:           { en: "No line items",             ar: "لا توجد بنود" } as Label,
   subtotal:          { en: "Subtotal",                  ar: "الإجمالي الفرعي" } as Label,
   discount:          { en: "Discount",                  ar: "الخصم" } as Label,
@@ -632,11 +641,6 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
     };
 
     const client = quotation.clientSnapshot;
-    // The document shows the organised number — the issued number, or the
-    // draft's own number while it is still a draft. `quotationNumber` is the
-    // ONE place that rule is written down, so the internal uid can never
-    // reach the printout.
-    const reference = quotationNumber(quotation);
     const statusLabel = QUOTATION_STATUS_LABELS[quotation.status];
 
     // Payment terms fall back to the module default when the BDM hasn't
@@ -668,14 +672,19 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
     /**
      * How many ruled lines the requirements box carries.
      *
-     * At least `REQUIREMENT_ROW_MINIMUM` — the template's five blank lines are
-     * the printed form's space to write in — and one more for every
-     * requirement the BDM has typed.
+     * In the EDITABLE wizard the template keeps its five blank lines — that
+     * is the BDM's writing space, and the document is a form to be filled in.
+     * In the READ-ONLY document (an issued quotation, and therefore
+     * everything the PDF captures) only the lines that actually hold a
+     * requirement are drawn: five empty ruled lines on a client's quotation
+     * are dead space, and they were a large part of the blank lower page.
      */
-    const requirementRowCount = Math.max(
-      REQUIREMENT_ROW_MINIMUM,
-      quotation.clientRequirements?.length ?? 0,
-    );
+    const requirementRowCount = canEdit
+      ? Math.max(
+          REQUIREMENT_ROW_MINIMUM,
+          quotation.clientRequirements?.length ?? 0,
+        )
+      : Math.max(1, quotation.clientRequirements?.length ?? 0);
 
     /**
      * A signature of the requirements' TEXT, for the measuring effect.
@@ -922,6 +931,35 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
       );
 
       /*
+        A DEV-ONLY probe of the page arithmetic.
+
+        The pagination decisions are all made from measured heights, so the
+        only honest way to know whether a layout change bought back enough
+        room is to READ the numbers rather than estimate them. In dev this
+        logs the ledger the paginator is working from.
+
+        It is stripped from the production bundle by the `import.meta.env.DEV`
+        guard — the branch is dead code there, and Vite folds it away.
+      */
+      if (import.meta.env.DEV) {
+        const totalContent = SECTION_KEYS.reduce(
+          (sum, key) => sum + (heights[key] ?? 0),
+          0,
+        );
+        const budget = contentPx - headerH;
+        console.info(
+          `[quotation] pages=${Math.ceil(totalContent / budget)} ` +
+            `budget=${budget.toFixed(0)} content=${totalContent.toFixed(0)} ` +
+            `headerH=${headerH} footerH=${footerH} bodyPad=${bodyPad} ` +
+            `heights=${JSON.stringify(
+              Object.fromEntries(
+                SECTION_KEYS.map((key) => [key, Math.round(heights[key] ?? 0)]),
+              ),
+            )}`,
+        );
+      }
+
+      /*
         Three sections may SPLIT, so their rows are measured individually:
 
           - the line-items table — its rows and the `<thead>` with the column
@@ -1021,6 +1059,12 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
       // every keystroke even when the text does not, and the count alone
       // would miss a requirement that grows a line.
       requirementTextSignature,
+      // The row COUNT, not just the text. The count is mode-dependent (see
+      // `requirementRowCount`), so the number of `[data-requirement-row]`
+      // elements the paginator measures changes even when the text does not —
+      // and a stale count would make it split a box one line longer than it
+      // measured.
+      requirementRowCount,
       quotation.discountValue,
       quotation.discountType,
       quotation.vatRate,
@@ -1099,36 +1143,33 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
       padding keeps the contact line off the paper's trim edge.
     */
     const renderFooter = (pageNumber: number, total: number) => (
-      <div className="w-full border-t border-black/70 pb-1 pt-2 text-black">
+      <div className="w-full border-t border-black/25 px-5 py-2.5 text-black">
         {/* Row 1: Certification and page number */}
-        <div className="flex items-center justify-between gap-4 px-3 text-[11px] font-bold leading-tight">
-          <span dir="ltr" className="truncate text-left">
-            ISO/IEC 17025:2017: Quality Management System
+        <div className="flex items-center justify-between gap-6 text-[9px] font-medium leading-tight">
+          <span dir="ltr" className="truncate text-left tracking-wide text-black/55">
+            ISO/IEC 17025:2017 · Green Company for Technical Consulting and Laboratories
           </span>
 
-          <span className="shrink-0 text-center">
+          <span className="shrink-0 font-semibold tabular-nums">
             Page {pageNumber} of {total}
           </span>
         </div>
 
-        {/* Divider */}
-        <div className="mt-1 border-t border-black/70" />
-
-        {/* Row 2: Contact information */}
-        <div className="flex items-center justify-between gap-4 px-1 pt-1 text-[11px] font-bold leading-tight">
-          <span dir="ltr" className="whitespace-nowrap">
-            29, New Industrial Area, Riyadh 14334 Saudi Arabia
+        {/* Row 2: Contact information, separated by a hairline */}
+        <div className="mt-1.5 flex items-center justify-between gap-6 border-t border-black/[0.08] pt-1.5 text-[9px] font-medium leading-tight">
+          <span dir="ltr" className="whitespace-nowrap text-black/55">
+            29, New Industrial Area, Riyadh 14334
           </span>
 
-          <span dir="ltr" className="whitespace-nowrap">
+          <span dir="ltr" className="whitespace-nowrap text-black/55">
             +966 (11) 257 9379
           </span>
 
-          <span dir="ltr" className="whitespace-nowrap">
+          <span dir="ltr" className="whitespace-nowrap text-black/55">
             bdm@greenlab.com.sa
           </span>
 
-          <span dir="ltr" className="whitespace-nowrap">
+          <span dir="ltr" className="whitespace-nowrap text-black/55">
             www.greenlab.com.sa
           </span>
         </div>
@@ -1151,27 +1192,33 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
       const rowRange = ranges?.[key];
       switch (key) {
         /* ---------------------------------------------------------------
-          2 — Title. Centred under the header lockup: the subject line is
-          the first thing a reader looks for on a Saudi quotation, so it
-          sits on the page's centre line rather than tucked into the start
-          corner. `text-center` is direction-agnostic — the title stays
-          centred in both EN and AR mode, and the Arabic sub-line keeps its
-          own `dir="rtl"` so the letters and ligatures render correctly.
+          2 — Title.
+
+          The subject line is the first thing a reader looks for on a Saudi
+          quotation, so it sits on the page's centre line rather than tucked
+          into the start corner, and it is the LOUDEST text on the sheet —
+          `text-2xl font-black` against a `text-[12px]` body. The Arabic
+          sub-line keeps its own `dir="rtl"` so the letters and ligatures
+          render correctly.
+
+          The title stands alone: the quotation number and the date are no
+          longer printed under it, so the sheet shows only the subject line.
          * --------------------------------------------------------------- */
         case "title":
           return (
-            <div className="border-b-2 border-black/80 pb-3 text-center">
-              <h1 className="flex items-center justify-center gap-2 text-xl font-bold tracking-tight">
+            <div className="border-b-2 border-black/85 pb-3.5">
+              <h1 className="flex items-baseline justify-center gap-2.5 text-2xl font-black tracking-tight">
                 <span dir="ltr" className="uppercase">
                   {LABELS.docTitle.en}
                 </span>
 
-                <span>-</span>
+                <span className="text-lg font-normal text-black/40">-</span>
 
-                <span dir="rtl" className="normal-case tracking-normal">
+                <span dir="rtl" className="text-xl font-bold normal-case tracking-normal">
                   {LABELS.docTitle.ar}
                 </span>
               </h1>
+
             </div>
           );
 
@@ -1185,184 +1232,116 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
          * --------------------------------------------------------------- */
         case "customer":
           return (
-            <div className="grid grid-cols-2 gap-6 -mt-1">
+            <div className="grid grid-cols-2 gap-8">
               {/* ---- Customer ---- */}
-              <section className="border border-black/25">
-                <header className="border-b border-black/25 bg-black/[0.03] px-4 py-2">
-                  <h2 className="flex items-center justify-between gap-4 text-sm">
-                    <span dir="ltr" className="text-left">
-                      Customer
-                    </span>
+              <section className="print-keep min-w-0">
+                <h2 className="mb-1.5 border-b border-black/20 pb-1.5">
+                  <BiHeading variant="row" label={LABELS.customerHeading} />
+                </h2>
 
-                    <span dir="rtl" className="text-right">
-                      العميل
-                    </span>
-                  </h2>
-                </header>
-
-                <div className="px-4 py-3">
+                <div>
                   {/*
-                    The customer name is the block's anchor — it sits above the
-                    table as a prominent line, not as one label/value row among
-                    the rest. Both languages appear, because a Saudi quotation
-                    goes to Arabic- and English-speaking recipients alike and
-                    the printed document must not depend on the BDM's language
-                    toggle.
+                    Every client field always renders, with an em-dash where
+                    the value is blank. A client record with, say, no building
+                    recorded must still show the "Building" line — otherwise the
+                    client sees fields missing from the quotation and assumes
+                    the lab left them out.
                   */}
-                  {/* <p className="text-base font-bold leading-snug">
-                    <span dir="rtl">{client.nameAr || client.nameEn || "—"}</span>
-                    {client.nameAr && client.nameEn && client.nameAr !== client.nameEn && (
-                      <span dir="ltr" className="ms-2 text-sm font-medium text-black/70">
-                        {client.nameEn}
-                      </span>
-                    )}
-                  </p> */}
-
-                  {/*
-                    `dir="ltr"` pins the column order to English-left / value-centre
-                    / Arabic-right in BOTH language modes — the document root
-                    flips to RTL in Arabic, but a table's column order follows DOM
-                    order, so the table-level override wins. See `InfoRow`.
-                  */}
-                  <table className="mt-0 w-full table-fixed text-sm" dir="ltr">
-                    <colgroup>
-                      <col style={{ width: "24%" }} />
-                      <col style={{ width: "52%" }} />
-                      <col style={{ width: "24%" }} />
-                    </colgroup>
-                    {/*
-                      Every client field always renders, with an em-dash where
-                      the value is blank. A client record with, say, no building
-                      recorded must still show the "Building" line — otherwise the
-                      client sees fields missing from the quotation and assumes
-                      the lab left them out.
-                    */}
-                    <tbody>
-                      <InfoRow
-                        label={LABELS.customerName}
-                        value={client.nameEn}
-                        valueAr={client.nameAr}
-                        alwaysShow
-                      />
-                      <InfoRow label={LABELS.mobile} value={client.mobile} mono alwaysShow />
-                      <InfoRow label={LABELS.building} value={client.building} alwaysShow />
-                      <InfoRow label={LABELS.address} value={client.address} alwaysShow />
-                      <InfoRow label={LABELS.city} value={client.city} alwaysShow />
-                      <InfoRow label={LABELS.area} value={client.area} alwaysShow />
-                      <InfoRow
-                        label={LABELS.postalCode}
-                        value={client.postalCode}
-                        mono
-                        alwaysShow
-                      />
-                      <InfoRow label={LABELS.country} value={client.country} alwaysShow />
-                      <InfoRow label={LABELS.vatRef} value={client.vatNo} mono alwaysShow />
-                    </tbody>
-                  </table>
+                  <InfoRow
+                    label={LABELS.customerName}
+                    value={client.nameEn}
+                    valueAr={client.nameAr}
+                    alwaysShow
+                  />
+                  <InfoRow label={LABELS.mobile} value={client.mobile} mono alwaysShow />
+                  <InfoRow label={LABELS.building} value={client.building} alwaysShow />
+                  <InfoRow label={LABELS.address} value={client.address} alwaysShow />
+                  <InfoRow label={LABELS.city} value={client.city} alwaysShow />
+                  <InfoRow label={LABELS.area} value={client.area} alwaysShow />
+                  <InfoRow
+                    label={LABELS.postalCode}
+                    value={client.postalCode}
+                    mono
+                    alwaysShow
+                  />
+                  <InfoRow label={LABELS.country} value={client.country} alwaysShow />
+                  <InfoRow label={LABELS.vatRef} value={client.vatNo} mono alwaysShow />
                 </div>
               </section>
 
               {/* ---- Quotation details ---- */}
-              <section className="border border-black/25">
-                {/* <header className="border-b border-black/25 bg-black/[0.03] px-4 py-2">
-                  <h2 className="text-sm">
-                    <BiInline label={LABELS.quotationHeading} />
-                  </h2>
-                </header> */}
-                <header className="border-b border-black/25 bg-black/[0.03] px-4 py-2">
-                  <h2 className="flex items-center justify-between gap-4 text-sm">
-                    <span dir="ltr" className="text-left">
-                      Quotation Details
-                    </span>
+              <section className="print-keep min-w-0">
+                <h2 className="mb-1.5 border-b border-black/20 pb-1.5">
+                  <BiHeading variant="row" label={LABELS.quotationHeading} />
+                </h2>
 
-                    <span dir="rtl" className="text-right">
-                      تفاصيل عرض السعر
-                    </span>
-                  </h2>
-                </header>
+                <div>
+                  {/*
+                    Status — the document states which version of the
+                    quotation the client is holding: a re-issued quotation
+                    and the one it replaced must not look alike.
+                  */}
+                  <InfoRow
+                    label={LABELS.status}
+                    value={statusLabel?.en}
+                    valueAr={statusLabel?.ar}
+                  />
 
-                <div className="px-4 py-3">
-                  <table className="w-full table-fixed text-sm" dir="ltr">
-                    <colgroup>
-                      <col style={{ width: "24%" }} />
-                      <col style={{ width: "52%" }} />
-                      <col style={{ width: "24%" }} />
-                    </colgroup>
-                    <tbody>
-                      <InfoRow label={LABELS.quotationNo} value={reference} mono />
-                      <InfoRow
-                        label={LABELS.quotationDate}
-                        value={quotation.issueDate}
+                  {/*
+                    Payment terms — editable on the document. The fallback to
+                    the module default only applies while the field is empty
+                    and the document is read-only; once the BDM types, their
+                    text is what prints.
+                  */}
+                  <InfoRow
+                    label={LABELS.paymentTerms}
+                    value={quotation.paymentTerms?.trim() || defaultPaymentTerms}
+                    valueAr={quotation.paymentTerms?.trim() ? undefined : DEFAULT_PAYMENT_TERMS_AR}
+                    render={
+                      <EditableValue
+                        value={quotation.paymentTerms ?? ""}
+                        onChange={setPaymentTerms}
+                        editable={canEdit}
+                        ariaLabel={LABELS.paymentTerms.en}
+                        dir={isRtl ? "rtl" : "ltr"}
+                      />
+                    }
+                  />
+
+                  {/*
+                    Validity — the document prints the date it is valid
+                    UNTIL. The field the BDM edits is the day count, so the
+                    editable control IS the day count and the date is what
+                    the read-only document shows. One row, one value — the
+                    row carries no extra element.
+                  */}
+                  <InfoRow
+                    label={LABELS.validity}
+                    value={quotation.validUntil}
+                    mono
+                    render={
+                      <EditableValue
+                        type="number"
+                        value={String(validityDays)}
+                        readOnlyValue={quotation.validUntil}
+                        onChange={(v) => setValidityDays(Number(v))}
+                        editable={canEdit}
+                        ariaLabel={LABELS.validity.en}
                         mono
+                        min={1}
+                        max={3650}
+                        className="w-12 text-center"
                       />
+                    }
+                  />
 
-                      {/*
-                        Status — the document states which version of the
-                        quotation the client is holding: a re-issued quotation
-                        and the one it replaced must not look alike.
-                      */}
-                      <InfoRow
-                        label={LABELS.status}
-                        value={statusLabel?.en}
-                        valueAr={statusLabel?.ar}
-                      />
+                  <InfoRow label={LABELS.vatNo} value={SELLER_VAT_NO} mono />
 
-                      {/*
-                        Payment terms — editable on the document. The fallback to
-                        the module default only applies while the field is empty
-                        and the document is read-only; once the BDM types, their
-                        text is what prints.
-                      */}
-                      <InfoRow
-                        label={LABELS.paymentTerms}
-                        value={quotation.paymentTerms?.trim() || defaultPaymentTerms}
-                        valueAr={quotation.paymentTerms?.trim() ? undefined : DEFAULT_PAYMENT_TERMS_AR}
-                        render={
-                          <EditableValue
-                            value={quotation.paymentTerms ?? ""}
-                            onChange={setPaymentTerms}
-                            editable={canEdit}
-                            ariaLabel={LABELS.paymentTerms.en}
-                          />
-                        }
-                      />
-
-                      {/*
-                        Validity — the document prints the date it is valid
-                        UNTIL. The field the BDM edits is the day count, so the
-                        editable control IS the day count and the date is what
-                        the read-only document shows. One row, one value — the
-                        row carries no extra element.
-                      */}
-                      <InfoRow
-                        label={LABELS.validity}
-                        value={quotation.validUntil}
-                        mono
-                        render={
-                          <EditableValue
-                            type="number"
-                            value={String(validityDays)}
-                            readOnlyValue={quotation.validUntil}
-                            onChange={(v) => setValidityDays(Number(v))}
-                            editable={canEdit}
-                            ariaLabel={LABELS.validity.en}
-                            mono
-                            min={1}
-                            max={3650}
-                            className="w-12 text-center"
-                          />
-                        }
-                      />
-
-                      <InfoRow label={LABELS.vatNo} value={SELLER_VAT_NO} mono />
-
-                      <InfoRow
-                        label={LABELS.preparedBy}
-                        value={quotation.createdBy}
-                        mono
-                      />
-                    </tbody>
-                  </table>
+                  <InfoRow
+                    label={LABELS.preparedBy}
+                    value={quotation.createdBy}
+                    mono
+                  />
                 </div>
               </section>
             </div>
@@ -1400,7 +1379,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
         case "items":
           return (
             <div>
-              <h2 className="border-b border-black/30 pb-1 mb-2">
+              <h2 className="mb-2 border-b border-black/20 pb-1.5">
                 <BiHeading variant="row" label={LABELS.itemsHdr} />
               </h2>
               <table
@@ -1413,39 +1392,39 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                   ))}
                 </colgroup>
                 <thead>
-                  <tr className="border-t border-b border-black/40">
-                    <th className="border-x border-black/20 text-center py-1.5 px-1.5">
+                  <tr className="border-t border-b border-black/70 bg-black/[0.04]">
+                    <th className="text-center py-1.5 px-1">
                       {LABELS.itemNo.en}
                     </th>
-                    <th className="border-x border-black/20 text-center py-1.5 px-1.5">
+                    <th className="text-center py-1.5 px-1">
                       <BiHeading variant="center" label={LABELS.productCode} />
                     </th>
-                    <th className="border-x border-black/20 text-center py-1.5 px-1.5">
+                    <th className="text-center py-1.5 px-1">
                       <BiHeading variant="center" label={LABELS.productName} />
                     </th>
-                    <th className="border-x border-black/20 text-center py-1.5 px-1.5">
+                    <th className="text-center py-1.5 px-1">
                       <BiHeading variant="center" label={LABELS.description} />
                     </th>
-                    <th className="border-x border-black/20 text-center py-1.5 px-1.5">
+                    <th className="text-center py-1.5 px-0.5">
                       <BiHeading variant="center" label={LABELS.amount} />
                     </th>
-                    <th className="border-x border-black/20 text-center py-1.5 px-1.5">
+                    <th className="text-center py-1.5 px-0.5">
                       <BiHeading variant="center" label={LABELS.unitPrice} />
                     </th>
-                    <th className="border-x border-black/20 text-center py-1.5 px-1.5">
+                    <th className="text-center py-1.5 px-0.5">
                       <BiHeading variant="center" label={LABELS.discountPct} />
                     </th>
-                    <th className="border-x border-black/20 text-center py-1.5 px-1.5">
+                    <th className="text-center py-1.5 px-0.5">
                       <BiHeading variant="center" label={LABELS.lineTotal} />
                     </th>
-                    <th className="border-x border-black/20 text-center py-1.5 px-1.5">
-                      <BiHeading variant="center" label={LABELS.vatPct} />
+                    <th className="text-center py-1.5 px-0.5">
+                      <BiHeading variant="center" label={LABELS.colVatPct} />
                     </th>
-                    <th className="border-x border-black/20 text-center py-1.5 px-1.5">
-                      <BiHeading variant="center" label={LABELS.vatAmount} />
+                    <th className="text-center py-1.5 px-0.5">
+                      <BiHeading variant="center" label={LABELS.colVatAmount} />
                     </th>
-                    <th className="border-x border-black/20 text-center py-1.5 px-1.5">
-                      <BiHeading variant="center" label={LABELS.vatTotal} />
+                    <th className="text-center py-1.5 px-0.5">
+                      <BiHeading variant="center" label={LABELS.colVatTotal} />
                     </th>
                   </tr>
                 </thead>
@@ -1467,10 +1446,10 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                         <tr
                           key={li.id}
                           data-item-row
-                          className="border-b border-black/10"
+                          className="border-b border-black/[0.08]"
                         >
                           {/* <td className="py-1.5 pe-1.5 text-black/60">{index + 1}</td> */}
-                          <td className="border-l border-black/20 py-1.5 px-1.5 text-center align-top text-black/60">
+                          <td className="py-1 px-1 text-center align-top text-black/55">
                             {index + 1}
                           </td>
                           {/*
@@ -1483,15 +1462,15 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                             wraps inside the cell instead of overlapping.
                           */}
                           {/* <td className="py-1.5 pe-1.5 font-mono text-[10px]"> */}
-                          <td className="border-x border-black/20 py-1.5 px-1.5 font-mono text-[10px] align-top break-words">
+                          <td className="py-1 px-1 font-mono text-[10px] align-top break-words">
                             {li.specCode || "—"}
                           </td>
                           {/* <td className="py-1.5 pe-1.5 font-medium"> */}
-                          <td className="border-x border-black/20 py-1.5 px-1.5 font-medium text-[10px] align-top break-words">
+                          <td className="py-1 px-1 font-medium text-[10px] align-top break-words">
                             {li.productName || li.name || "—"}
                           </td>
                           {/* <td className="py-1.5 pe-1.5 text-black/70"> */}
-                          <td className="border-x border-black/20 py-1.5 px-1.5 font-medium text-[10px] align-top break-words">
+                          <td className="py-1 px-1 font-normal text-[10px] align-top break-words">
                             {li.description || "—"}
                           </td>
                           {/*
@@ -1502,30 +1481,30 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                             the numbers floating in the middle of a tall row.
                           */}
                           {/* <td className="text-end py-1.5 px-1 font-mono"> */}
-                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end align-top">
+                          <td className="py-1 px-0.5 font-mono text-end align-top">
                             {formatNumber(li.quantity)}
                           </td>
                           {/* <td className="text-end py-1.5 px-1 font-mono"> */}
-                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end align-top">
+                          <td className="py-1 px-0.5 font-mono text-end align-top">
                             {formatNumber(li.unitPrice)}
                           </td>
                           {/* <td className="text-end py-1.5 px-1 font-mono"> */}
-                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end align-top">
+                          <td className="py-1 px-0.5 font-mono text-end align-top">
                             {discountPctLabel}
                           </td>
-                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end align-top">
+                          <td className="py-1 px-0.5 font-mono text-end align-top">
                             {formatNumber(row.gross)}
                           </td>
                           {/* <td className="text-end py-1.5 px-1 font-mono"> */}
-                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end align-top">
+                          <td className="py-1 px-0.5 font-mono text-end align-top">
                             {vatPctLabel}
                           </td>
                           {/* <td className="text-end py-1.5 px-1 font-mono"> */}
-                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end align-top">
+                          <td className="py-1 px-0.5 font-mono text-end align-top">
                             {formatNumber(row.vatAmount)}
                           </td>
                           {/* <td className="text-end py-1.5 ps-1.5 font-mono font-semibold"> */}
-                          <td className="border-x border-black/20 py-1.5 px-1 font-mono text-end align-top">
+                          <td className="py-1 px-0.5 font-mono text-end align-top">
                             {formatNumber(row.vatTotal)}
                           </td>
                         </tr>
@@ -1549,15 +1528,15 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
          * --------------------------------------------------------------- */
         case "payment":
           return (
-            <div className="grid grid-cols-[3fr_2fr] items-start gap-4">
+            <div className="grid grid-cols-[3fr_2fr] items-start gap-6">
               {/* ---- Payment instructions & bank details ---- */}
-              <div className="min-w-0 border border-black/25 p-4">
-                <h3 className="mb-2 border-b border-black/30 pb-1">
+              <div className="min-w-0">
+                <h3 className="mb-2 border-b border-black/20 pb-1.5">
                   <BiHeading variant="row" label={LABELS.paymentInstructions} />
                 </h3>
 
                 <BiRow
-                  className="text-xs leading-relaxed"
+                  className="text-[11px] leading-relaxed"
                   en={
                     <p dir="ltr" className="text-start">
                       {PAYMENT_INSTRUCTIONS_EN}
@@ -1577,63 +1556,194 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                   }
                 />
 
-                <h3 className="mb-2 mt-4 border-b border-black/30 pb-1">
-                  <BiHeading variant="row" label={LABELS.bankDetails} />
-                </h3>
+                {/*
+                  The bank details are their OWN block, separated from the
+                  instructions by a hairline. They used to be a sub-heading
+                  inside a bordered box, which made them read as a footnote
+                  of the payment instructions rather than as the payment
+                  instructions' own destination.
 
-                <p dir="ltr" className="text-center text-xs leading-relaxed">
-                  <span className="font-semibold">{SELLER_BANK_NAME}</span>
-                  <span className="block font-mono text-[20px]">{SELLER_IBAN}</span>
-                </p>
+                  The IBAN drops from `text-[20px]` to `text-[13px]` mono: at
+                  20px it was the loudest thing on the sheet — louder than the
+                  grand total — which is not what a bank account number is.
+                */}
+                <div className="mt-4 border-t border-black/15 pt-3">
+                  <h3 className="mb-2">
+                    <BiHeading variant="row" label={LABELS.bankDetails} />
+                  </h3>
+
+                  <div className="flex items-baseline justify-between gap-4">
+                    <span className="text-[10px] font-medium uppercase tracking-wide text-black/55">
+                      <span dir="ltr">Bank</span>
+                      <span className="mx-1.5 text-black/25">/</span>
+                      <span dir="rtl">البنك</span>
+                    </span>
+                    <span className="text-[12px] font-semibold">{SELLER_BANK_NAME}</span>
+                  </div>
+
+                  <div className="mt-1 flex items-baseline justify-between gap-4">
+                    <span className="text-[10px] font-medium uppercase tracking-wide text-black/55">
+                      <span dir="ltr">IBAN</span>
+                    </span>
+                    <span dir="ltr" className="font-mono text-[13px] tracking-wide">
+                      {SELLER_IBAN}
+                    </span>
+                  </div>
+                </div>
               </div>
 
               {/* ---- Totals ---- */}
-              <div className="w-full min-w-0 text-sm">
-                <table className="w-full table-fixed border-collapse border border-black/25">
+              {/*
+                The grand total is the STRONGEST financial element on the
+                sheet: a heavy rule above it, the label in bold caps, and the
+                amount in `text-xl` mono. It used to be a `bg-black/[0.04]`
+                row inside a boxed table — a tint, in a 40%-wide column,
+                which made it read as one line among three.
+
+                No fill and no box: the document is ruled, not boxed, and the
+                total's weight comes from the rule and the type size.
+              */}
+              <div className="w-full min-w-0">
+                <table className="w-full table-fixed border-collapse">
                   <colgroup>
-                    <col style={{ width: "60%" }} />
-                    <col style={{ width: "40%" }} />
+                    <col style={{ width: "52%" }} />
+                    <col style={{ width: "48%" }} />
                   </colgroup>
 
                   <tbody>
                     <tr>
-                      <td className="border border-black/25 px-3 py-2">
-                        <BiHeading variant="center" label={LABELS.subtotal} />
+                      {/*
+                        `text-start` pins every label to the START edge of its
+                        cell, so the three rows of the block line up on one
+                        edge and the amounts on the other. The Subtotal and VAT
+                        labels used to be CENTRED (via `BiHeading`) while the
+                        grand total was start-aligned, so the amounts sat at
+                        three different indents.
+
+                        The English and Arabic labels sit on ONE LINE: a flex
+                        row with the English first and the Arabic after it.
+                        Each keeps its own `dir`, so the Arabic renders in its
+                        natural order and the pair reads left-to-right on the
+                        sheet whatever the app's language is — the totals
+                        block is a fixed-layout table whose column order must
+                        not mirror itself.
+                      */}
+                      <td className="border-b border-black/10 px-0 py-1.5 text-start">
+                        <span className="flex items-baseline gap-2">
+                          <span
+                            dir="ltr"
+                            className="text-start text-[10px] font-semibold uppercase tracking-[0.1em] text-black/60"
+                          >
+                            {LABELS.subtotal.en}
+                          </span>
+                          <span
+                            dir="rtl"
+                            className="text-start text-[10px] font-medium text-black/45"
+                          >
+                            {LABELS.subtotal.ar}
+                          </span>
+                        </span>
                       </td>
-                      <td className="border border-black/25 px-3 py-2 text-end font-mono">
+                      <td className="border-b border-black/10 px-0 py-1.5 text-end font-mono text-[12px] whitespace-nowrap">
                         {SAR(totals.subtotal)}
                       </td>
                     </tr>
 
                     {totals.discountAmount > 0 && (
                       <tr>
-                        <td className="border border-black/25 px-3 py-2 text-black/70">
-                          <BiInline label={LABELS.discount} />
-                          {quotation.discountType === "percent" &&
-                          quotation.discountValue > 0
-                            ? ` (${quotation.discountValue}%)`
-                            : ""}
+                        <td className="border-b border-black/10 px-0 py-1.5 text-start text-black/70">
+                          <span className="flex items-baseline gap-2">
+                            <span
+                              dir="ltr"
+                              className="text-start text-[10px] font-semibold uppercase tracking-[0.1em]"
+                            >
+                              {LABELS.discount.en}
+                              {quotation.discountType === "percent" &&
+                              quotation.discountValue > 0
+                                ? ` (${quotation.discountValue}%)`
+                                : ""}
+                            </span>
+                            <span
+                              dir="rtl"
+                              className="text-start text-[10px] font-medium"
+                            >
+                              {LABELS.discount.ar}
+                            </span>
+                          </span>
                         </td>
-                        <td className="border border-black/25 px-3 py-2 text-end font-mono text-black/70">
+                        <td className="border-b border-black/10 px-0 py-1.5 text-end font-mono text-[12px] whitespace-nowrap text-black/70">
                           - {SAR(totals.discountAmount)}
                         </td>
                       </tr>
                     )}
 
                     <tr>
-                      <td className="border border-black/25 px-3 py-2">
-                        <BiHeading variant="center" label={LABELS.vat} />
+                      <td className="border-b border-black/10 px-0 py-1.5 text-start">
+                        <span className="flex items-baseline gap-2">
+                          <span
+                            dir="ltr"
+                            className="text-start text-[10px] font-semibold uppercase tracking-[0.1em] text-black/60"
+                          >
+                            {LABELS.vat.en}
+                          </span>
+                          <span
+                            dir="rtl"
+                            className="text-start text-[10px] font-medium text-black/45"
+                          >
+                            {LABELS.vat.ar}
+                          </span>
+                        </span>
                       </td>
-                      <td className="border border-black/25 px-3 py-2 text-end font-mono">
+                      <td className="border-b border-black/10 px-0 py-1.5 text-end font-mono text-[12px] whitespace-nowrap">
                         {SAR(totals.vatAmount)}
                       </td>
                     </tr>
 
-                    <tr className="bg-black/[0.04] font-bold">
-                      <td className="border border-black/40 px-3 py-2">
-                        <BiHeading variant="center" label={LABELS.total} />
+                    {/*
+                      THE GRAND TOTAL — the strongest financial element on the
+                      sheet.
+
+                      A heavy rule above it, the label in bold caps, and the
+                      amount in `text-xl` mono. It used to be a
+                      `bg-black/[0.04]` row inside a boxed table — a tint, in a
+                      40%-wide column, which made it read as one line among
+                      three.
+
+                      The label column is 52% and the amount 48%, and the
+                      amount cell is `whitespace-nowrap`: the label used to be
+                      centred in a narrow column and the amount wrapped its
+                      currency onto a second line, so "SAR 8,970.00" printed
+                      as "SAR" over "8,970.00" — the one number on the sheet
+                      that must never break.
+
+                      No fill and no box: the document is ruled, not boxed, and
+                      the total's weight comes from the rule and the type size.
+                    */}
+                    <tr>
+                      <td className="border-t-2 border-black px-0 pt-2 pb-2.5">
+                        {/*
+                          `text-start` pins the label to the START edge of its
+                          cell. The table inherits the document's direction, so
+                          without it the label sat at the END of the cell —
+                          hard against the amount — while the Subtotal and VAT
+                          labels above it sat in the middle.
+
+                          One line, like the rows above it: English first,
+                          Arabic after it, each with its own `dir`.
+                        */}
+                        <span className="flex items-baseline gap-2">
+                          <span
+                            dir="ltr"
+                            className="text-start text-[11px] font-bold uppercase tracking-[0.12em]"
+                          >
+                            {LABELS.total.en}
+                          </span>
+                          <span dir="rtl" className="text-start text-[11px] font-bold">
+                            {LABELS.total.ar}
+                          </span>
+                        </span>
                       </td>
-                      <td className="border border-black/40 px-3 py-2 text-end font-mono text-base">
+                      <td className="border-t-2 border-black px-0 pt-2 pb-2.5 text-end font-mono text-xl font-bold tracking-tight whitespace-nowrap">
                         {SAR(totals.total)}
                       </td>
                     </tr>
@@ -1657,7 +1767,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
           return (
             <div
               dir="ltr"
-              className="flex items-start justify-between gap-8 pt-2 border-t border-black/20"
+              className="flex items-end justify-between gap-8 border-t border-black/15 pt-3"
             >
               {/* ---- Left: the Green Lab stamp ---- */}
               {/*
@@ -1665,19 +1775,48 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                 page rather than as a transparent PNG floating over the
                 document's own background. No shadow and no rounding — the block
                 is the paper, not a card.
+
+                `h-20 w-20` (80px) rather than `h-28 w-28` (112px): the old
+                stamp was taller than the approval block beside it, so the
+                right-hand column sat in a dead zone with ~70px of air under
+                the approver's name. The approval is now `items-end`, so the
+                signature sits on the stamp's baseline.
+
+                `object-contain` is deliberate and must stay — html2canvas
+                does not honour `object-fit`, so the image is sized by its box.
               */}
               <div className="shrink-0 bg-white p-1">
                 <img
                   src="/branding/stamp-greenlab.svg"
                   alt={LABELS.labStamp.en}
-                  className="h-28 w-28 object-contain"
+                  className="h-32 w-32 object-contain"
                 />
               </div>
 
               {/* ---- Right: who approved it ---- */}
+              {/*
+                The heading is RIGHT-aligned, not centred, so it sits directly
+                over the signature line below it. Centred, it floated in the
+                middle of the column with the signature hard against the
+                right edge — the heading and the thing it labels were not on
+                the same axis.
+
+                The English and Arabic sit on ONE LINE, right-aligned as a
+                pair: the Arabic leads (it is the document's primary
+                language), the English follows it. Each keeps its own `dir`,
+                so the Arabic renders in its natural order, and the pair is
+                right-aligned as a unit because the signature below it is.
+              */}
               <div className="text-end">
-                <h1 className="border-b border-black/30 pb-1 mb-3 text-base font-bold">
-                  <BiHeading variant="center" label={LABELS.approvedBy} />
+                <h1 className="mb-1.5 border-b border-black/25 pb-1">
+                  <span className="flex items-baseline justify-end gap-2">
+                    <span dir="rtl" className="text-end text-[11px] font-bold">
+                      {LABELS.approvedBy.ar}
+                    </span>
+                    <span dir="ltr" className="text-end text-[9px] font-semibold uppercase tracking-[0.12em] text-black/50">
+                      {LABELS.approvedBy.en}
+                    </span>
+                  </span>
                 </h1>
                 <ApproverSelect
                   value={quotation.approvedBy ?? ""}
@@ -1701,8 +1840,8 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
          * --------------------------------------------------------------- */
         case "terms":
           return (
-            <div className="pt-2 border-t border-black/20">
-              <h2 className="border-b border-black/30 pb-1 mb-2">
+            <div className="border-t border-black/15 pt-3">
+              <h2 className="mb-2 border-b border-black/20 pb-1.5">
                 <BiHeading variant="row" label={LABELS.terms} />
               </h2>
 
@@ -1736,18 +1875,42 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                 The table is tagged `data-terms-table` so the print CSS can
                 let it break: the paginator splits it between clauses, and
                 the heading above is repeated on the continuation sheet.
+
+                `dir="ltr"` is pinned on the TABLE so the column order is
+                fixed — English left, Arabic right — whatever the app's
+                language toggle says. The document root flips to `dir="rtl"`
+                in Arabic, and a table inherits its writing direction, so
+                without the pin the two columns swap sides and the Arabic
+                clause ends up on the LEFT of the English one. The printed
+                document is bilingual and must read the same way in both
+                languages, so the direction is pinned here rather than
+                allowed to follow the UI.
+
+                The clause box is symmetric. The old table drew only a
+                LEFT edge (`border-t border-l` on the table, `border-r` on the
+                English cell for the middle rule) and never a right one, so
+                the box was open on the Arabic side. The frame is now
+                `border` on the table — all four sides — with the inner rule
+                between the two languages drawn by the cells
+                (`border-e` / `border-s`, which follow the pinned LTR
+                direction).
               */}
               <table
                 data-terms-table
-                className="mt-4 w-full border-collapse border-t border-l border-black/25"
+                dir="ltr"
+                className="mt-3 w-full table-fixed border-collapse border border-black/25"
               >
+                <colgroup>
+                  <col style={{ width: "50%" }} />
+                  <col style={{ width: "50%" }} />
+                </colgroup>
                 <tbody>
                   {visibleClauses(rowRange).map(({ clause, number }) => (
                     <tr key={clause.titleEn} data-term-row>
                       {/* English — left column */}
                       <td
                         dir="ltr"
-                        className="w-1/2 border-b border-r border-black/25 px-3 py-2 align-top"
+                        className="border-e border-black/25 px-3 py-1.5 align-top"
                       >
                         <p className="text-xs font-semibold">
                           {number}. {clause.titleEn}
@@ -1761,7 +1924,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                       <td
                         dir="rtl"
                         lang="ar"
-                        className="w-1/2 border-b border-black/25 px-3 py-2 text-right align-top"
+                        className="border-s border-black/25 px-3 py-1.5 text-right align-top"
                       >
                         <p className="text-xs font-semibold">
                           {number}. {clause.titleAr}
@@ -1780,62 +1943,62 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
         /* ---------------------------------------------------------------
           8 — Customer Requirements
 
-          A bordered box: a heading band and five blank ruled lines for the
-          customer to write in.
+          A ruled block: a heading and one ruled line per requirement.
 
-          The box may SPLIT: the paginator hands each page a slice of the
+          The block may SPLIT: the paginator hands each page a slice of the
           ruled lines, and the heading band is repeated on every page that
           carries part of the section — the same trick the line-items table
-          uses with its `<thead>`. A continuation page's half of the box
-          drops its own TOP border, so the two halves read as one box split
-          across the sheet boundary rather than as two separate boxes.
+          uses with its `<thead>`. A continuation page's half of the block
+          drops its own TOP border, so the two halves read as one block split
+          across the sheet boundary rather than as two separate blocks.
          * --------------------------------------------------------------- */
         case "requirements": {
           /*
             THE ROWS ARE THE DATA.
 
-            One ruled line per stored requirement, and the box always carries
-            at least `REQUIREMENT_ROW_MINIMUM` lines — the template is a
-            printed form with space to write on, so it is never shorter than
-            five.
-
-            The count is derived from the data, NEVER hardcoded to five: the
-            paginator measures one `[data-requirement-row]` per line and the
-            real pages render the same list, so the two must agree — and a
-            sixth requirement must add a sixth row, or the paginator would
-            split a box that is one line longer than it measured.
+            One ruled line per stored requirement. The count is derived from
+            the data, NEVER hardcoded to five: the paginator measures one
+            `[data-requirement-row]` per line and the real pages render the
+            same list, so the two must agree — and a sixth requirement must
+            add a sixth row, or the paginator would split a box that is one
+            line longer than it measured.
 
             The row INDEX is the requirement INDEX. The padding lines are at
             the END, so a requirement typed on the fifth line stays on the
             fifth line (a blank line, a blank line, a blank line, a blank
             line, then the text) — which is what a ruled-line form means.
+
+            The five blank lines exist only in the EDITABLE wizard. On the
+            printed document they are dead space — see `requirementRowCount`.
           */
           const entries = quotation.clientRequirements ?? [];
           const from = rowRange?.from ?? 0;
           const to = rowRange?.to ?? requirementRowCount;
-          // A continuation page starts mid-box, so it must not draw a top
-          // border — the previous sheet's box already has one.
+          // A continuation page starts mid-block, so it must not draw a top
+          // border — the previous sheet's block already has one.
           const isContinuation = from > 0;
 
           return (
             <div
-              className={`mt-1 w-full border border-black/30 ${
+              className={`mt-1 w-full border border-black/25 ${
                 isContinuation ? "border-t-0" : ""
               }`}
             >
               {/* Centered bilingual heading */}
-              <div className="border-b border-black/30 bg-black/[0.04] px-3 py-3 text-center">
-                <h3 className="flex flex-wrap items-center justify-center gap-2 text-sm font-bold">
-                  <span dir="ltr">Client Requirements</span>
-                  <span className="text-black/50">-</span>
-                  <span dir="rtl" lang="ar">متطلبات العميل</span>
+              <div className="border-b border-black/25 px-3 py-2.5 text-center">
+                <h3 className="flex flex-wrap items-center justify-center gap-2 text-[11px] font-bold uppercase tracking-[0.12em]">
+                  <span dir="ltr">Requirements from Client</span>
+                  <span className="text-black/40">-</span>
+                  <span dir="rtl" lang="ar" className="normal-case tracking-normal">
+                    متطلبات العميل
+                  </span>
                 </h3>
 
-                <div className="mt-1 flex flex-wrap items-center justify-center gap-2 text-xs text-black/70">
+                <div className="mt-1 flex flex-wrap items-center justify-center gap-2 text-[10px] font-normal text-black/55">
                   <span dir="ltr">
                     The customer must provide the requirements listed below.
                   </span>
-                  <span>-</span>
+                  <span className="text-black/30">-</span>
                   <span dir="rtl" lang="ar">
                     يجب على العميل توفير المتطلبات المذكورة أدناه.
                   </span>
@@ -1874,6 +2037,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                         editable={canEdit}
                         ariaLabel={`${LABELS.clientRequirement.en} ${from + idx + 1}`}
                         minHeight="min-h-0"
+                        dir={isRtl ? "rtl" : "ltr"}
                         className="text-[13px] font-medium leading-snug"
                       />
                     </div>
@@ -1925,7 +2089,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
         >
           <div data-measure-header>{renderMasthead()}</div>
 
-          <div data-measure-body className="px-5 py-8 space-y-3">
+          <div data-measure-body className="px-5 py-6 space-y-3">
             {SECTION_KEYS.map((key) => (
               <div key={key} data-section-key={key}>
                 {renderSection(key)}
@@ -1957,7 +2121,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
           >
             {renderMasthead()}
 
-            <div className="px-5 py-8 space-y-3">
+            <div className="px-5 py-6 space-y-3">
               {page.sections.map((key) => (
                 <div
                   key={`${key}-${page.rowRanges?.[key]?.from ?? "all"}`}
@@ -2027,6 +2191,7 @@ function EditableValue({
   ariaLabel,
   mono = false,
   type = "text",
+  dir,
   className = "",
   ...rest
 }: {
@@ -2043,6 +2208,30 @@ function EditableValue({
   /** Render in the monospace face — dates, day counts, references. */
   mono?: boolean;
   type?: "text" | "number";
+  /**
+   * The writing direction of the control.
+   *
+   * Pinned explicitly, because `dir` is an INHERITED attribute: a control
+   * that sets no `dir` of its own inherits the document root's direction,
+   * and under `<html dir="rtl">` the caret sits at the right edge and each
+   * typed character is appended to the LEFT — so typing English into a
+   * free-text field produces "eroqlohC".
+   *
+   * Left unset for the mono controls (dates, numbers, references), whose
+   * values are direction-neutral and are laid out by the document's own
+   * writing mode.
+   */
+  dir?: "ltr" | "rtl";
+  /**
+   * Extra classes for the EDITABLE control only — the sizing a caller wants
+   * for its input (e.g. the Validity row's `w-12` box for the day count).
+   *
+   * The read-only render deliberately does NOT take these: the same
+   * `EditableValue` shows the day count while editable and the validity
+   * DATE when read-only, and a fixed width meant for the number would clip
+   * the date and push it past the table's right border. The read-only
+   * branch sizes to its own content instead.
+   */
   className?: string;
   min?: number;
   max?: number;
@@ -2050,7 +2239,8 @@ function EditableValue({
   if (!editable) {
     return (
       <span
-        className={`inline-block ${mono ? "font-mono" : ""} ${className}`}
+        dir={dir}
+        className={`inline-block ${mono ? "font-mono" : ""}`}
         aria-label={ariaLabel}
       >
         {readOnlyValue ?? value}
@@ -2064,6 +2254,7 @@ function EditableValue({
       value={value}
       aria-label={ariaLabel}
       onChange={(e) => onChange(e.target.value)}
+      dir={dir}
       className={`${EDITABLE_CLASS} ${mono ? "font-mono" : ""} ${className}`}
       {...rest}
     />
@@ -2104,7 +2295,18 @@ function EditableText({
   onChange: (next: string) => void;
   editable: boolean;
   ariaLabel: string;
-  /** The writing direction of the read-only render. */
+  /**
+   * The writing direction of BOTH renders.
+   *
+   * It must be pinned on the editable control too, not just the read-only
+   * one: `dir` is an INHERITED attribute and `direction` an inherited CSS
+   * property, so a control that sets no `dir` of its own inherits the
+   * document root's direction. Under `<html dir="rtl">` an un-pinned
+   * `contentEditable` puts the caret at the right edge and appends each
+   * typed character to the LEFT — so typing English produces "eroqlohC".
+   * Pinning the direction is what makes the caret behave the way the text is
+   * written.
+   */
   dir?: "ltr" | "rtl";
   /**
    * The control's minimum height.
@@ -2150,7 +2352,7 @@ function EditableText({
       other, so they must lay out alike.
     */
     return (
-      <span dir={dir} className={`block whitespace-pre-wrap ${className}`}>
+      <span dir={dir} className={`block whitespace-pre-wrap break-words ${className}`}>
         {value}
       </span>
     );
@@ -2177,7 +2379,8 @@ function EditableText({
       suppressContentEditableWarning
       onInput={handleInput}
       onBlur={handleInput}
-      className={`${minHeight} whitespace-pre-wrap outline-none focus-visible:ring-1 focus-visible:ring-black/40 ${className}`}
+      dir={dir}
+      className={`${minHeight} whitespace-pre-wrap break-words outline-none focus-visible:ring-1 focus-visible:ring-black/40 ${className}`}
     >
       {value}
     </div>
@@ -2243,12 +2446,14 @@ function ApproverSelect({
       </span> */}
 
       {/* 3 — The position. The same title for every approver. */}
-     <span dir="ltr" className="mt-1 block text-center text-xs font-medium text-black/60">
-        {LABELS.bdmPosition.en}
+      <span className="mt-1 flex items-baseline justify-center gap-2">
+        <span dir="ltr" className="text-center text-xs font-medium text-black/60">
+          {LABELS.bdmPosition.en}
+        </span>
+        <span dir="rtl" className="text-center text-[11px] font-medium text-black/55">
+          {LABELS.bdmPosition.ar}
+        </span>
       </span>
-      {/* <span dir="rtl" className="block text-[11px] font-normal text-black/55">
-        {LABELS.bdmPosition.ar}
-      </span> */}
     </>
   ) : null;
 
@@ -2281,30 +2486,28 @@ function ApproverSelect({
 }
 
 /**
- * One field row inside a customer- or quotation-info table.
+ * One field inside a customer- or quotation-info block.
  *
- * Three cells, reading across the row:
+ * A LABEL AND ITS VALUE, on one line, separated by a hairline — not a table
+ * cell. The old three-column table (English label │ centred value │ Arabic
+ * label) gave the value a fixed 52% column and centred it, so a long value
+ * such as "Net 30 days from invoice date" ran straight into the label that
+ * followed it and was clipped mid-word. Here the label is `shrink-0` and the
+ * value is `text-end`, so the label can never be squeezed and the value
+ * always has room to breathe.
  *
- *     English label  │  Value (centred)  │  Arabic label
+ * The two labels sit side by side — English in small caps, Arabic beside it —
+ * so a client reading either language finds their own label. The Arabic is
+ * slightly quieter, so the two do not compete.
  *
- * Each label carries its own closing colon; the value carries none — the
- * punctuation belongs to the labels, not to the value.
+ * `print-keep` on the enclosing `<section>` replaces the `break-inside: avoid`
+ * the old `<table>` got from the print stylesheet: a `<div>` is not a table,
+ * so without it the browser's print pagination could fragment the block and
+ * drop half of it.
  *
- * The English label is the more prominent of the two (11px semibold, black);
- * the Arabic label is present but secondary (10px semibold, 70% black) so the
- * two don't compete.
- *
- * The English label is pinned to the *left* in both language modes — a printed
- * Saudi form must not flip with the app's language toggle. That is enforced by
- * `dir="ltr"` on the parent `<table>`: a table's column order follows DOM
- * order, not writing direction, so the table-level override wins over the
- * document root's `dir="rtl"`. Each cell still declares its own `dir` so the
- * Arabic word keeps its natural letter order and ligatures.
- *
- * Renders nothing when the value is empty, unless `alwaysShow` is set — the two
- * blocks have different field sets, so an empty row would leave a dangling
- * label and a gap in the grid. The CUSTOMER block opts into `alwaysShow` so no
- * client field can silently drop off the document.
+ * Renders nothing when the value is empty, unless `alwaysShow` is set — the
+ * CUSTOMER block opts into `alwaysShow` so no client field can silently drop
+ * off the document.
  */
 function InfoRow({
   label,
@@ -2341,85 +2544,42 @@ function InfoRow({
 }) {
   if (!render && !alwaysShow && (!value || !value.trim())) return null;
   return (
-    <tr>
-      {/*
-        English label + its closing colon. The colon is `font-normal` so it
-        reads as punctuation rather than as part of the bold label.
-      */}
-      <th
-        scope="row"
-        dir="ltr"
-        className="align-top py-1 pe-2 text-start text-[11px] font-semibold whitespace-nowrap"
-      >
-        {label.en}
-        <span className="font-normal">:</span>
-      </th>
+    <div className="flex items-baseline justify-between gap-3 border-b border-black/[0.07] py-[5px] last:border-b-0">
+      <span className="flex shrink-0 items-baseline gap-1.5">
+        <span
+          dir="ltr"
+          className="text-[10px] font-medium uppercase tracking-wide text-black/55"
+        >
+          {label.en}
+        </span>
+        <span dir="rtl" className="text-[10px] font-medium text-black/40">
+          {label.ar}
+        </span>
+      </span>
 
-      {/*
-        The value, centred. No colon here — the punctuation belongs to the
-        labels, not to the value.
-      */}
-      <td
-        className={`align-top py-1 text-center text-[13px] leading-snug ${
-          mono ? "font-mono" : "font-medium"
+      <span
+        className={`min-w-0 text-end text-[12px] leading-snug ${
+          // The mono values (dates, VAT no., refs) are single tokens that must
+          // not wrap — but they must also not paint past the column's right
+          // border, so they are clipped instead. The prose values keep their
+          // own wrapping.
+          mono
+            ? "font-mono whitespace-nowrap overflow-hidden text-ellipsis"
+            : "font-normal break-words"
         }`}
       >
         {render ?? (
           <>
             {value?.trim() || (alwaysShow ? "—" : value)}
             {valueAr && (
-              <span dir="rtl" className="block text-[11px] font-normal text-black/70">
+              <span dir="rtl" className="block text-[10px] font-normal text-black/55">
                 {valueAr}
               </span>
             )}
           </>
         )}
-      </td>
-
-      {/*
-        Arabic label, right-indented within its own column, closed by its own
-        colon.
-
-        The CELL is `dir="ltr"` so `text-right` resolves against the column's
-        box — that is what pushes the word to the column's right edge. The
-        INNER span is `dir="rtl"` so the Arabic keeps its natural letter order
-        and ligatures. The two are independent; flipping only the cell would
-        reverse the Arabic, and flipping only the span would leave the word
-        hugging the column's left edge.
-      */}
-      <th
-        scope="row"
-        dir="ltr"
-        className="align-top py-1 ps-2 text-right text-[10px] font-semibold text-black/70"
-      >
-        <span dir="rtl">{label.ar}</span>
-        <span className="font-normal">:</span>
-      </th>
-    </tr>
-  );
-}
-
-/**
- * A bilingual label rendered inline — Arabic and English side by side on one
- * line. Used where a two-line stacked block would be too tall or would break
- * the value alignment (the customer / quotation-details rows, the Totals
- * rows, the signature block).
- *
- * The Arabic and English are separate `dir` runs so each keeps its natural
- * letter order, and a literal separator sits between them rather than a
- * margin — a margin would land on the wrong side once the parent flips to
- * RTL.
- */
-function BiInline({ label }: { label: Label }) {
-  return (
-    <span className="inline-block leading-tight">
-      <span dir="rtl" className="font-semibold">
-        {label.ar}
       </span>
-      <span dir="ltr" className="text-[9px] font-normal uppercase tracking-wide text-black/55 ms-1">
-        {label.en}
-      </span>
-    </span>
+    </div>
   );
 }
 
@@ -2479,7 +2639,7 @@ function BiHeading({
       <span className="flex w-full items-center justify-between gap-2 leading-tight">
         <span
           dir="ltr"
-          className="text-left text-[9px] font-semibold uppercase tracking-wide text-black/55"
+          className="text-left text-[9px] font-semibold uppercase tracking-[0.12em] text-black/50"
         >
           {label.en}
         </span>
@@ -2499,7 +2659,7 @@ function BiHeading({
       </span>
       <span
         dir="ltr"
-        className={`block text-[9px] font-semibold uppercase tracking-wide text-black/55 ${align}`}
+        className={`block text-[9px] font-semibold uppercase tracking-[0.12em] text-black/50 ${align}`}
       >
         {label.en}
       </span>

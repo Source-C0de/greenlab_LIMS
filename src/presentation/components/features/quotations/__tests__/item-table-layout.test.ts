@@ -44,8 +44,16 @@ const A4_WIDTH_PX = 794;
 const PAGE_PADDING_PX = 40;
 const CONTENT_WIDTH_PX = A4_WIDTH_PX - PAGE_PADDING_PX;
 
-/** The cells carry `px-1.5` (6px each side). */
-const CELL_PADDING_PX = 12;
+/**
+ * The cell padding, per kind of column.
+ *
+ * The prose cells carry `px-1` (4px each side) and the numeric cells
+ * `px-0.5` (2px each side). The numeric cells are the ones that must fit a
+ * value on ONE line, so they get the tighter padding — the 4px that the
+ * difference is worth is what buys the money columns their share.
+ */
+const TEXT_CELL_PADDING_PX = 8;
+const NUMERIC_CELL_PADDING_PX = 4;
 
 /**
  * A monospace character at 10px is ~0.6em wide.
@@ -56,8 +64,12 @@ const CELL_PADDING_PX = 12;
 const MONO_ADVANCE_PX = 10 * 0.6;
 
 /** The text area inside a column, in pixels. */
-const textAreaPx = (key: string): number =>
-  (CONTENT_WIDTH_PX * widthOf(key)) / 100 - CELL_PADDING_PX;
+const textAreaPx = (key: string): number => {
+  const padding = ITEM_TABLE_TEXT_COLUMN_KEYS.includes(key as never)
+    ? TEXT_CELL_PADDING_PX
+    : NUMERIC_CELL_PADDING_PX;
+  return (CONTENT_WIDTH_PX * widthOf(key)) / 100 - padding;
+};
 
 /**
  * The longest value each non-prose column is expected to hold.
@@ -77,6 +89,37 @@ const EXPECTED_CONTENT: Record<string, string> = {
   vat: "1,875.00",
   vatTotal: "14,375.00",
 };
+
+/**
+ * The money columns' HEADINGS, in the Arabic and English the document
+ * prints for each.
+ *
+ * The headings are STACKED — the Arabic on one line, the English on the
+ * next — so a heading fits its column when the WIDER of the two fits. This
+ * is the rule that catches the header overflow: at 5% the "VAT %" column
+ * is 34px wide, and its two labels wrapped mid-word into "V A T" and
+ * "الإجمالي %" — headings that read as typos rather than as labels.
+ *
+ * The Arabic advances ~0.55em at 10px (the heading's Arabic size) and the
+ * English ~0.7em at 9px (uppercase, with the 0.12em tracking).
+ */
+const MONEY_HEADINGS: Record<string, { ar: string; en: string }> = {
+  discount: { ar: "الخصم %", en: "Disc" },
+  total: { ar: "الإجمالي", en: "Total" },
+  vatPct: { ar: "ضريبة %", en: "VAT %" },
+  vat: { ar: "الضريبة", en: "VAT" },
+  vatTotal: { ar: "بالضريبة", en: "Total VAT" },
+};
+
+const ARABIC_ADVANCE_PX = 10 * 0.55;
+const ENGLISH_HEADING_ADVANCE_PX = 9 * 0.7;
+
+/** The width the wider of the two stacked heading labels needs. */
+const headingPx = (heading: { ar: string; en: string }): number =>
+  Math.max(
+    [...heading.ar].length * ARABIC_ADVANCE_PX,
+    [...heading.en].length * ENGLISH_HEADING_ADVANCE_PX,
+  );
 
 /**
  * The row-number column must hold the row's index.
@@ -124,6 +167,29 @@ describe("line-items table — column widths", () => {
     expect(digits).toBeGreaterThanOrEqual(MAX_ROW_INDEX_DIGITS);
   });
 
+  it("fits every money column's heading on one line", () => {
+    // The heading is the FIRST thing that overflows a column, and it is
+    // what a reader sees before any value. A heading that wraps mid-word
+    // ("V A T", "الإجمالي %") reads as a typo, and because the heading
+    // cells carry `text-center` it also spills into the neighbouring
+    // column — the columns' labels were colliding with each other.
+    //
+    // The headings are stacked, so the column must fit the WIDER of the
+    // two labels plus the cell's padding.
+    for (const [key, heading] of Object.entries(MONEY_HEADINGS)) {
+      const padding = ITEM_TABLE_TEXT_COLUMN_KEYS.includes(key as never)
+        ? TEXT_CELL_PADDING_PX
+        : NUMERIC_CELL_PADDING_PX;
+      const available = (CONTENT_WIDTH_PX * widthOf(key)) / 100 - padding;
+      const needed = headingPx(heading);
+
+      expect(
+        available,
+        `column "${key}" is ${available.toFixed(0)}px but the heading needs ${needed.toFixed(0)}px`,
+      ).toBeGreaterThanOrEqual(needed);
+    }
+  });
+
   it("gives every column a positive width", () => {
     for (const column of ITEM_TABLE_COLUMNS) {
       expect(Number.parseFloat(column.width)).toBeGreaterThan(0);
@@ -146,11 +212,25 @@ describe("line-items table — column widths", () => {
     expect(widthOf("vatPct")).toBeGreaterThanOrEqual(5);
   });
 
-  it("leaves the widest column (total incl. VAT) room for a big amount", () => {
-    // The one money column that carries the biggest number on the page. It
-    // has the most slack of the money columns — 12% gives it 78px for a
-    // 54px value.
-    expect(widthOf("vatTotal")).toBeGreaterThanOrEqual(12);
+  it("leaves the biggest money column room for a big amount", () => {
+    // The money column that carries the biggest number on the page. Under
+    // the current widths that is `vatTotal` (9%) — the "Total (VAT)" column
+    // holds `total + vat`, the largest figure in the row. `total` is 8%.
+    //
+    // The guarantee that matters is not this width but the one above: every
+    // money column fits the value it holds on one line. This assertion
+    // exists so the widest money column keeps enough slack to hold a
+    // five-digit amount with room to spare.
+    const widestMoney = Math.max(
+      ...ITEM_TABLE_COLUMNS.filter(
+        (c) => !ITEM_TABLE_TEXT_COLUMN_KEYS.includes(c.key as never) && c.key !== "no",
+      ).map((c) => Number.parseFloat(c.width)),
+    );
+
+    // 9% of 754px less the numeric padding = 64px, against a
+    // `14,375.00` value that needs 54px.
+    expect(widthOf("vatTotal")).toBeGreaterThanOrEqual(9);
+    expect(widestMoney).toBeGreaterThanOrEqual(9);
   });
 
   it("does not let the money columns dominate the table", () => {
@@ -168,7 +248,7 @@ describe("line-items table — column widths", () => {
     // The old widths were: name 16%, description 10%. Both carry prose and
     // both got wider. The `code` column is deliberately NOT in this list: it
     // holds a short test code (e.g. `TC-MB-001`), so it was over-wide at 11%
-    // and was narrowed to 9% to feed the prose columns.
+    // and was narrowed to 8% to feed the prose columns.
     expect(widthOf("name")).toBeGreaterThanOrEqual(16);
     expect(widthOf("description")).toBeGreaterThanOrEqual(10);
   });
@@ -196,8 +276,9 @@ describe("line-items table — column widths", () => {
 
   it("gives each prose column more room than any single money column", () => {
     // The per-column rule: no single prose column is squeezed below what a
-    // money column gets. `description` at 18% vs `vatTotal` at 14% — the
-    // column that overflows has more room than the widest number.
+    // money column gets. `name` at 22% and `description` at 18% against the
+    // widest money column at 9% — the columns that overflow have more room
+    // than the widest number.
     const widestMoney = Math.max(
       ...ITEM_TABLE_COLUMNS.filter(
         (c) => !ITEM_TABLE_TEXT_COLUMN_KEYS.includes(c.key as never) && c.key !== "no",
