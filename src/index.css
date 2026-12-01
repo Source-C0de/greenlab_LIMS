@@ -1,4 +1,17 @@
-@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Arabic:wght@400;500;600;700&display=swap');
+/*
+ * The app's UI face is Inter (Latin) + Noto Sans Arabic (Arabic).
+
+ * `Cairo` is loaded for the QUOTATION DOCUMENT only — see
+ * `--app-font-quotation` and the `[data-printable]` rule below. Cairo carries
+ * a full Arabic + Latin set in one family, so the document's bilingual pairs
+ * (the Arabic and the English on the same line, the stacked table headings)
+ * share ONE typeface instead of falling back to two different metrics.
+
+ * The weights are the ones the document actually uses: 400 (normal body),
+ * 500 (medium), 600 (semibold), 700 (bold), 900 (the `font-black` document
+ * title and the totals row).
+ */
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+Arabic:wght@400;500;600;700&family=Cairo:wght@400;500;600;700;900&display=swap');
 @import "tailwindcss";
 @import "tw-animate-css";
 @plugin "@tailwindcss/typography";
@@ -134,6 +147,13 @@
   --app-font-sans: 'Inter', 'Noto Sans Arabic', sans-serif;
   --app-font-serif: Georgia, serif;
   --app-font-mono: 'Spline Sans Mono', Menlo, monospace;
+  /*
+    The quotation document's face. Cairo covers Arabic and Latin in one
+    family, so the document's bilingual labels — the Arabic and the English
+    that sit on the same line, and the stacked table headings — are set in the
+    same typeface rather than falling back to two different metrics.
+  */
+  --app-font-quotation: 'Cairo', 'Noto Sans Arabic', 'Inter', sans-serif;
   --radius: 0.5rem;
   
   --shadow-2xs: 0px 1px 2px 0px rgba(0,0,0,0.05);
@@ -269,6 +289,59 @@
  *   the html2canvas capture agree on the page geometry. The fixed height is
  *   what makes the browser's own pagination land one wrapper per sheet.
  * =========================================================================== */
+
+/*
+  The QUOTATION DOCUMENT is set in Cairo.
+
+  `[data-printable]` marks the document root — the node the quotation renders
+  into. It is the ONLY such node in the app, so scoping the rule to it changes
+  the quotation and nothing else in the SPA.
+
+  The rule is deliberately NOT inside `@media print`. The document has three
+  outputs and they must agree:
+
+    - the screen preview (the wizard's preview step and the detail page);
+    - the browser's own Print;
+    - the html2canvas → jsPDF capture, which is a rasterisation of the LIVE
+      DOM's computed styles — it does not re-lay the document out under print
+      rules.
+
+  A rule that only existed in print media would therefore set the screen
+  preview and the PDF in one face and the browser print in another.
+
+  `font-family` on the root is INHERITED, so it reaches every descendant that
+  does not name its own family. Two kinds of descendant do, and both are
+  deliberate:
+
+    - `font-mono` — the money and quantity cells. Cairo has no monospace
+      face, and these columns are sized against a fixed monospace advance
+      width (`item-table-layout.test.ts` pins the arithmetic), so they must
+      keep `Spline Sans Mono`. The utility class still wins over the
+      inherited value, so no override is needed.
+    - `font-serif` — the approver's signature, which falls back to a script
+      face when no signature image is on file. That is the one place on the
+      document that wants a serif, and it is kept below.
+
+  Cairo covers Arabic and Latin in ONE family, which is the point of the
+  change: the document's bilingual labels — the Arabic and the English that
+  sit side by side, and the stacked table headings — are now set in the same
+  typeface instead of falling back to two different metrics.
+*/
+[data-printable] {
+  font-family: var(--app-font-quotation);
+}
+
+/*
+  The signature keeps the serif it was designed with.
+
+  Cairo has no italic, so the `italic` on the fallback signature would be
+  SYNTHESISED (a slanted Cairo) rather than a real italic — a signature is
+  the one mark on the page that should look handwritten, so it is pinned back
+  to the serif stack.
+*/
+[data-printable] .font-serif {
+  font-family: var(--app-font-serif);
+}
 
 /*
   One page = one A4 sheet at its TRUE width (210mm ≈ 794px at 96dpi).

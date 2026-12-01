@@ -98,6 +98,25 @@ function measuredRows(container: HTMLElement): HTMLElement[] {
   );
 }
 
+/**
+ * Types into a requirement control the way a browser does.
+ *
+ * The browser owns the text of a `contentEditable` element: it mutates the
+ * text in the DOM and then fires an `input` event. The control reads the
+ * text back out of the DOM, so the test has to put the text IN the DOM —
+ * passing a fake `innerText` through `fireEvent` does not change what the
+ * control actually reads.
+ */
+function typeInto(control: Element, text: string) {
+  const node = control.firstChild;
+  if (node && node.nodeType === Node.TEXT_NODE) {
+    (node as Text).data = text;
+  } else {
+    control.textContent = text;
+  }
+  fireEvent.input(control);
+}
+
 beforeEach(() => {
   // jsdom does not implement the CSS Font Loading API, and the preview waits
   // on `document.fonts.ready` before it measures its sections for the
@@ -248,7 +267,7 @@ describe("quotation preview — client requirements", () => {
     const controls = container.querySelectorAll(
       "[data-pdf-page] [data-requirement-row] [contenteditable]",
     );
-    fireEvent.input(controls[1], { target: { innerText: "changed" } });
+    typeInto(controls[1], "changed");
 
     expect(onChange).toHaveBeenCalledTimes(1);
     const next = onChange.mock.calls[0][0] as Quotation;
@@ -267,7 +286,7 @@ describe("quotation preview — client requirements", () => {
     const controls = container.querySelectorAll(
       "[data-pdf-page] [data-requirement-row] [contenteditable]",
     );
-    fireEvent.input(controls[3], { target: { innerText: "fourth" } });
+    typeInto(controls[3], "fourth");
 
     const next = onChange.mock.calls[0][0] as Quotation;
     expect(next.clientRequirements).toEqual(["first", "", "", "fourth"]);

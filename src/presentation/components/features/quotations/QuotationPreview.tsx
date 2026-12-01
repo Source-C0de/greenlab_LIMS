@@ -765,23 +765,77 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
      * Are the web fonts ready?
      *
      * The measurement MUST NOT run before the fonts are in. A row is measured
-     * with `offsetHeight`, and the fallback font is narrower than Inter: the
-     * description column wraps to three lines instead of four, so the row
-     * measures ~15px short. The paginator then budgeted a page for rows that
-     * turned out to be taller, and the last row of a sheet ran down over the
-     * footer — the text and the page number landed on top of each other.
+     * with `offsetHeight`, and the fallback font is narrower than the real
+     * face: the description column wraps to three lines instead of four, so
+     * the row measures ~15px short. The paginator then budgeted a page for
+     * rows that turned out to be taller, and the last row of a sheet ran
+     * down over the footer — the text and the page number landed on top of
+     * each other.
      *
      * `document.fonts.ready` resolves once the fonts the document actually
      * uses have loaded. The measurement waits for it, and runs again when it
      * resolves, so the split points are computed against the real metrics.
+     *
+     * `document.fonts.ready` ALONE is not enough for Cairo. It is a
+     * snapshot of the fonts the document had queued when it was taken; the
+     * Cairo faces are only requested once the `[data-printable]` node has
+     * been laid out with the new family, and the promise can resolve before
+     * that request is registered. The measurement would then run against the
+     * fallback face and paginate the document to the WRONG heights.
+     *
+     * So the Cairo faces are loaded EXPLICITLY with `document.fonts.load`.
+     * That call forces the fetch and resolves only once the face is really
+     * available, so the wait is on the font itself rather than on a race
+     * with the layout.
      */
     const [fontsReady, setFontsReady] = useState(false);
     useEffect(() => {
       let cancelled = false;
-      // `document.fonts.ready` is a promise; `then` on it is the whole gate.
-      void document.fonts.ready.then(() => {
+
+      /**
+       * The quotation document's faces, and the weights it sets.
+       *
+       * Every weight is listed because `document.fonts.load` matches a
+       * SINGLE face: loading only "400" would leave "700" (and "900", used
+       * by the document title) to be fetched later — which is exactly the
+       * race this gate exists to close. A weight that is not loaded yet
+       * renders with the fallback's metrics.
+       */
+      const faces = [
+        "400 12px Cairo",
+        "500 12px Cairo",
+        "600 12px Cairo",
+        "700 12px Cairo",
+        "900 12px Cairo",
+      ];
+
+      const load = async () => {
+        const fonts = document.fonts as FontFaceSet | undefined;
+        if (!fonts?.load) {
+          // No Font Loading API (an older browser, or a test environment
+          // that does not implement it). There is nothing to wait for, so
+          // the measurement runs against whatever the browser paints.
+          if (!cancelled) setFontsReady(true);
+          return;
+        }
+
+        await Promise.all(
+          faces.map((face) =>
+            fonts.load(face).catch(() => {
+              // A face that cannot be fetched is not a reason to block the
+              // document forever: the fallback renders, and the measurement
+              // is taken against what the browser actually painted.
+              return [] as FontFace[];
+            }),
+          ),
+        );
+        // `fonts.ready` covers the document's OTHER faces — the monospace
+        // numbers and the Arabic fallback — that `load` did not name.
+        await fonts.ready;
         if (!cancelled) setFontsReady(true);
-      });
+      };
+
+      void load();
       return () => {
         cancelled = true;
       };
@@ -1292,6 +1346,12 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                     the module default only applies while the field is empty
                     and the document is read-only; once the BDM types, their
                     text is what prints.
+
+                    The direction is derived from the CONTENT, like the
+                    requirements box: the default is in the app's language,
+                    but the BDM may replace it with the other language, and a
+                    direction pinned to the app's language would lay that
+                    text out backwards.
                   */}
                   <InfoRow
                     label={LABELS.paymentTerms}
@@ -1303,7 +1363,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                         onChange={setPaymentTerms}
                         editable={canEdit}
                         ariaLabel={LABELS.paymentTerms.en}
-                        dir={isRtl ? "rtl" : "ltr"}
+                        dir="auto"
                       />
                     }
                   />
@@ -1802,19 +1862,19 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                 the same axis.
 
                 The English and Arabic sit on ONE LINE, right-aligned as a
-                pair: the Arabic leads (it is the document's primary
-                language), the English follows it. Each keeps its own `dir`,
-                so the Arabic renders in its natural order, and the pair is
-                right-aligned as a unit because the signature below it is.
+                pair: the English leads on the LEFT and the Arabic follows on
+                the RIGHT. Each keeps its own `dir`, so the Arabic renders in
+                its natural order, and the pair is right-aligned as a unit
+                because the signature below it is.
               */}
               <div className="text-end">
                 <h1 className="mb-1.5 border-b border-black/25 pb-1">
-                  <span className="flex items-baseline justify-end gap-2">
-                    <span dir="rtl" className="text-end text-[11px] font-bold">
-                      {LABELS.approvedBy.ar}
-                    </span>
+                  <span className="flex items-baseline justify-end gap-25">
                     <span dir="ltr" className="text-end text-[9px] font-semibold uppercase tracking-[0.12em] text-black/50">
                       {LABELS.approvedBy.en}
+                    </span>
+                    <span dir="rtl" className="text-end text-[11px] font-bold">
+                      {LABELS.approvedBy.ar}
                     </span>
                   </span>
                 </h1>
@@ -2021,6 +2081,17 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                 used for exactly this reason — a `<textarea>` would be drawn
                 by html2canvas as a single clipped line, and an `<input>`
                 cannot wrap at all.
+
+                THE DIRECTION IS DERIVED FROM THE TEXT, not from the app's
+                language. A requirement is free-form: the client may ask for
+                "Provide 5 sterile samples" on one line and write a Latin
+                name or a reference on the next. A direction pinned to the
+                app's language would lay a Latin name out backwards — RTL
+                reorders the runs, so "fahimshahriar" would read as
+                "riahr ahsmihaf". `dir="auto"` lets the browser read the
+                direction off the first strong character of each line, so
+                every line lays out the way it is written, in either
+                language.
               */}
               <div className="px-3 py-2">
                 {Array.from({ length: requirementRowCount })
@@ -2037,7 +2108,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
                         editable={canEdit}
                         ariaLabel={`${LABELS.clientRequirement.en} ${from + idx + 1}`}
                         minHeight="min-h-0"
-                        dir={isRtl ? "rtl" : "ltr"}
+                        dir="auto"
                         className="text-[13px] font-medium leading-snug"
                       />
                     </div>
@@ -2220,8 +2291,13 @@ function EditableValue({
    * Left unset for the mono controls (dates, numbers, references), whose
    * values are direction-neutral and are laid out by the document's own
    * writing mode.
+   *
+   * `"auto"` derives the direction from the CONTENT — the right choice for a
+   * free-text field whose language is not known in advance, so an Arabic
+   * value lays out right-to-left and a Latin one left-to-right in the SAME
+   * field. A hard-pinned `"rtl"` would lay a Latin value out backwards.
    */
-  dir?: "ltr" | "rtl";
+  dir?: "ltr" | "rtl" | "auto";
   /**
    * Extra classes for the EDITABLE control only — the sizing a caller wants
    * for its input (e.g. the Validity row's `w-12` box for the day count).
@@ -2276,11 +2352,16 @@ function EditableValue({
  *     browser's real layout (`getClientRects`) to produce one line box per
  *     visual line. The paragraph wraps correctly.
  *
- * React cannot control a `contentEditable` child's text without clobbering
- * the caret on every keystroke, so the div is left uncontrolled after mount:
- * the text is injected once, edits are read back with `innerText`, and the
- * DOM is re-synced only when the incoming value no longer matches what the
- * DOM shows — which covers the language-switch default and a reloaded draft.
+ * The div is left UNCONTROLLED: it renders no children, the text is
+ * injected imperatively in a layout effect, and edits are read back out
+ * of the DOM with `textContent`.
+ *
+ * Uncontrolled is not optional here. A rebuild of the text replaces the
+ * text node, and the caret lives in that node — so the caret is torn down
+ * and reappears at the start of the line. The old sync rebuilt the text on
+ * ordinary keystrokes (see the notes on `lastEmitted` below), which is why
+ * the caret jumped back to the start of the line after EVERY character, in
+ * English and in Arabic alike.
  */
 function EditableText({
   value,
@@ -2306,8 +2387,20 @@ function EditableText({
    * typed character to the LEFT — so typing English produces "eroqlohC".
    * Pinning the direction is what makes the caret behave the way the text is
    * written.
+   *
+   * `"auto"` is the right choice for a FREE-TEXT field whose content is not
+   * known in advance: the browser derives the direction from the first strong
+   * character in the content, so an Arabic requirement lays out right-to-left
+   * and an English one left-to-right, in the SAME field. A hard-pinned
+   * `"rtl"` would lay a Latin name out backwards — "fahimshahriar" would
+   * read as "riahr ahsmihaf".
+   *
+   * `"auto"` derives from the CONTENT, not from the app's language, so an
+   * empty field has nothing to derive from and falls back to the inherited
+   * direction until the first character is typed. That is acceptable here:
+   * the caret only jumps for a field the user has not written in yet.
    */
-  dir?: "ltr" | "rtl";
+  dir?: "ltr" | "rtl" | "auto";
   /**
    * The control's minimum height.
    *
@@ -2320,28 +2413,78 @@ function EditableText({
 }) {
   const ref = useRef<HTMLDivElement>(null);
 
-  useEffect(() => {
+  /*
+    The text the DOM is believed to hold.
+
+    It is the ONLY thing that decides whether an incoming value is a change
+    the user made (which the DOM already reflects) or a change made from the
+    OUTSIDE (which the DOM does not reflect and must be injected).
+
+    `lastEmitted` holds the text this component last read out of the DOM and
+    reported upward. When the parent hands the SAME text back, the DOM
+    already shows it and nothing needs to happen.
+
+    A LAYOUT-DERIVED string (`innerText`) cannot be used for this
+    comparison: it collapses whitespace runs, drops a trailing newline and
+    normalises the soft line breaks the browser inserts when text wraps, so
+    it disagrees with the stored value often enough that the sync would
+    re-inject the text on ordinary keystrokes. The LOGICAL text
+    (`textContent`) is what is stored, so it is what is compared.
+
+    It starts as `null`, not as `value`, because the DOM starts EMPTY: the
+    div renders no children, so the first layout effect has to inject the
+    initial text. Starting at `value` would make the guard swallow that
+    first injection and the field would render blank.
+  */
+  const lastEmitted = useRef<string | null>(null);
+
+  /*
+    The text is injected imperatively, in a LAYOUT effect.
+
+    A layout effect runs after the DOM is built but BEFORE the browser
+    paints and before the paginator measures the document — and the
+    measurement matters: a `contentEditable` div whose text were injected
+    only after paint would measure as EMPTY on the first pass, so the height
+    budget would be computed against blank rows while the real page shows
+    the text, and the sheet would overflow into the footer.
+
+    Leaving the div UNCONTROLLED is what keeps the caret still. The old
+    sync compared a LAYOUT-DERIVED string (`innerText`) against the stored
+    value and re-injected the text with `el.innerText = value` whenever they
+    disagreed. Assigning `innerText` throws the element child nodes away
+    and builds new ones, so the caret - which lives in the old node - was
+    torn down with them, and the caret reappeared at the start of the line.
+    The two strings disagree often enough for that to happen on ordinary
+    keystrokes: `innerText` collapses whitespace runs, drops a trailing
+    newline and normalises the soft breaks the browser inserts when text
+    wraps, none of which the stored value does.
+
+    The rebuild was direction-independent, which is why it hit English and
+    Arabic alike.
+  */
+  useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    // Nothing to do when the DOM already shows the incoming value. This is
-    // the common case while typing: the user edited the DOM, we pushed that
-    // text up, and the prop came back unchanged.
-    if (el.innerText === value) return;
-    // The DOM holds something the prop doesn't — the parent changed the
-    // value from the outside (the language-switch default, or a reloaded
-    // draft). Re-inject so the DOM catches up with the prop.
-    //
-    // Note this must NOT be guarded on "the DOM matches what we last
-    // emitted": the language switch replaces the prop's value while the DOM
-    // still holds the previous default, and skipping there would leave the
-    // document showing the wrong language's boilerplate.
-    el.innerText = value;
+
+    // The value came back to us unchanged: the DOM already shows it.
+    if (value === lastEmitted.current) return;
+
+    // The value changed from the outside — the language-switch default, or
+    // a reloaded draft — so the DOM has to catch up. Assigning
+    // `textContent` replaces the child nodes, which is fine here: the user
+    // is not typing into this field at this moment.
+    el.textContent = value;
+    lastEmitted.current = value;
   }, [value]);
 
   const handleInput = () => {
     const el = ref.current;
     if (!el) return;
-    onChange(el.innerText);
+    // `textContent`, not `innerText`: the logical text is what is stored
+    // and compared, and it is not affected by how the line happens to wrap.
+    const text = el.textContent ?? "";
+    lastEmitted.current = text;
+    onChange(text);
   };
 
   if (!editable) {
@@ -2359,15 +2502,16 @@ function EditableText({
   }
 
   /*
-    The text is rendered as the div's CHILDREN, not injected by the effect
-    above.
+    The div renders NO CHILDREN — deliberately.
 
-    That matters because the paginator measures the document in a layout
-    effect, and a `contentEditable` div whose text is injected afterwards
-    measures as EMPTY on the first pass — so the budget would be computed
-    against blank rows while the real page shows the text, and the sheet
-    would overflow into the footer. Rendering the value as a child puts it
-    in the DOM at first layout; the effect above then keeps it in sync.
+    Its text is injected by the layout effect above, imperatively, so the
+    DOM owns it and nothing rebuilds it behind the user's back. A rebuild
+    replaces the text node, and the caret lives in that node — which is
+    exactly the reported bug: the caret jumped to the start of the line
+    after every character, in English and in Arabic alike.
+
+    `suppressContentEditableWarning` is kept because React warns about
+    managing the children of a `contentEditable` element — there are none.
   */
   return (
     <div
@@ -2381,9 +2525,7 @@ function EditableText({
       onBlur={handleInput}
       dir={dir}
       className={`${minHeight} whitespace-pre-wrap break-words outline-none focus-visible:ring-1 focus-visible:ring-black/40 ${className}`}
-    >
-      {value}
-    </div>
+    />
   );
 }
 
@@ -2445,14 +2587,18 @@ function ApproverSelect({
         {approver.nameAr}
       </span> */}
 
-      {/* 3 — The position. The same title for every approver. */}
-      <span className="mt-1 flex items-baseline justify-center gap-2">
-        <span dir="ltr" className="text-center text-xs font-medium text-black/60">
-          {LABELS.bdmPosition.en}
-        </span>
-        <span dir="rtl" className="text-center text-[11px] font-medium text-black/55">
-          {LABELS.bdmPosition.ar}
-        </span>
+      {/*
+        3 — The position. The same title for every approver.
+
+        ENGLISH ONLY. The Arabic form of the title is deliberately not
+        printed here — the approval block carries one language for the
+        role, and the Arabic of the pair is used for the approver's own
+        name instead. The label keeps both halves because `Label` is a
+        bilingual contract: the pair stays available for wherever the
+        title is shown in Arabic.
+      */}
+      <span dir="ltr" className="mt-1 block text-center text-xs font-medium text-black/60">
+        {LABELS.bdmPosition.en}
       </span>
     </>
   ) : null;

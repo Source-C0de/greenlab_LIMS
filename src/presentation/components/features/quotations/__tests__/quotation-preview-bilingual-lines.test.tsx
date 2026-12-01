@@ -24,6 +24,13 @@
  * purpose: the PDF is an html2canvas rasterisation of this same DOM, and
  * html2canvas renders in screen media — a print-only rule would fix the
  * browser print and leave the PDF broken.
+ *
+ * ── The order ──────────────────────────────────────────────────────────────
+ *
+ * English comes FIRST (on the left) and the Arabic follows (on the right) in
+ * every pair on the sheet, including the "Approved by" heading. Each
+ * language keeps its own `dir`, so the Arabic still renders in its natural
+ * letter order — the pair's ORDER is the sheet's, not the script's.
  */
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -71,10 +78,10 @@ function quotation(overrides: Partial<Quotation> = {}): Quotation {
   };
 }
 
-function renderPreview() {
+function renderPreview(q: Quotation = quotation()) {
   return render(
     <AppProvider>
-      <QuotationPreview quotation={quotation()} />
+      <QuotationPreview quotation={q} />
     </AppProvider>,
   );
 }
@@ -211,9 +218,8 @@ describe("quotation preview — bilingual labels on one line", () => {
     expect(row.className).toContain("justify-end");
   });
 
-  it("keeps the Approved-by pair in the same order as the totals rows", () => {
-    // The heading leads with the Arabic (the document's primary language)
-    // and the English follows it.
+  it("puts the Approved-by English on the left and the Arabic on the right", () => {
+    // The heading reads English-first, the same way the totals rows do.
     const { container } = renderPreview();
     const row = bilingualRow(
       container,
@@ -222,7 +228,24 @@ describe("quotation preview — bilingual labels on one line", () => {
     );
 
     const labels = row.querySelectorAll<HTMLElement>(":scope > span");
-    expect(labels[0].getAttribute("dir")).toBe("rtl");
-    expect(labels[1].getAttribute("dir")).toBe("ltr");
+    expect(labels[0].getAttribute("dir")).toBe("ltr");
+    expect(labels[0].textContent).toContain("Approved by");
+    expect(labels[1].getAttribute("dir")).toBe("rtl");
+    expect(labels[1].textContent).toContain("اعتمده");
+  });
+
+  it("prints the approver's role in English only", () => {
+    // The Arabic form of the position is deliberately not printed in the
+    // approval block — the Arabic there is the approver's own name.
+    const { container } = renderPreview(
+      quotation({ approvedBy: "B003" }),
+    );
+
+    const section = printedPage(container).querySelector(
+      '[data-section-key="approval"]',
+    )!;
+
+    expect(section.textContent).toContain("Business Development Manager");
+    expect(section.textContent).not.toContain("مدير تجاري");
   });
 });
