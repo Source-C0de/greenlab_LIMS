@@ -23,6 +23,11 @@ import {
   normaliseUser,
   type RawAuthUser,
 } from "@/infrastructure/api/repositories/authUserNormaliser";
+import {
+  uploadMySignature as apiUploadMySignature,
+  deleteMySignature as apiDeleteMySignature,
+  downloadMySignature as apiDownloadMySignature,
+} from "@/infrastructure/api/clients/signatureApi";
 import type { AuthUser as DomainAuthUser } from "@/domain/identity/model";
 import {
   type ListFilters,
@@ -221,6 +226,87 @@ export function useUpdateProfile(): UseMutationResult<
     onSuccess: (user) => {
       qc.setQueryData(myProfileKeys.all, user);
       qc.invalidateQueries({ queryKey: myProfileKeys.all });
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// My signature — the signed-in user's signature image
+// ---------------------------------------------------------------------------
+
+const mySignatureKeys = {
+  all: ["api", "auth", "me", "signature"] as const,
+};
+
+/**
+ * GET /auth/me/signature/content — the signature BYTES.
+ *
+ * `queryFn` returns a Blob; the caller turns it into an object URL.
+ *
+ * `enabled` is driven by the caller: the bytes are only fetched when the
+ * profile says a signature is on file, so a user without one never issues
+ * the request.
+ */
+export function useMySignature(hasSignature: boolean): UseQueryResult<Blob> {
+  return useQuery<Blob>({
+    queryKey: mySignatureKeys.all,
+    queryFn: () => apiDownloadMySignature(),
+    enabled: isApiEnabled() && hasSignature,
+    retry: (failureCount, error) => {
+      if (error instanceof ApiError && error.status === 401) return false;
+      return failureCount < 1;
+    },
+    staleTime: 60_000,
+  });
+}
+
+/**
+ * PUT /auth/me/signature — upload or replace the signature.
+ *
+ * On success the PROFILE query is updated, because the profile now
+ * carries the (new) signature metadata.
+ */
+export function useUploadMySignature(): UseMutationResult<
+  DomainAuthUser,
+  unknown,
+  File
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (file: File) =>
+      apiUploadMySignature(file).then((raw) =>
+        normaliseUser(raw as RawAuthUser),
+      ),
+    onSuccess: (user) => {
+      qc.setQueryData(myProfileKeys.all, user);
+      qc.invalidateQueries({ queryKey: myProfileKeys.all });
+      qc.invalidateQueries({ queryKey: mySignatureKeys.all });
+    },
+  });
+}
+
+/**
+ * DELETE /auth/me/signature — remove the signature.
+ *
+ * The signature query is REMOVED rather than invalidated: there is
+ * nothing left to fetch, and invalidating would trigger a request that
+ * answers 404.
+ */
+export function useDeleteMySignature(): UseMutationResult<
+  DomainAuthUser,
+  unknown,
+  void
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: () =>
+      apiDeleteMySignature().then((raw) =>
+        normaliseUser(raw as RawAuthUser),
+      ),
+    onSuccess: (user) => {
+      qc.setQueryData(myProfileKeys.all, user);
+      qc.invalidateQueries({ queryKey: myProfileKeys.all });
+      qc.removeQueries({ queryKey: mySignatureKeys.all });
     },
   });
 }

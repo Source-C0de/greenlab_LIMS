@@ -21,7 +21,7 @@
  * client into the cycle.
  */
 
-import type { AuthUser, UserStatus } from "@/domain/identity/model";
+import type { AuthUser, SignatureMeta, UserStatus } from "@/domain/identity/model";
 import type { ProfilePatch } from "@/domain/identity/ports";
 import { PLATFORM_ROLES, TENANT_ROLES } from "@/shared/lib/types";
 
@@ -38,7 +38,8 @@ import { PLATFORM_ROLES, TENANT_ROLES } from "@/shared/lib/types";
  * self-service `ProfileOut` carries the full identity set. Every field
  * below is therefore optional, and defaulted when absent.
  */
-export interface RawAuthUser extends Partial<Omit<AuthUser, "role" | "status">> {
+export interface RawAuthUser
+  extends Partial<Omit<AuthUser, "role" | "status" | "signature">> {
   id?: string;
   email?: string | null;
   /** The wire may carry a role the SPA has not enumerated yet. */
@@ -59,6 +60,38 @@ export interface RawAuthUser extends Partial<Omit<AuthUser, "role" | "status">> 
   last_login_at?: string | null;
   created_at?: string;
   updated_at?: string;
+  /**
+   * The signature metadata on `ProfileOut`. `null`/absent when the user
+   * has not uploaded one.
+   *
+   * The BYTES are not here — they are fetched from
+   * `GET /auth/me/signature/content`.
+   */
+  signature?: { content_type?: string; size_bytes?: number } | null;
+}
+
+/**
+ * The wire shape of `GET`/`PATCH /api/v1/auth/me` (`ProfileOut`).
+ *
+ * `RawAuthUser` is the tolerant, all-optional version used by the
+ * normaliser. This is the STRICT version the API clients declare, so a
+ * drift between the client's expectation and the server's contract is a
+ * compile error rather than a runtime surprise.
+ */
+export interface ProfileWire {
+  id: string;
+  email: string;
+  username: string;
+  full_name: string;
+  full_name_ar?: string | null;
+  position_title?: string | null;
+  role: string;
+  status?: string;
+  is_active?: boolean;
+  last_login_at?: string | null;
+  created_at?: string;
+  updated_at?: string;
+  signature?: { content_type: string; size_bytes: number } | null;
 }
 
 /**
@@ -137,6 +170,24 @@ function normaliseStatus(raw: RawAuthUser): UserStatus | null {
 }
 
 /**
+ * The signature metadata, normalised.
+ *
+ * `null`/absent → `null` (no signature on file). A malformed entry also
+ * degrades to `null` rather than throwing: a profile must still render if
+ * the signature blob is odd.
+ */
+function normaliseSignature(
+  raw: RawAuthUser["signature"],
+): SignatureMeta | null {
+  if (!raw) return null;
+  const contentType =
+    typeof raw.content_type === "string" ? raw.content_type : null;
+  const sizeBytes = typeof raw.size_bytes === "number" ? raw.size_bytes : null;
+  if (!contentType || sizeBytes === null) return null;
+  return { contentType, sizeBytes };
+}
+
+/**
  * Map the wire shape onto the domain `AuthUser`.
  *
  * The ONE mapping for the ONE wire shape: the session adapter and the
@@ -153,6 +204,9 @@ export function normaliseUser(raw: RawAuthUser): AuthUser {
     fullNameAr: raw.fullNameAr ?? raw.full_name_ar ?? null,
     positionTitle: raw.positionTitle ?? raw.position_title ?? null,
     role: normaliseRole(raw.role),
+    // The UN-normalised wire role slug — see `AuthUser.rawRole`.
+    rawRole: raw.role ?? null,
+    signature: normaliseSignature(raw.signature),
     isActive: normaliseIsActive(raw),
     status: normaliseStatus(raw),
     clientId: raw.clientId ?? raw.client_id ?? null,

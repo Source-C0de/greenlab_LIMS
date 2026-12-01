@@ -15,6 +15,18 @@ import type { Role } from "@/shared/lib/types";
 export type UserStatus = "active" | "trial" | "suspended" | "disabled";
 
 /**
+ * Metadata for a user's signature image — never the bytes.
+ *
+ * The BYTES are fetched separately from `GET /auth/me/signature/content`,
+ * which is Bearer-authenticated and therefore cannot be a bare `<img src>`
+ * on the client.
+ */
+export interface SignatureMeta {
+  readonly contentType: string;
+  readonly sizeBytes: number;
+}
+
+/**
  * The authenticated principal, as the SPA sees it after login.
  *
  * This is the ONLY shape the backend returns from the auth endpoints: a
@@ -37,6 +49,20 @@ export interface AuthUser {
    */
   readonly positionTitle?: string | null;
   readonly role: Role;
+  /**
+   * The UN-normalised wire role slug.
+   *
+   * `normaliseRole` is lossy — it maps `reviewer` → `analyst` and any
+   * UNKNOWN slug → `admin` — so any gate that must distinguish "is this
+   * literally the admin role" has to read THIS, not the normalised `role`.
+   * A tenant-defined custom role would otherwise be blocked by a gate
+   * that meant to exclude admins.
+   */
+  readonly rawRole?: string | null;
+  /**
+   * The user's signature image metadata. `null` when none is on file.
+   */
+  readonly signature?: SignatureMeta | null;
   readonly isActive: boolean;
   /**
    * The account's lifecycle status — `active` | `trial` | `suspended` |

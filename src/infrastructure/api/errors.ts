@@ -32,6 +32,8 @@ const CODE_MESSAGES: Record<string, { en: string; ar: string }> = {
   bad_request: { en: "The request was rejected. Please check the values you sent.", ar: "تم رفض الطلب. يُرجى التحقق من القيم المُرسلة." },
   conflict: { en: "That record already exists.", ar: "هذا السجل موجود بالفعل." },
   gone: { en: "That file is no longer available.", ar: "هذا الملف لم يعد متاحًا." },
+  payload_too_large: { en: "The file is too large. The maximum size is 2 MB.", ar: "حجم الملف كبير جدًا. الحد الأقصى هو 2 ميجابايت." },
+  unsupported_media_type: { en: "Only PNG, JPEG, and WEBP images are accepted.", ar: "يُقبل فقط ملفات PNG وJPEG وWEBP." },
   rate_limited: { en: "Too many requests. Please slow down and try again shortly.", ar: "عدد كبير جدًا من الطلبات. يُرجى الانتظار قليلًا والمحاولة مرة أخرى." },
   internal_error: { en: "Something went wrong on our side. Please try again.", ar: "حدث خطأ في الخادم. يُرجى المحاولة مرة أخرى." },
 

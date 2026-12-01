@@ -1,0 +1,81 @@
+# =============================================================================
+# GreenLabLIMS KSA — frontend Compose stack.
+#
+# Serves the built SPA from nginx and reverse-proxies /api to the backend's
+# `api` service. One command brings up the whole application:
+#
+#   docker compose up -d --build
+#
+# THE BACKEND MUST BE RUNNING FIRST
+# ----------------------------------
+# This file joins the BACKEND's network (`lims-backend_default`) so that the
+# nginx upstream `api:8000` resolves. The backend is a separate repository
+# with its own compose file:
+#
+#   cd ../lims_backend
+#   docker compose --env-file .env.compose up -d --build
+#
+# To run both from one place, see docs/docker-runbook.md.
+#
+# PUBLISHED PORT
+# --------------
+#   :3000  the SPA. The backend's nginx publishes :80 for the API, so the two
+#          do not collide.
+#
+# WHY THE API URL IS NOT SET IN THE BUNDLE
+# -----------------------------------------
+# `VITE_API_BASE_URL` is deliberately EMPTY. The app then calls same-origin
+# `/api/v1/...`, and the nginx config below proxies it to the backend. That
+# removes CORS from the picture entirely and means ONE image works on
+# localhost, on a LAN IP, and on a public host.
+#
+# VITE_* values are inlined by Vite at BUILD time — changing them here
+# requires `--build`, not just `up`.
+# =============================================================================
+
+name: lims-frontend
+
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # Baked into the bundle at build time.
+        VITE_USE_API: ${VITE_USE_API:-true}
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
+        VITE_API_TOKEN: ${VITE_API_TOKEN:-}
+    image: greenlims-frontend:latest
+    restart: unless-stopped
+    ports:
+      # The container port differs between the two stacks: nginx serves the
+      # built SPA on 80, the Vite dev server on 3000. Compose MERGES `ports`
+      # lists rather than replacing them, so docker-compose.override.dev.yaml
+      # uses `ports: !override` to REPLACE this entry instead of adding to it.
+      #
+      # Read this line together with docker-compose.override.dev.yaml.
+      - "${FRONTEND_HTTP_PORT:-3000}:80"
+    networks:
+      - lims_net
+    # NOTE: there is no `depends_on` here. The `api` service lives in the
+    # BACKEND's compose file, and Compose refuses to reference a service it
+    # does not define ("depends on undefined service 'api'"). The shared
+    # network is what couples the two stacks.
+    #
+    # Consequence: nginx may start before the backend's api container is
+    # accepting connections, and the first requests get a 502 until it is.
+    # nginx resolves the upstream `api` name once, at startup — if the
+    # backend's api container is not up yet, that resolution FAILS and nginx
+    # exits at boot with "host not found in upstream". If that happens, start
+    # the backend first and then `docker compose up -d` again.
+    #
+
+networks:
+  # The backend's default bridge network. It is declared EXTERNAL so Compose
+  # does not try to create it — it already exists as a side effect of the
+  # backend stack running. If the backend is not up yet, this file fails with
+  # "network lims-backend_default not found" — that is the correct signal,
+  # not a bug.
+  lims_net:
+    external: true
+    name: lims-backend_default

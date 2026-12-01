@@ -54,6 +54,9 @@ Thumbs.db
 .env.local
 .env.*.local
 
+# Docker stack env — copied from .env.docker.example, holds local overrides.
+.env.docker
+
 # Puku local embeddings DB — regenerated, 12 MB, must never be committed.
 .puku/puku-embeddings.db
 

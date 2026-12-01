@@ -1,0 +1,50 @@
+# =============================================================================
+# Build-context exclusions.
+#
+# Everything here is excluded from the `COPY . .` in the Dockerfile's build
+# stage. This keeps the build context small and — more importantly — stops
+# the HOST's Windows node_modules from being copied into the Linux image.
+# =============================================================================
+
+# Host dependencies — the image runs `npm ci` itself.
+node_modules
+
+# Build output — the image runs `npm run build` itself.
+dist
+
+# Local env files. The build gets its configuration from BUILD ARGS, not
+# from these files. `.env.local` in particular is gitignored, holds
+# developer-specific settings, and would otherwise leak into the image.
+.env
+.env.local
+.env.*.local
+
+# VCS and tooling
+.git
+.gitignore
+.github
+.vscode
+.idea
+.cursor
+
+# Puku local state — embeddings DB is 12 MB of generated noise.
+.puku
+.puku-cli
+
+# Logs
+*.log
+dev.log
+dev.err.log
+
+# Caches and build artifacts
+coverage
+out-tsc
+*.tsbuildinfo
+.cache
+.turbo
+npm-debug.log*
+yarn-error.log*
+
+# Editor cruft
+.DS_Store
+Thumbs.db

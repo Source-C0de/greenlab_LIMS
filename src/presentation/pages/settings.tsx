@@ -14,8 +14,11 @@ import {
   useUpdateProfile,
 } from "@/infrastructure/api/tanstack-queries";
 import { useAuth } from "@/presentation/providers/AuthContext";
+import { useAppContext } from "@/presentation/providers/AppContext";
 import { useRoleLabelRecord } from "@/presentation/hooks/useRoleLabels";
+import { SignatureUploader } from "@/presentation/components/features/profile/SignatureUploader";
 import { formatDateTime } from "@/shared/lib/date-format";
+import { profileLabelsByLanguage } from "@/shared/i18n/domains/profile";
 import { container } from "@/infrastructure/di/container";
 import type { AuthUser } from "@/domain/identity/model";
 
@@ -188,6 +191,20 @@ function PersonalInformation() {
   }, [fullNameEn, fullNameAr, positionTitle]);
 
   const roleRecord = useRoleLabelRecord(serverUser?.role ?? "");
+
+  const { language } = useAppContext();
+  const isRtl = language === "ar";
+  const labels = profileLabelsByLanguage[isRtl ? "ar" : "en"];
+
+  // The gate reads the RAW role slug, not the normalised `role`.
+  // `normaliseRole` maps `reviewer` → `analyst` and any UNKNOWN slug →
+  // `admin` (`authUserNormaliser.ts:82-96`), so a tenant-defined custom
+  // role would normalise to `admin` and the signature block would be
+  // hidden from a user the backend allows.
+  //
+  // The backend gate is the same rule: 403 unless the raw slug is not
+  // literally `admin`.
+  const canUseSignature = (serverUser?.rawRole ?? "") !== "admin";
 
   // `useMemo` would buy nothing here — three string comparisons are cheaper
   // than the hook's own dependency bookkeeping.
@@ -380,6 +397,23 @@ function PersonalInformation() {
             disabled
           />
         </ProfileField>
+
+        {/* ── Signature ───────────────────────────────────────────── */}
+        {/* Self-service signature image. Hidden for tenant admins — the
+            backend refuses the same role with 403 (see
+            `backend/app/domains/auth/router_signature.py`).
+            The gate reads the RAW role slug, not the normalised one:
+            `normaliseRole` maps an unknown slug to `admin`, which would
+            hide the block from a tenant-defined custom role.
+
+            The signature has its own upload, so it sits OUTSIDE the
+            `handleSubmit` flow and is never part of the PATCH body. */}
+        {api && canUseSignature && (
+          <SignatureUploader
+            hasSignature={!!serverUser.signature}
+            labels={labels}
+          />
+        )}
 
         <div className="flex items-center gap-3">
           <Button

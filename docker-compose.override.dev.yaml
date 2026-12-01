@@ -1,0 +1,97 @@
+# =============================================================================
+# GreenLabLIMS KSA — frontend DEVELOPMENT override.
+#
+#   docker compose -f docker-compose.yaml -f docker-compose.override.dev.yaml \
+#     up -d --build
+#
+# Replaces the nginx container with a Vite dev server so source edits hot-
+# reload without a rebuild. The BASE file still defines the `web` service;
+# this file overrides its image and command.
+#
+# WHAT IS DIFFERENT FROM THE BASE FILE
+# -------------------------------------
+#   - runs `npm run dev` (Vite) instead of serving a built bundle
+#   - binds-mounts the source, so edits on the host are picked up live
+#   - keeps `node_modules` from the host OUT of the container, by mounting an
+#     anonymous volume over it — otherwise the Windows host's native modules
+#     (esbuild's platform binary) shadow the Linux ones and Vite crashes with
+#     "You installed esbuild for another platform"
+#   - proxies /api to the backend, same as the production nginx config
+#
+# DEV SERVER PORT
+# ---------------
+# Vite's own port is 3000 (vite.config.ts). It is published on the HOST as
+# :3000 so the browser reaches it the same way it reaches the production
+# stack — no mental context-switch between the two.
+# =============================================================================
+
+name: lims-frontend
+
+services:
+  web:
+    # The base file's `build` section is replaced: the dev server does not
+    # need a production bundle. The image is still built (it carries the
+    # node_modules layer) but the command is overridden below.
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: build
+      args:
+        VITE_USE_API: ${VITE_USE_API:-true}
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
+        VITE_API_TOKEN: ${VITE_API_TOKEN:-}
+
+    # Override the image so the nginx runtime stage is not used.
+    image: greenlims-frontend:dev
+
+    command: >
+      sh -c "npm run dev -- --host 0.0.0.0 --port 3000"
+
+    # Compose MERGES `ports` lists across files, so the base file's
+    # "host 3000 -> container 80" would survive here and publish host port
+    # 3000 twice ("port is already allocated").
+    #
+    # `!override` REPLACES the base value instead of merging with it. It
+    # requires Compose v2.24+; check with `docker compose version`.
+    ports: !override
+      - "${FRONTEND_HTTP_PORT:-3000}:3000"
+
+    environment:
+      # The dev server needs these at RUNTIME (unlike the production build,
+      # where Vite inlines them). Vite re-reads .env files on start and
+      # exposes them through import.meta.env in the browser.
+      VITE_USE_API: ${VITE_USE_API:-true}
+      # EMPTY on purpose: the dev server proxies /api to the backend, so the
+      # browser stays same-origin and CORS never enters the picture.
+      VITE_API_BASE_URL: ${VITE_API_BASE_URL:-}
+      VITE_API_TOKEN: ${VITE_API_TOKEN:-}
+      # Where the dev server sends /api requests. This is the SERVER side of
+      # the proxy, so it points at the backend's service name on the shared
+      # network — not at localhost, which would be the dev container itself.
+      VITE_API_PROXY_TARGET: ${VITE_API_PROXY_TARGET:-http://api:8000}
+
+    volumes:
+      # Live source. The dev server watches this and hot-reloads.
+      - ./src:/app/src
+      - ./public:/app/public
+      - ./index.html:/app/index.html
+      - ./vite.config.ts:/app/vite.config.ts
+      - ./tsconfig.json:/app/tsconfig.json
+      - ./tsconfig.node.json:/app/tsconfig.node.json
+
+      # An ANONYMOUS volume over node_modules. This is the standard fix for
+      # the "installed esbuild for another platform" crash: the host's
+      # node_modules (Windows binaries) would otherwise shadow the Linux ones
+      # installed in the image.
+      - /app/node_modules
+
+    networks:
+      - lims_net
+    # No `depends_on` — `api` is defined in the BACKEND's compose file, and
+    # Compose refuses to reference a service it does not define. The shared
+    # network couples the two stacks.
+
+networks:
+  lims_net:
+    external: true
+    name: lims-backend_default
