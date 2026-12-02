@@ -82,7 +82,6 @@ export const clientRequestsLabels = {
     "No tests yet. The required tests will be added during Technical Evaluation.",
   preparedBy: "Prepared by",
   checkedBy: "Checked by",
-  goToTechnicalEvaluation: "Go to Technical Evaluation →",
   teFollowUpNote:
     "Once TE approves, CSR proceeds to build the quotation.",
 

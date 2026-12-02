@@ -76,7 +76,6 @@ export const clientRequestsLabelsAr: ClientRequestsLabels = {
     "لا توجد اختبارات بعد. ستتم إضافة الاختبارات المطلوبة خلال التقييم الفني.",
   preparedBy: "أعد بواسطة",
   checkedBy: "راجع بواسطة",
-  goToTechnicalEvaluation: "اذهب إلى التقييم الفني ←",
   teFollowUpNote:
     "بمجرد الاعتماد من التقييم الفني، تتابع CSR لإنشاء عرض السعر.",
 

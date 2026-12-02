@@ -11,7 +11,7 @@
 // backend.
 
 import { useCallback, useEffect, useState } from "react";
-import { Link as WLink, useParams, useLocation } from "wouter";
+import { useParams, useLocation } from "wouter";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import { useAdvanceWorkOrder } from "@/presentation/hooks/work-orders/useAdvanceWorkOrder";
 import { StatusBadge } from "@/presentation/components/shared/StatusBadge";
@@ -91,7 +91,13 @@ export default function ClientRequestDetail() {
     if (result) {
       if (toStage === "te_pending") {
         toast.success(labels.sentToTe);
-        setLocation("/technical-evaluation");
+        // Back to the CSR list, NOT to Technical Evaluation. A technical
+        // evaluation is not a separate record — it is THIS work order sitting
+        // in the `te_pending` stage, and the CSR still owns it until the
+        // quotation flow takes over. `te_pending` is in
+        // `CSR_VISIBLE_WORK_ORDER_STAGES`, so the row is still on the list
+        // with the stage badge reading "TE Pending Approval".
+        setLocation("/client-requests");
       } else {
         toast.success(labels.stageAdvanced);
       }
@@ -316,10 +322,7 @@ export default function ClientRequestDetail() {
       </Card>
 
       <div className="text-xs text-muted-foreground">
-        {isRtl ? "ملاحظة:" : "Note:"} {labels.teFollowUpNote}{" "}
-        <WLink to="/technical-evaluation" className="underline">
-          {labels.goToTechnicalEvaluation}
-        </WLink>
+        {isRtl ? "ملاحظة:" : "Note:"} {labels.teFollowUpNote}
       </div>
 
       <EditClientRequestDialog
