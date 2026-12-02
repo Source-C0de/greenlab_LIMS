@@ -140,13 +140,19 @@ export default function QuotationsList() {
         header: pick(LABELS.colId),
         render: (r: Row) =>
           r.isDraft ? (
-            <Link href={`/quotations/new?draft=${encodeURIComponent(r.id)}`}>
+            <Link
+              href={`/quotations/new?draft=${encodeURIComponent(r.id)}`}
+              onClick={(e) => e.stopPropagation()}
+            >
               <span className="font-mono text-sm text-primary hover:underline">
                 {r.id}
               </span>
             </Link>
           ) : (
-            <Link href={`/quotations/${encodeURIComponent(r.id)}`}>
+            <Link
+              href={`/quotations/${encodeURIComponent(r.id)}`}
+              onClick={(e) => e.stopPropagation()}
+            >
               <span className="font-mono text-sm font-semibold hover:underline">
                 {r.id}
               </span>
@@ -209,7 +215,10 @@ export default function QuotationsList() {
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => navigate(`/quotations/new?draft=${encodeURIComponent(r.id)}`)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigate(`/quotations/new?draft=${encodeURIComponent(r.id)}`);
+                }}
                 aria-label={pick(LABELS.edit)}
                 title={pick(LABELS.edit)}
               >
@@ -219,7 +228,10 @@ export default function QuotationsList() {
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => navigate(`/quotations/${encodeURIComponent(r.id)}`)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigate(`/quotations/${encodeURIComponent(r.id)}`);
+                }}
                 aria-label={pick(LABELS.view)}
                 title={pick(LABELS.view)}
               >
@@ -230,7 +242,14 @@ export default function QuotationsList() {
               <Button
                 variant="ghost"
                 size="icon"
-                onClick={() => void handleDelete(r)}
+                onClick={(e) => {
+                  // The whole row is clickable (it navigates to the draft),
+                  // so without this the click bubbles to the row and the
+                  // browser lands on /quotations/new?draft=... instead of
+                  // staying on the list.
+                  e.stopPropagation();
+                  void handleDelete(r);
+                }}
                 aria-label={pick(LABELS.delete)}
                 title={pick(LABELS.delete)}
               >

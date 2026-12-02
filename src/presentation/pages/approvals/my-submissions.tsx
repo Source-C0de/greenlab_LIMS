@@ -124,7 +124,11 @@ export default function MySubmissions() {
         <Button
           variant="outline"
           size="sm"
-          onClick={() => {
+          onClick={(e) => {
+            // The row itself is clickable (it opens the review drawer), so
+            // without this the click bubbles to the row and the handler runs
+            // twice. Same convention as `approvals/queue.tsx`.
+            e.stopPropagation();
             setDrawerTestId(item.id);
             setDrawerOpen(true);
           }}
