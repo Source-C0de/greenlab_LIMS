@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { mockInvoices as initialInvoices } from "@/infrastructure/mock/data";
+import { localUid } from "@/infrastructure/domain-support/quotation-utils";
 import { useClients } from "@/presentation/hooks/useClients";
 import { DataTable } from "@/presentation/components/shared/DataTable";
 import { StatusBadge } from "@/presentation/components/shared/StatusBadge";
@@ -99,7 +100,7 @@ export default function InvoicesList() {
         status: "Pending",
         vatNo: client?.vatNo || "N/A",
         // ZATCA Fields
-        uuid: crypto.randomUUID(),
+        uuid: localUid(),
         invoiceType: data.invoiceType,
         hash: ZatcaService.generateHash({}),
         isReported: false,

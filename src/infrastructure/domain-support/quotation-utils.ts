@@ -139,12 +139,29 @@ export function nextDraftNumber(
 /**
  * A unique id for locally-created rows (draft line items, new clients).
  *
- * Uses the platform's `crypto.randomUUID()` — collision-free and already
- * available in every browser this app targets. It replaced a hand-rolled
- * `Date.now()`/`Math.random()` concatenation.
+ * `crypto.randomUUID()` is exposed ONLY in a SECURE CONTEXT (HTTPS, or
+ * `http://localhost`). The Testing server serves the SPA over plain HTTP
+ * (`deploy/nginx/frontend.conf` → `listen 80;`), so there `crypto.randomUUID`
+ * is ABSENT and calling it threw `TypeError: crypto.randomUUID is not a
+ * function` — which broke the click handler for BOTH "select a test from the
+ * list" and "add a custom line" in the Quotation wizard. It never reproduced
+ * on a developer's machine because `localhost` IS a secure context.
+ *
+ * `crypto.getRandomValues()` is NOT gated on a secure context, so it is the
+ * fallback. The bytes are bit-patched to RFC 4122 v4 (version nibble `4`,
+ * variant bits `10xx`), so the result is a real v4 UUID and the backend's
+ * `uuid.UUID(...)` parses it unchanged.
  */
 export function localUid(): string {
-  return crypto.randomUUID();
+  const c = globalThis.crypto;
+
+  if (typeof c?.randomUUID === "function") return c.randomUUID();
+
+  const bytes = c!.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40; // version 4
+  bytes[8] = (bytes[8] & 0x3f) | 0x80; // variant 10xx
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 /** Default terms boilerplate shown on issued quotations (English). */
