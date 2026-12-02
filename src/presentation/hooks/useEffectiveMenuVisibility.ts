@@ -56,8 +56,15 @@ export function useEffectiveMenuVisibility(role?: Role) {
 
   // `useMyMenus` is always called (hooks cannot be conditional); the query
   // itself is gated on `isApiEnabled()` inside the hook.
+  //
+  // It is ALSO gated on the role: a `"superadmin"` session short-circuits to
+  // full visibility below (line 89), so the server answer is never consulted
+  // for it. The route is guarded by `get_current_user`, which accepts the
+  // TENANT token only — a platform session would get a 401 "Wrong token
+  // type" (or "Not authenticated" with no tenant token) for a request whose
+  // answer is discarded anyway.
   const apiEnabled = isApiEnabled();
-  const myMenus = useMyMenus();
+  const myMenus = useMyMenus({ enabled: role !== "superadmin" });
 
   // The server's resolved answer, as a key→enabled map.
   //

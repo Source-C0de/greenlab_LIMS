@@ -156,15 +156,41 @@ const STATUS_LABELS: Record<string, string> = {
  * Mock mode: the session's user (`useAuth`). The mock adapter already
  * produces one from the seeded directory (`mock/repositories/authSession.ts`),
  * so the page shows a real record in both modes.
+ *
+ * ── The platform route ────────────────────────────────────────────────────
+ * This page is rendered by BOTH `/settings` (tenant) and `/admin/settings`
+ * (platform, `platformOnly`). `GET /api/v1/auth/me` is guarded by
+ * `get_current_user`, which accepts the TENANT token only
+ * (`backend/app/core/deps.py:64`) — so a platform session would get a 401
+ * ("Wrong token type", or "Not authenticated" with no tenant token).
+ *
+ * So the tenant query is turned OFF when there is no tenant session, and the
+ * card falls back to the PLATFORM identity (`superadminUser`, which carries
+ * `fullName` / `fullNameAr`). The platform record has no `username` /
+ * `position_title`, so those fields render empty — the same as anywhere else
+ * the platform identity is shown.
+ *
+ * The card is READ-ONLY on the platform route. `PATCH /api/v1/auth/me` and
+ * the `/api/v1/auth/me/signature` endpoints are tenant-only too, and the
+ * platform API exposes NO equivalent — the superadmin can change its own
+ * PASSWORD (`PATCH /api/superadmin/auth/me/password`) but not its display
+ * name. So the editable fields, the signature uploader and the Save button
+ * are hidden on a platform session rather than left to fire a request that
+ * can only 401.
  */
 function PersonalInformation() {
   const api = isApiEnabled();
-  const { user: sessionUser } = useAuth();
-  const profileQuery = useProfile();
+  const { user: sessionUser, superadminUser } = useAuth();
+  // The tenant profile query only makes sense for a TENANT session.
+  const profileQuery = useProfile({ enabled: sessionUser !== null });
   const updateProfile = useUpdateProfile();
 
+  // A platform session has no tenant counterpart for the self-service
+  // profile endpoints, so the whole editable half of the card is off.
+  const isPlatformSession = sessionUser === null && superadminUser !== null;
+
   const serverUser: AuthUser | null = api
-    ? (profileQuery.data ?? null)
+    ? (profileQuery.data ?? superadminUser ?? null)
     : sessionUser;
 
   // ── Form state ──────────────────────────────────────────────────────────
@@ -311,6 +337,9 @@ function PersonalInformation() {
       </CardHeader>
       <CardContent className="space-y-6">
         {/* ── Editable ───────────────────────────────────────────────── */}
+        {/* On a platform session these are read-only: the self-service
+            write endpoints are tenant-only and the platform API has no
+            equivalent (see the note above). */}
         <div className="grid gap-4 md:grid-cols-2">
           <ProfileField
             id="profileFullNameEn"
@@ -323,6 +352,8 @@ function PersonalInformation() {
               onChange={(e) =>
                 setForm((f) => ({ ...f, fullNameEn: e.target.value }))
               }
+              readOnly={isPlatformSession}
+              disabled={isPlatformSession}
             />
           </ProfileField>
           <ProfileField
@@ -336,6 +367,8 @@ function PersonalInformation() {
               onChange={(e) =>
                 setForm((f) => ({ ...f, fullNameAr: e.target.value }))
               }
+              readOnly={isPlatformSession}
+              disabled={isPlatformSession}
               dir="rtl"
             />
           </ProfileField>
@@ -352,6 +385,8 @@ function PersonalInformation() {
             onChange={(e) =>
               setForm((f) => ({ ...f, positionTitle: e.target.value }))
             }
+            readOnly={isPlatformSession}
+            disabled={isPlatformSession}
           />
         </ProfileField>
 
@@ -406,28 +441,36 @@ function PersonalInformation() {
             `normaliseRole` maps an unknown slug to `admin`, which would
             hide the block from a tenant-defined custom role.
 
+            Also hidden on a platform session — the signature endpoints are
+            tenant-only and the platform API has no equivalent.
+
             The signature has its own upload, so it sits OUTSIDE the
             `handleSubmit` flow and is never part of the PATCH body. */}
-        {api && canUseSignature && (
+        {api && canUseSignature && !isPlatformSession && (
           <SignatureUploader
             hasSignature={!!serverUser.signature}
             labels={labels}
           />
         )}
 
-        <div className="flex items-center gap-3">
-          <Button
-            onClick={handleSubmit}
-            disabled={updateProfile.isPending || !dirty}
-          >
-            {updateProfile.isPending ? "Saving…" : "Save Changes"}
-          </Button>
-          {dirty && !updateProfile.isPending && (
-            <span className="text-sm text-muted-foreground">
-              You have unsaved changes.
-            </span>
-          )}
-        </div>
+        {/* The Save button writes to `PATCH /api/v1/auth/me` — tenant-only.
+            On a platform session there is nothing to save, so it is hidden
+            rather than left to fire a request that can only 401. */}
+        {!isPlatformSession && (
+          <div className="flex items-center gap-3">
+            <Button
+              onClick={handleSubmit}
+              disabled={updateProfile.isPending || !dirty}
+            >
+              {updateProfile.isPending ? "Saving…" : "Save Changes"}
+            </Button>
+            {dirty && !updateProfile.isPending && (
+              <span className="text-sm text-muted-foreground">
+                You have unsaved changes.
+              </span>
+            )}
+          </div>
+        )}
       </CardContent>
     </Card>
   );

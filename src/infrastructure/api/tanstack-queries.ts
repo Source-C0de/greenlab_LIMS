@@ -137,12 +137,26 @@ const myMenusKeys = {
  * `refetchOnWindowFocus` is what makes an admin's change reach a user who
  * is already logged in on another device: they refocus the window and the
  * sidebar updates without a manual reload.
+ *
+ * ── `enabled` override ────────────────────────────────────────────────────
+ * The route is guarded by `get_current_user`, which accepts the TENANT
+ * `access` token only (`backend/app/core/deps.py:64`). A platform session
+ * holds a `superadmin_access` token, so this request can only ever come
+ * back 401 ("Wrong token type" with the superadmin token, "Not
+ * authenticated" with no token at all).
+ *
+ * `options.enabled === false` therefore turns the query off entirely. The
+ * caller is `useEffectiveMenuVisibility`, which short-circuits a
+ * `"superadmin"` role to full visibility WITHOUT consulting the server
+ * answer — so the request would be pure noise that can only produce a 401.
  */
-export function useMyMenus(): UseQueryResult<EffectiveMenus> {
+export function useMyMenus(options?: {
+  enabled?: boolean;
+}): UseQueryResult<EffectiveMenus> {
   return useQuery<EffectiveMenus>({
     queryKey: myMenusKeys.all,
     queryFn: () => apiGetMyMenus(),
-    enabled: isApiEnabled(),
+    enabled: isApiEnabled() && options?.enabled !== false,
     retry: (failureCount, error) => {
       // 401 means "no session" — not a transient failure.
       if (error instanceof ApiError && error.status === 401) return false;
@@ -183,13 +197,23 @@ const myProfileKeys = {
  *
  * `retry: false` on a 401: an unauthenticated request is not a transient
  * failure, and retrying it just delays the redirect to the login screen.
+ *
+ * ── `enabled` override ────────────────────────────────────────────────────
+ * The route is guarded by `get_current_user`, which accepts the TENANT
+ * `access` token only (`backend/app/core/deps.py:64`). A platform session
+ * holds a `superadmin_access` token, so this request can only ever come
+ * back 401. `options.enabled === false` turns the query off entirely; the
+ * caller (the Settings page) then falls back to the platform identity from
+ * `superadminUser`.
  */
-export function useProfile(): UseQueryResult<DomainAuthUser> {
+export function useProfile(options?: {
+  enabled?: boolean;
+}): UseQueryResult<DomainAuthUser> {
   return useQuery<DomainAuthUser>({
     queryKey: myProfileKeys.all,
     queryFn: () =>
       apiGetMe().then((raw) => normaliseUser(raw as RawAuthUser)),
-    enabled: isApiEnabled(),
+    enabled: isApiEnabled() && options?.enabled !== false,
     retry: (failureCount, error) => {
       if (error instanceof ApiError && error.status === 401) return false;
       return failureCount < 1;

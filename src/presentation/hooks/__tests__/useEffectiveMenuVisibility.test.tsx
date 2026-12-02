@@ -196,6 +196,36 @@ describe("useEffectiveMenuVisibility", () => {
 
       expect(result.current.isEnabled("quotations", "analyst")).toBe(false);
     });
+
+    it("never calls the tenant menus endpoint for a superadmin session", async () => {
+      // `GET /auth/me/menus` is guarded by `get_current_user`, which accepts
+      // the TENANT token only (`backend/app/core/deps.py:64`). A platform
+      // session holds a `superadmin_access` token, so the request could only
+      // ever come back 401 ("Wrong token type", or "Not authenticated" when
+      // there is no tenant token at all).
+      //
+      // The superadmin short-circuit bypasses the resolved set entirely, so
+      // the request is pure noise — and it must not be made.
+      fetchMock.mockResolvedValue(menusPayload("analyst", []));
+
+      const { result } = renderHook(
+        () => useEffectiveMenuVisibility("superadmin"),
+        { wrapper: makeWrapper() },
+      );
+      await act(async () => {
+        await new Promise((r) => setTimeout(r, 50));
+      });
+
+      expect(
+        fetchMock.mock.calls.some((c) =>
+          String(c[0]).includes("/auth/me/menus"),
+        ),
+      ).toBe(false);
+
+      // The short-circuit still grants full visibility.
+      expect(result.current.isEnabled("samples", "superadmin")).toBe(true);
+      expect(result.current.isEnabled("quotations", "superadmin")).toBe(true);
+    });
   });
 
   // ── Mock mode ───────────────────────────────────────────────────────────

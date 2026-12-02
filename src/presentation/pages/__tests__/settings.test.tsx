@@ -113,6 +113,66 @@ function adminSession(): AuthSession {
 }
 
 /**
+ * The platform identity — a `SuperadminUser`, not a tenant `User`.
+ *
+ * The backend's `SuperadminUserOut` carries no `username` / `position_title`
+ * and no `signature`, which is why those fields render empty on the platform
+ * route (`backend/app/domains/superadmin/schemas_auth.py`).
+ */
+const SUPERADMIN_USER: AuthUser = {
+  id: "SA-001",
+  username: "",
+  email: "ops@greenlab.com",
+  fullName: "Initial Superadmin",
+  fullNameAr: null,
+  positionTitle: null,
+  role: "superadmin",
+  isActive: true,
+  status: "active",
+  clientId: null,
+  lastLoginAt: "2026-12-02T07:44:36.088638Z",
+  createdAt: "2026-11-18T09:25:42.302458Z",
+  updatedAt: "2026-12-02T07:44:35.750555Z",
+};
+
+/**
+ * A session for the SUPERADMIN surface.
+ *
+ * The two surfaces are separate ports (`container.auth` and
+ * `container.superadminAuth`) because the backend mounts two sibling APIs
+ * with separate token families and separate identity tables.
+ */
+function superadminSession(): AuthSession {
+  const session: Session = {
+    user: SUPERADMIN_USER,
+    token: "superadmin-token",
+    expiresAt: new Date(Date.now() + 3600_000).toISOString(),
+  };
+  const listeners = new Set<(s: Session | null) => void>();
+  return {
+    async restore() {
+      return session;
+    },
+    async signIn() {
+      return session;
+    },
+    adoptSession(s) {
+      listeners.forEach((fn) => fn(s));
+    },
+    async signOut() {},
+    currentToken() {
+      return session.token;
+    },
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+/**
  * Clear `localStorage`, if the environment has one.
  *
  * jsdom under Node v26 does not always provide `window.localStorage` — it
@@ -186,6 +246,7 @@ function renderPage() {
 }
 
 let originalAuth: AuthSession;
+let originalSuperadminAuth: AuthSession;
 
 beforeEach(() => {
   // API MODE. The defect was an API-mode defect: the page never called
@@ -196,11 +257,14 @@ beforeEach(() => {
   // The session is injected through the DI container, so the page reads a
   // signed-in user without any token being stored.
   originalAuth = container.auth;
+  originalSuperadminAuth = container.superadminAuth;
   (container as { auth: AuthSession }).auth = adminSession();
 });
 
 afterEach(() => {
   (container as { auth: AuthSession }).auth = originalAuth;
+  (container as { superadminAuth: AuthSession }).superadminAuth =
+    originalSuperadminAuth;
   cleanup();
   clearStorage();
   vi.unstubAllEnvs();
@@ -326,6 +390,76 @@ describe("Settings — Personal Information", () => {
     await waitFor(() => {
       expect(screen.getByText(/full name is required/i)).toBeTruthy();
     });
+    expect(calls.find((c) => c.method === "PATCH")).toBeUndefined();
+  });
+});
+
+/**
+ * ── The platform route ─────────────────────────────────────────────────────
+ *
+ * `/admin/settings` renders this same page behind `platformOnly`
+ * (`src/App.tsx:197`). `GET /api/v1/auth/me` is guarded by
+ * `get_current_user`, which accepts the TENANT token only
+ * (`backend/app/core/deps.py:64`) — so a platform session could only ever
+ * get a 401. These tests pin that the page makes NO tenant request on a
+ * platform session, and still shows the operator's identity.
+ */
+describe("Settings — platform (superadmin) session", () => {
+  beforeEach(() => {
+    // A PLATFORM session only: no tenant session, so the tenant profile
+    // query must not fire.
+    (container as { auth: AuthSession }).auth = {
+      ...adminSession(),
+      async restore() {
+        return null;
+      },
+    };
+    (container as { superadminAuth: AuthSession }).superadminAuth =
+      superadminSession();
+  });
+
+  it("never calls the tenant profile endpoint", async () => {
+    const calls: FetchCall[] = [];
+    installFetchStub(calls);
+    renderPage();
+
+    // Give the query every chance to fire.
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    expect(
+      calls.some((c) => c.url.includes("/api/v1/auth/me") && c.method === "GET"),
+    ).toBe(false);
+  });
+
+  it("shows the platform operator's name instead of an empty profile", async () => {
+    const calls: FetchCall[] = [];
+    installFetchStub(calls);
+    renderPage();
+
+    await waitFor(() => {
+      expect(
+        (screen.getByLabelText(/full name \(english\)/i) as HTMLInputElement).value,
+      ).toBe("Initial Superadmin");
+    });
+
+    expect(screen.queryByText(/no profile is loaded/i)).toBeNull();
+    expect(
+      (screen.getByLabelText(/^email/i) as HTMLInputElement).value,
+    ).toBe("ops@greenlab.com");
+  });
+
+  it("offers no Save button, because there is no tenant profile to save", async () => {
+    const calls: FetchCall[] = [];
+    installFetchStub(calls);
+    renderPage();
+
+    await act(async () => {
+      await new Promise((r) => setTimeout(r, 50));
+    });
+
+    expect(screen.queryByRole("button", { name: /save changes/i })).toBeNull();
     expect(calls.find((c) => c.method === "PATCH")).toBeUndefined();
   });
 });
