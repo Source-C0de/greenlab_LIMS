@@ -141,11 +141,19 @@ export function useRoleMenuMatrix() {
      * honoured as-is — that is the "assign no menus" case, and it must
      * stay empty rather than silently reverting to the seed.
      */
-    isRoleEnabled: (role: string, key: MenuKey): boolean => {
+    /**
+     * Is this key enabled for this role?
+     *
+     * The key is a plain `string`, not the `MenuKey` union: the catalogue is
+     * SERVER-owned now (ADR 0012), so a key the SPA has no constant for is a
+     * legitimate input. An unknown key has no cell in the row, so it is
+     * "not enabled" — a role is never granted a menu nobody listed.
+     */
+    isRoleEnabled: (role: string, key: string): boolean => {
       const row = state[role];
-      if (row) return row.has(key);
+      if (row) return row.has(key as MenuKey);
       const seed = SEED_BY_ROLE[role];
-      return seed ? seed.includes(key) : false;
+      return seed ? seed.includes(key as MenuKey) : false;
     },
 
     toggle: (role: string, key: MenuKey): void => {
@@ -155,8 +163,18 @@ export function useRoleMenuMatrix() {
       persist(next);
     },
 
-    setRole: (role: string, keys: MenuKey[]): void => {
-      const next: MatrixMap = { ...state, [role]: new Set(keys) };
+    /**
+     * Replace a role's menu set wholesale (the PUT is a full replace).
+     *
+     * The keys are plain `string`s, not the `MenuKey` union: the catalogue
+     * is SERVER-owned now (ADR 0012), so a key the SPA has no constant for
+     * is a legitimate input.
+     */
+    setRole: (role: string, keys: string[]): void => {
+      const next: MatrixMap = {
+        ...state,
+        [role]: new Set(keys as MenuKey[]),
+      };
       persist(next);
     },
 

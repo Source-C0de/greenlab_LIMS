@@ -37,6 +37,7 @@ import {
   ChevronsRight,
 } from "lucide-react";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { usePermissions } from "@/presentation/hooks/usePermissions";
 import { useSpecifications } from "@/presentation/hooks/specifications/useSpecifications";
 import {
   Dialog,
@@ -95,8 +96,17 @@ const PAGE_SIZE_OPTIONS = [10, 25, 50, 100] as const;
 type PageSize = (typeof PAGE_SIZE_OPTIONS)[number];
 
 export default function SamplesList() {
-  const { currentRole, language } = useAppContext();
+  const { language } = useAppContext();
   const isRtl = language === "ar";
+
+  // The server-resolved permission set (ADR 0011). Role slugs are
+  // tenant-defined, so the UI must gate on CAPABILITIES: `scope.own_client`
+  // marks a portal-scoped user who sees only their own client's samples, and
+  // `samples.reverse` marks a user who may move a sample backwards through
+  // the workflow (register / reissue / supplementary).
+  const permissions = usePermissions();
+  const isOwnClientScope = permissions.has("scope.own_client");
+  const canReverseSamples = permissions.has("samples.reverse");
 
   const { reissue } = useReissueSample();
   const { supplementary } = useSupplementarySample();
@@ -488,7 +498,7 @@ export default function SamplesList() {
       <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
         <div>
           <h1 className="text-3xl font-bold tracking-tight">
-            {currentRole === "client"
+            {isOwnClientScope
               ? isRtl
                 ? "عيناتي"
                 : "My Samples"
@@ -497,7 +507,7 @@ export default function SamplesList() {
                 : "Samples Management"}
           </h1>
           <p className="text-muted-foreground mt-1">
-            {currentRole === "client"
+            {isOwnClientScope
               ? isRtl
                 ? "تتبع عيناتك ونتائج الفحوصات الخاصة بك"
                 : "Track your laboratory samples and test results"
@@ -507,7 +517,7 @@ export default function SamplesList() {
           </p>
         </div>
 
-        {currentRole === "admin" || currentRole === "lab_manager" ? (
+        {canReverseSamples ? (
           <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
             <DialogTrigger asChild>
               <Button>
@@ -965,10 +975,7 @@ export default function SamplesList() {
                                     ? `إعادة إصدار لـ ${s.id}`
                                     : `Reissue for ${s.id}`
                                 }
-                                disabled={
-                                  currentRole !== "admin" &&
-                                  currentRole !== "lab_manager"
-                                }
+                                disabled={!canReverseSamples}
                                 onClick={() => {
                                   const result = reissue({
                                     sourceSampleId: s.id,
@@ -1009,10 +1016,7 @@ export default function SamplesList() {
                                     ? `عينة تكميلية لـ ${s.id}`
                                     : `Supplementary for ${s.id}`
                                 }
-                                disabled={
-                                  currentRole !== "admin" &&
-                                  currentRole !== "lab_manager"
-                                }
+                                disabled={!canReverseSamples}
                                 onClick={() => {
                                   const result = supplementary({
                                     sourceSampleId: s.id,

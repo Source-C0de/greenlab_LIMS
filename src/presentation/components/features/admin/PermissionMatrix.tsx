@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, useMemo } from "react";
 
 import {
   Card,
@@ -6,25 +6,20 @@ import {
 } from "@/shared/ui/card";
 import { Button } from "@/shared/ui/button";
 import { Label } from "@/shared/ui/label";
-import {
-  MENU_REGISTRY,
-  MENU_GROUP_LABELS,
-  type MenuKey,
-  type MenuGroup,
-} from "@/infrastructure/mock/data/menuPermissions";
+import { MENU_GROUP_LABELS } from "@/infrastructure/mock/data/menuPermissions";
+import type { MenuCatalogueEntry } from "@/infrastructure/api/clients/menuCatalogueApi";
+import { useMenuCatalogue } from "@/presentation/hooks/useMenuCatalogue";
 import { useAppContext } from "@/presentation/providers/AppContext";
-
-const GROUP_ORDER: MenuGroup[] = ["lab", "client", "accounting", "admin"];
 
 interface UserMatrixProps {
   /** The user being edited. */
   userId: string;
   /** Read the current override (`grant` / `deny`) or `null` for inherit. */
-  getOverride: (userId: string, key: MenuKey) => "grant" | "deny" | null;
+  getOverride: (userId: string, key: string) => "grant" | "deny" | null;
   /** Set the override (or pass `null` to clear back to inherit). */
   setOverride: (
     userId: string,
-    key: MenuKey,
+    key: string,
     effect: "grant" | "deny" | null,
   ) => void;
   /** Reset every override for this user. */
@@ -34,11 +29,19 @@ interface UserMatrixProps {
 /**
  * Per-user override matrix. Used by `/admin/users/:id`.
  *
- * Each row is a single MenuKey. Each row has three buttons:
+ * Each row is a single menu key. Each row has three buttons:
  * `Inherit` (clear), `Grant` (force-on), `Deny` (force-off). The current
  * override is highlighted. No multi-role columns here — the user has a
- * fixed role from `mockUsers.ts`, the role's default cells are the
- * starting point.
+ * fixed role, the role's default cells are the starting point.
+ *
+ * ── The catalogue is server-owned ─────────────────────────────────────────
+ * The rows come from `useMenuCatalogue()` — the SERVER's menu-key list in
+ * API mode, the local mirror in mock mode (ADR 0012). So a menu key the
+ * server added can be overridden for a user without a frontend change,
+ * which is the same guarantee the "Assign Menus" modal now has.
+ *
+ * The group ORDER is derived from the catalogue itself rather than from a
+ * hardcoded list, so a server-added group is not silently dropped.
  */
 export function UserOverrideMatrix({
   userId,
@@ -49,7 +52,20 @@ export function UserOverrideMatrix({
   const { language } = useAppContext();
   const isRtl = language === "ar";
 
-  const allKeys = Object.keys(MENU_REGISTRY) as MenuKey[];
+  const { entries } = useMenuCatalogue();
+
+  // Group the catalogue, preserving the order the groups first appear in
+  // (the catalogue is ordered by `displayOrder`, so the group order it
+  // implies matches the sidebar's).
+  const groups = useMemo(() => {
+    const byGroup = new Map<string, MenuCatalogueEntry[]>();
+    for (const entry of entries) {
+      const bucket = byGroup.get(entry.group);
+      if (bucket) bucket.push(entry);
+      else byGroup.set(entry.group, [entry]);
+    }
+    return [...byGroup.entries()];
+  }, [entries]);
 
   return (
     <div className="space-y-4">
@@ -73,11 +89,11 @@ export function UserOverrideMatrix({
               </tr>
             </thead>
             <tbody>
-              {GROUP_ORDER.map((group) => {
-                const groupKeys = allKeys.filter(
-                  (k) => MENU_REGISTRY[k].group === group,
-                );
-                if (groupKeys.length === 0) return null;
+              {groups.map(([group, groupEntries]) => {
+                if (groupEntries.length === 0) return null;
+                // A group the SPA has no bilingual label for renders its
+                // raw name rather than nothing.
+                const label = MENU_GROUP_LABELS[group];
                 return (
                   <Fragment key={group}>
                     <tr className="bg-muted/30">
@@ -85,13 +101,15 @@ export function UserOverrideMatrix({
                         colSpan={2}
                         className="p-2 ps-3 text-xs font-semibold text-muted-foreground uppercase tracking-wide"
                       >
-                        {isRtl
-                          ? MENU_GROUP_LABELS[group].ar
-                          : MENU_GROUP_LABELS[group].en}
+                        {label
+                          ? isRtl
+                            ? label.ar
+                            : label.en
+                          : group}
                       </td>
                     </tr>
-                    {groupKeys.map((key) => {
-                      const entry = MENU_REGISTRY[key];
+                    {groupEntries.map((entry) => {
+                      const key = entry.key;
                       const current = getOverride(userId, key);
                       return (
                         <tr key={key} className="border-b last:border-b-0">

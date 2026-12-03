@@ -40,6 +40,7 @@ import {
   quotationsForWorkOrder,
 } from "@/domain/quotation/model";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { usePermissions } from "@/presentation/hooks/usePermissions";
 import { SAR, lookupSpecPrice } from "@/infrastructure/domain-support/quotation-utils";
 import { useSpecifications } from "@/presentation/hooks/specifications/useSpecifications";
 import { toast } from "sonner";
@@ -59,15 +60,19 @@ interface CreateQuotationFromTeDialogProps {
   onPick: (wo: WorkOrder) => void;
 }
 
-const ALLOWED_ROLES = new Set(["admin", "lab_manager"]);
-
 export function CreateQuotationFromTeDialog({
   isOpen,
   onClose,
   onPick,
 }: CreateQuotationFromTeDialogProps) {
-  const { language, currentRole } = useAppContext();
+  const { language } = useAppContext();
   const isRtl = language === "ar";
+
+  // The gate is now SERVER-RESOLVED: `quotations.write` is read from the
+  // signed-in user's permission set, so a tenant-defined role (a slug the
+  // SPA has never heard of) that was granted the permission can raise a
+  // quotation, while a built-in role that was NOT granted it cannot.
+  const permissions = usePermissions();
 
   // Step 1: search & pick a TE.
   const [search, setSearch] = useState("");
@@ -161,7 +166,7 @@ export function CreateQuotationFromTeDialog({
     [teRows],
   );
 
-  const roleAllowed = ALLOWED_ROLES.has(currentRole);
+  const roleAllowed = permissions.has("quotations.write");
 
   const handleConfirm = () => {
     if (!selectedTe) return;

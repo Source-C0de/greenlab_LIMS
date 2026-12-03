@@ -56,7 +56,13 @@ describe("App.tsx — the admin route table", () => {
     const line = routeLine("/admin/users");
 
     expect(line).not.toContain("platformOnly");
-    expect(line).toContain('roles={["admin"]}');
+    // ADR 0011: the guard is PERMISSION-based, not role-based. A role slug
+    // is tenant-defined, so the SPA asks the server which capabilities the
+    // signed-in role holds (`GET /auth/me/permissions`) rather than
+    // carrying its own copy of the policy. `users.directory.write` is the
+    // permission the backend requires for this directory's WRITES, so it is
+    // the one that gates the whole page.
+    expect(line).toContain('permissions={["users.directory.write"]}');
     expect(line).toContain("allowPlatform={PLATFORM_ROLES}");
   });
 
@@ -64,7 +70,7 @@ describe("App.tsx — the admin route table", () => {
     const line = routeLine("/admin/users/:id");
 
     expect(line).not.toContain("platformOnly");
-    expect(line).toContain('roles={["admin"]}');
+    expect(line).toContain('permissions={["users.directory.write"]}');
     expect(line).toContain("allowPlatform={PLATFORM_ROLES}");
   });
 

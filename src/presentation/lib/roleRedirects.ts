@@ -13,7 +13,38 @@
 
 import type { Role } from "@/presentation/providers/AppContext";
 
-const ROLE_REDIRECT: Record<Role, string> = {
+/**
+ * The roles this table knows about.
+ *
+ * The `Role` type was WIDENED to `PlatformRole | (string & {})` (ADR 0011)
+ * because a tenant admin can create a role slug at runtime. A
+ * `Record<Role, string>` over that widened type is effectively a
+ * `Record<string, string>` — the exhaustiveness check that made this table
+ * valuable is GONE the moment `Role` widens.
+ *
+ * So the table splits in three:
+ *
+ *  1. `KNOWN_ROLE_REDIRECT` — the roles the SPA ships a constant for. Still
+ *     typed, still exhaustive, still compile-checked. A new built-in role
+ *     added here is a compile error until its route is chosen.
+ *  2. `DEFAULT_LANDING_ROUTE` — the fallback for anything unknown.
+ *  3. the SERVER's `roles.landing_route` — for a custom role, which the
+ *     admin configures in the Roles page.
+ */
+type KnownRole =
+  | "superadmin"
+  | "platform_support"
+  | "platform_billing"
+  | "platform_readonly"
+  | "admin"
+  | "lab_manager"
+  | "analyst"
+  | "reviewer"
+  | "receptionist"
+  | "accountant"
+  | "client";
+
+const KNOWN_ROLE_REDIRECT: Record<KnownRole, string> = {
   superadmin:         "/admin",
   platform_support:   "/admin",
   platform_billing:   "/admin",
@@ -21,12 +52,32 @@ const ROLE_REDIRECT: Record<Role, string> = {
   admin:              "/dashboard",
   lab_manager:        "/dashboard",
   analyst:            "/dashboard",
+  reviewer:           "/dashboard",
   receptionist:       "/samples/receiving",
   accountant:         "/accounting/dashboard",
   client:             "/client-portal",
 };
 
-/** The route a role lands on, falling back to the dashboard. */
-export function redirectForRole(role: Role): string {
-  return ROLE_REDIRECT[role] ?? "/dashboard";
+/**
+ * Where a role lands when nothing more specific applies.
+ *
+ * A CUSTOM role that has no server-configured `landing_route` lands here.
+ * `/dashboard` is the safe choice: it is the one route every role that has
+ * operational access can reach, and it is where the seeded `admin` lands.
+ */
+export const DEFAULT_LANDING_ROUTE = "/dashboard";
+
+/**
+ * The route a role lands on.
+ *
+ * `landingRoute` is the SERVER's `roles.landing_route` — the value an admin
+ * configured for a custom role. It wins when present, because the admin's
+ * choice is more specific than any constant the SPA ships.
+ */
+export function redirectForRole(
+  role: Role,
+  landingRoute?: string | null,
+): string {
+  if (landingRoute) return landingRoute;
+  return KNOWN_ROLE_REDIRECT[role as KnownRole] ?? DEFAULT_LANDING_ROUTE;
 }

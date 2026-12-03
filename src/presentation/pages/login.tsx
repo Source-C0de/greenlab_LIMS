@@ -79,7 +79,7 @@ export default function Login() {
 
     try {
       const user = await submitLogin(buildLoginPayload(username, password));
-      setLocation(redirectForRole(user.role));
+      setLocation(redirectForRole(user.role, user.landingRoute));
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setLoginError(pick(LABELS.invalid));

@@ -12,6 +12,7 @@ import {
   X as XIcon,
 } from "lucide-react";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { usePermissions } from "@/presentation/hooks/usePermissions";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
@@ -76,14 +77,20 @@ function truncateUuid(id: string): string {
 
 
 export default function TestParameterCatalogue() {
-  const { language, currentRole } = useAppContext();
+  const { language } = useAppContext();
   const isRtl = language === "ar";
   // The catalogue is a LAB-OWNED resource: the Lab Manager maintains the
   // test parameters, exactly as they maintain the specifications
   // themselves. The backend allows the same two roles to write
   // (`require_role(UserRole.admin, UserRole.lab_manager)` on the
   // specification routes), so the two sides agree.
-  const canWrite = currentRole === "admin" || currentRole === "lab_manager";
+  //
+  // The gate is now the SERVER-RESOLVED permission `test_parameter.manage`
+  // (ADR 0011) rather than a role slug: a role is tenant-defined, so any
+  // role the tenant admin granted that permission to may write here — the
+  // seeded `admin` / `lab_manager` roles and a custom role alike.
+  const permissions = usePermissions();
+  const canWrite = permissions.has("test_parameter.manage");
   const apiOn = isApiEnabled();
 
   // --- Filters / search state ---

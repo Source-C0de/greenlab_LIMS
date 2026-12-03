@@ -25,6 +25,17 @@ interface RoleMeta {
   descriptionEn: string;
   descriptionAr: string;
   iconName: string;
+  /**
+   * The two role FLAGS (ADR 0011 D3/D4) and the landing route.
+   *
+   * Flags are role PROPERTIES, not grantable capabilities: the row-scoping
+   * branch and the last-admin guard both read them off the role itself. So
+   * they live here, next to the labels, rather than in the permission
+   * matrix.
+   */
+  isTenantAdmin: boolean;
+  isPortalUser: boolean;
+  landingRoute: string | null;
 }
 
 /**
@@ -60,6 +71,9 @@ function buildDefaultMap(): Record<string, RoleMeta> {
       descriptionEn: entry.descriptionEn,
       descriptionAr: entry.descriptionAr,
       iconName: entry.iconName,
+      isTenantAdmin: entry.isTenantAdmin ?? false,
+      isPortalUser: entry.isPortalUser ?? false,
+      landingRoute: entry.landingRoute ?? null,
     };
   }
   return map;
@@ -103,6 +117,9 @@ function loadFromStorage(): Record<string, RoleMeta> {
       descriptionEn: entry.descriptionEn,
       descriptionAr: entry.descriptionAr,
       iconName: entry.iconName,
+      isTenantAdmin: entry.isTenantAdmin ?? false,
+      isPortalUser: entry.isPortalUser ?? false,
+      landingRoute: entry.landingRoute ?? null,
     };
   }
   if (typeof window === "undefined") return defaults;
@@ -199,7 +216,15 @@ export function useRoleRegistry() {
       const customs = loadCustomRoles();
       customs[entry.slug] = entry;
       persistCustomRoles(customs);
-      persist({ ...state, [entry.slug]: { ...entry } });
+      persist({
+        ...state,
+        [entry.slug]: {
+          ...entry,
+          isTenantAdmin: entry.isTenantAdmin ?? false,
+          isPortalUser: entry.isPortalUser ?? false,
+          landingRoute: entry.landingRoute ?? null,
+        },
+      });
     },
 
     /** Hard-delete a custom role (removes from `glims_custom_roles_v1` + registry). */

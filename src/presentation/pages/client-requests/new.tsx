@@ -16,6 +16,7 @@
 import { useState } from "react";
 import { useLocation } from "wouter";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { usePermissions } from "@/presentation/hooks/usePermissions";
 import { sampleTypes } from "@/infrastructure/mock/data";
 import { container } from "@/infrastructure/di/container";
 import type { AttachmentDraft, WorkOrderReceivedVia } from "@/domain/workOrder/model";
@@ -45,16 +46,24 @@ import {
 import { todayDate } from "@/shared/lib/date-format";
 import { useClients } from "@/presentation/hooks/useClients";
 import { usePreparedBy } from "@/presentation/hooks/usePreparedBy";
-const ALLOWED_ROLES = new Set(["admin", "lab_manager", "receptionist"]);
 
 export default function NewClientRequest() {
-  const { currentRole, language } = useAppContext();
+  const { language } = useAppContext();
   const isRtl = language === "ar";
   const labels = clientRequestsLabelsByLanguage[isRtl ? "ar" : "en"];
   const [, setLocation] = useLocation();
 
   const { create, error: createError } = useCreateWorkOrder();
   const { advance, error: advanceError } = useAdvanceWorkOrder();
+
+  // The gate is now SERVER-RESOLVED: `client_requests.write` is read from the
+  // signed-in user's permission set, so a tenant-defined role (a slug the
+  // SPA has never heard of) that was granted the permission may file a
+  // request, while a built-in role that was NOT granted it may not.
+  //
+  // Like `usePreparedBy` below, this MUST be called BEFORE the guard: a
+  // hook after an early return breaks the rules of hooks and blanks the page.
+  const permissions = usePermissions();
 
   // The "Prepared by" stamp — the signed-in user, resolved once and shown
   // read-only. This must be called BEFORE the role guard below: a hook
@@ -89,7 +98,7 @@ export default function NewClientRequest() {
   // offers the manual-entry option, so the CSR can file a request either way.
   const { clients } = useClients();
 
-  if (!ALLOWED_ROLES.has(currentRole)) {
+  if (!permissions.has("client_requests.write")) {
     return (
       <div className="p-6 text-sm text-muted-foreground">
         {labels.notAuthorizedToCreate}

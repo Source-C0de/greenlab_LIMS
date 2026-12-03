@@ -120,12 +120,63 @@ function navLabels(): string[] {
   );
 }
 
+/**
+ * The `GET /auth/me/permissions` payload — the user's RESOLVED permission
+ * set, in the backend's snake_case shape.
+ *
+ * The sidebar applies TWO filters, and they answer different questions:
+ *
+ *   1. the MENU matrix (`GET /auth/me/menus`) — "may this role SEE it?";
+ *   2. the PERMISSION set (`GET /auth/me/permissions`) — "may this role USE
+ *      what it links to?".
+ *
+ * A node whose `required_permission` the user does not hold is HIDDEN even
+ * when the matrix grants it. So a test that grants `quotations` in the
+ * matrix must ALSO grant `quotations.write` in the permission set — the
+ * `analyst` role holds neither, and a menu the analyst cannot act on must
+ * not appear.
+ */
+function permissionsPayload(
+  role: string,
+  permissions: string[],
+): string {
+  return JSON.stringify({
+    data: { role, permissions },
+    meta: {},
+  });
+}
+
 /** The URLs the app requested. */
 function requestedUrls(): string[] {
   return fetchMock.mock.calls.map((c) => String(c[0]));
 }
 
 let fetchMock: ReturnType<typeof vi.fn>;
+/** The response the menus endpoint answers with. */
+let menusResponse: () => Response;
+/** The permission keys the signed-in user holds. */
+let heldPermissions: string[];
+
+/**
+ * Route the fetch stub by URL.
+ *
+ * The sidebar reads TWO endpoints — `/auth/me/menus` (the menu matrix) and
+ * `/auth/me/permissions` (the resolved permission set) — and each test
+ * sets only the one it is about. The router answers the other with the
+ * current test's `menusResponse` / `heldPermissions`.
+ */
+function stubFetch(input: RequestInfo | URL): Promise<Response> {
+  const url = String(input);
+  if (url.includes("/auth/me/permissions")) {
+    return Promise.resolve(
+      new Response(permissionsPayload("analyst", heldPermissions), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      }),
+    );
+  }
+  return Promise.resolve(menusResponse());
+}
 
 async function renderSidebar(children: ReactNode = null) {
   const queryClient = new QueryClient({
@@ -178,8 +229,14 @@ describe("Sidebar in API mode", () => {
     vi.stubEnv("VITE_USE_API", "true");
     window.localStorage.clear();
 
-    fetchMock = vi.fn();
+    fetchMock = vi.fn(stubFetch);
     vi.stubGlobal("fetch", fetchMock);
+
+    // The analyst's default capability set. A menu whose
+    // `required_permission` is missing from it is HIDDEN even when the
+    // matrix grants it — so a test that wants to see `Quotations` must
+    // grant `quotations.write` here as well.
+    heldPermissions = ["dashboard.access", "samples.read", "samples.write"];
 
     originalAuth = container.auth;
     (container as { auth: AuthSession }).auth = sessionFor("analyst");
@@ -194,7 +251,17 @@ describe("Sidebar in API mode", () => {
   });
 
   it("shows a menu the SERVER grants", async () => {
-    fetchMock.mockResolvedValue(
+    // The permission filter is the SECONDARY gate: `quotations` requires
+    // `quotations.write`, so the analyst must hold it for the menu to
+    // render. Both layers are stubbed here — the matrix grants the menu,
+    // the permission set permits the action behind it.
+    heldPermissions = [
+      "dashboard.access",
+      "samples.read",
+      "samples.write",
+      "quotations.write",
+    ];
+    menusResponse = () =>
       new Response(
         menusPayload("analyst", [
           ["dashboard", true],
@@ -202,8 +269,7 @@ describe("Sidebar in API mode", () => {
           ["quotations", true],
         ]),
         { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
+      );
 
     await renderSidebar();
 
@@ -213,15 +279,14 @@ describe("Sidebar in API mode", () => {
   });
 
   it("HIDES a menu the SERVER denies", async () => {
-    fetchMock.mockResolvedValue(
+    menusResponse = () =>
       new Response(
         menusPayload("analyst", [
           ["dashboard", true],
           ["samples", false],
         ]),
         { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
+      );
 
     await renderSidebar();
 
@@ -234,19 +299,48 @@ describe("Sidebar in API mode", () => {
     // `quotations` is NOT in the analyst's default `roles[]` list — it
     // belongs to admin/lab_manager. The server granted it, so it must
     // appear. The matrix can GRANT, not only subtract.
-    fetchMock.mockResolvedValue(
+    //
+    // The analyst must also hold `quotations.write` — the permission
+    // filter is the second, additive gate.
+    heldPermissions = [
+      "dashboard.access",
+      "samples.read",
+      "samples.write",
+      "quotations.write",
+    ];
+    menusResponse = () =>
       new Response(
         menusPayload("analyst", [
           ["dashboard", true],
           ["quotations", true],
         ]),
         { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
+      );
 
     await renderSidebar();
 
     expect(navLabels()).toContain("Quotations");
+  });
+
+  it("HIDES a matrix-granted menu the user has NO permission for", async () => {
+    // The two filters answer different questions. The matrix grants
+    // `quotations`, but the analyst does not hold `quotations.write` — so
+    // the item is hidden. Showing it would put a link on screen whose API
+    // the user cannot call.
+    heldPermissions = ["dashboard.access", "samples.read", "samples.write"];
+    menusResponse = () =>
+      new Response(
+        menusPayload("analyst", [
+          ["dashboard", true],
+          ["quotations", true],
+        ]),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+
+    await renderSidebar();
+
+    expect(navLabels()).toContain("Dashboard");
+    expect(navLabels()).not.toContain("Quotations");
   });
 
   it("does NOT let a stale local grant resurrect a server-denied key", async () => {
@@ -262,15 +356,14 @@ describe("Sidebar in API mode", () => {
       JSON.stringify({ analyst: ["dashboard", "samples"] }),
     );
 
-    fetchMock.mockResolvedValue(
+    menusResponse = () =>
       new Response(
         menusPayload("analyst", [
           ["dashboard", true],
           ["samples", false],
         ]),
         { status: 200, headers: { "Content-Type": "application/json" } },
-      ),
-    );
+      );
 
     await renderSidebar();
 
@@ -283,12 +376,11 @@ describe("Sidebar in API mode", () => {
     // The role-matrix route (`/admin/roles/:role/menu-permissions`) is
     // superadmin-only. A tenant user calling it got 401 "Wrong token
     // type", which is why the sidebar silently fell back to its seed.
-    fetchMock.mockResolvedValue(
+    menusResponse = () =>
       new Response(menusPayload("analyst", [["dashboard", true]]), {
         status: 200,
         headers: { "Content-Type": "application/json" },
-      }),
-    );
+      });
 
     await renderSidebar();
 
@@ -300,12 +392,11 @@ describe("Sidebar in API mode", () => {
   });
 
   it("hides everything when the server grants nothing", async () => {
-    fetchMock.mockResolvedValue(
+    menusResponse = () =>
       new Response(menusPayload("analyst", []), {
         status: 200,
         headers: { "Content-Type": "application/json" },
-      }),
-    );
+      });
 
     await renderSidebar();
 

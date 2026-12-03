@@ -38,11 +38,43 @@ import type { ReactNode } from "react";
 import { Redirect } from "wouter";
 
 import { useAuth } from "@/presentation/providers/AuthContext";
+import { usePermissions } from "@/presentation/hooks/usePermissions";
 import { PLATFORM_ROLES, type PlatformRole, type Role } from "@/shared/lib/types";
 
 interface ProtectedRouteProps {
-  /** When omitted, any authenticated user may enter. */
+  /**
+   * When omitted, any authenticated user may enter.
+   *
+   * @deprecated The role list is a MOCK-MODE FALLBACK only. A role slug is
+   * tenant-defined (`POST /admin/roles`, ADR 0010) and a role the SPA has
+   * never heard of would match NO list — which is the bug ADR 0011 fixed.
+   * Use `permissions` instead: the permission set is resolved by the SERVER
+   * from the role matrix, so it works for every role, built-in or custom.
+   */
   roles?: readonly Role[];
+  /**
+   * The permissions a user must hold to enter this route.
+   *
+   * `permissions={["a", "b"]}` means "ANY of a, b" — the same semantics as
+   * the old `require_role(a, b)` on the backend.
+   *
+   * WHY THIS REPLACES `roles`: a role slug is tenant-defined, so the set of
+   * things a role may do lives in the DATABASE (`role_permissions`), not in
+   * this app's source. The server resolves it per request
+   * (`GET /auth/me/permissions` mirrors `require_permission`), so the SPA
+   * asks the server rather than carrying its own copy of the policy.
+   *
+   * THE RESOLUTION ORDER for a tenant route:
+   *
+   *   1. `platformOnly`  → the platform branch (superadmin session only).
+   *   2. `allowPlatform` → the dual-family branch.
+   *   3. `permissions` present → the permission check.
+   *   4. `roles` present → the role check (the mock-mode fallback).
+   *
+   * A route declaring BOTH `permissions` and `roles` uses `permissions` —
+   * it is the server-resolved answer and it is final.
+   */
+  permissions?: readonly string[];
   /**
    * Require a **superadmin** session rather than a tenant one.
    *
@@ -126,6 +158,7 @@ function isPlatformRole(role: Role): role is PlatformRole {
 
 export function ProtectedRoute({
   roles,
+  permissions,
   platformOnly = false,
   allowPlatform,
   children,
@@ -138,6 +171,32 @@ export function ProtectedRoute({
     isSuperadminLoading,
     superadminUser,
   } = useAuth();
+
+  // The server-resolved permission set — the guard's authority for a
+  // tenant route.
+  //
+  // It is read UNCONDITIONALLY (hooks cannot be conditional). For a
+  // platform-only route the answer is irrelevant: the platform branch
+  // below never consults it, and `usePermissions` short-circuits a
+  // platform session to "everything" anyway.
+  const perms = usePermissions();
+
+  /**
+   * Whether the signed-in user may enter a TENANT route.
+   *
+   * `permissions` wins when present — it is the server-resolved answer and
+   * it is final. `roles` is the mock-mode fallback for a route that has
+   * not been migrated yet.
+   */
+  const tenantAccessGranted = (): boolean => {
+    if (permissions && permissions.length > 0) {
+      return perms.hasAny(...permissions);
+    }
+    if (roles) {
+      return roles.includes(user?.role as Role);
+    }
+    return true;
+  };
 
   // ── The two platform props are MUTUALLY EXCLUSIVE ──────────────────────
   //
@@ -193,7 +252,7 @@ export function ProtectedRoute({
     //    is a runtime guard rather than a type assertion.
     if (isAuthenticated) {
       if (!user) return <Redirect to={ANONYMOUS_REDIRECT} />;
-      if (roles && !roles.includes(user.role)) {
+      if (!tenantAccessGranted()) {
         return <Redirect to={ROLE_DENIED_REDIRECT} />;
       }
       return <>{children}</>;
@@ -238,6 +297,10 @@ export function ProtectedRoute({
     if (!isSuperadminAuthenticated || !superadminUser) {
       return <Redirect to={ANONYMOUS_PLATFORM_REDIRECT} />;
     }
+    // The platform branch checks the PLATFORM role vocabulary, not the
+    // tenant permission set: `permissions` describes what a TENANT role
+    // may do, and the platform console is a different surface with its own
+    // token family. `roles` here is the platform role list.
     if (roles && !roles.includes(superadminUser.role)) {
       return <Redirect to={ROLE_DENIED_REDIRECT} />;
     }
@@ -285,8 +348,10 @@ export function ProtectedRoute({
     return <Redirect to={ANONYMOUS_REDIRECT} />;
   }
 
-  // 4. Authenticated, but this route is restricted and their role isn't listed.
-  if (roles && !roles.includes(user.role)) {
+  // 4. Authenticated, but this route is restricted and they do not hold the
+  //    required permission (or, for a not-yet-migrated route, their role is
+  //    not listed).
+  if (!tenantAccessGranted()) {
     return <Redirect to={ROLE_DENIED_REDIRECT} />;
   }
 

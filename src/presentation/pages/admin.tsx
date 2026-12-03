@@ -27,18 +27,17 @@ function typedTenants(): Tenant[] {
   return mockTenants as Tenant[];
 }
 import {
-  MENU_REGISTRY,
   MENU_GROUP_LABELS,
-  type MenuEntry,
-  type MenuGroup,
 } from "@/infrastructure/mock/data/menuPermissions";
 import {
   ALL_TOGGLEABLE_ROLES,
   getRoleEntry,
 } from "@/infrastructure/mock/data/rolePermissions";
 import { useRoleRegistry } from "@/presentation/hooks/useRoleRegistry";
+import { useMenuCatalogue } from "@/presentation/hooks/useMenuCatalogue";
+import type { MenuCatalogueEntry } from "@/infrastructure/api/clients/menuCatalogueApi";
+import { resolveIcon } from "@/presentation/lib/navCatalogue";
 
-const GROUP_ORDER: MenuGroup[] = ["lab", "client", "accounting", "admin"];
 import { formatSAR } from "@/shared/lib/money";
 
 function RolePermissionsPanel() {
@@ -131,14 +130,26 @@ function MenuPermissionsPanel() {
   const isRtl = language === "ar";
   const { isEnabled, toggle, setAll, reset, isAllEnabled, isAllDisabled } =
     useMenuPermissions();
+  const { entries } = useMenuCatalogue();
 
-  const groupLabel = (g: MenuGroup) =>
-    isRtl ? MENU_GROUP_LABELS[g].ar : MENU_GROUP_LABELS[g].en;
+  const groupLabel = (g: string) => {
+    const label = MENU_GROUP_LABELS[g];
+    if (!label) return g;
+    return isRtl ? label.ar : label.en;
+  };
 
-  const groups = GROUP_ORDER.map((group) => ({
-    group,
-    entries: Object.values(MENU_REGISTRY).filter((e) => e.group === group),
-  })).filter((g) => g.entries.length > 0);
+  // Group the catalogue, preserving the order the groups first appear in.
+  // The catalogue is ordered by `displayOrder`, so the group order it
+  // implies matches the sidebar's.
+  const groups = (() => {
+    const byGroup = new Map<string, MenuCatalogueEntry[]>();
+    for (const entry of entries) {
+      const bucket = byGroup.get(entry.group);
+      if (bucket) bucket.push(entry);
+      else byGroup.set(entry.group, [entry]);
+    }
+    return [...byGroup.entries()];
+  })();
 
   return (
     <div className="space-y-4">
@@ -176,14 +187,14 @@ function MenuPermissionsPanel() {
         </CardContent>
       </Card>
 
-      {groups.map(({ group, entries }) => (
+      {groups.map(([group, groupEntries]) => (
         <Card key={group}>
           <CardHeader className="pb-3">
             <CardTitle className="text-base">{groupLabel(group)}</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            {entries.map((entry: MenuEntry) => {
-              const Icon = entry.icon;
+            {groupEntries.map((entry) => {
+              const Icon = resolveIcon(entry.iconName, entry.group);
               return (
                 <div
                   key={entry.key}

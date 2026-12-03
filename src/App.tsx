@@ -123,33 +123,50 @@ function Router() {
       <Route path="/forgot-password" component={ForgotPassword} />
       <Route path="/otp-verify" component={OtpVerify} />
 
-      {/* App routes wrapped in layout + protected. The `roles` prop is
-          intentionally loose in mock mode — ProtectedRoute short-circuits
-          there. In API mode the user is loaded from /me before render. */}
-      <Route path="/dashboard"><ProtectedRoute><LayoutWrapper component={Dashboard} /></ProtectedRoute></Route>
-      <Route path="/dashboard/marketing"><ProtectedRoute><LayoutWrapper component={MarketingReportsPage} /></ProtectedRoute></Route>
-      <Route path="/samples"><ProtectedRoute><LayoutWrapper component={SamplesList} /></ProtectedRoute></Route>
-      <Route path="/samples/receiving"><ProtectedRoute><LayoutWrapper component={SampleReceiving} /></ProtectedRoute></Route>
+      {/*
+        App routes wrapped in layout + protected.
+
+        THE GUARD IS THE PERMISSION, NOT THE ROLE (ADR 0011). A role slug is
+        tenant-defined — the backend mints any slug a tenant admin creates at
+        runtime (`POST /admin/roles`) — so a route gated on a hardcoded role
+        list is closed to every role the SPA has not enumerated. These
+        routes declare the PERMISSION they need instead, and the server
+        resolves that permission from the role matrix (`GET
+        /auth/me/permissions`).
+
+        The `permissions` prop means "ANY of these" — the same semantics as
+        the backend's `require_permission(a, b)`.
+
+        The 11 routes that were previously UNGATED are now gated. That is
+        the one intentional behaviour tightening in the whole change: a
+        guard that consults a server-resolved permission set cannot leave
+        routes open. It is the correct security posture — the sidebar
+        already hid most of these from roles that could not use them.
+      */}
+      <Route path="/dashboard"><ProtectedRoute permissions={["dashboard.access"]}><LayoutWrapper component={Dashboard} /></ProtectedRoute></Route>
+      <Route path="/dashboard/marketing"><ProtectedRoute permissions={["dashboard.access"]}><LayoutWrapper component={MarketingReportsPage} /></ProtectedRoute></Route>
+      <Route path="/samples"><ProtectedRoute permissions={["samples.read"]}><LayoutWrapper component={SamplesList} /></ProtectedRoute></Route>
+      <Route path="/samples/receiving"><ProtectedRoute permissions={["samples.write"]}><LayoutWrapper component={SampleReceiving} /></ProtectedRoute></Route>
       {/*
         Sample IDs look like "FD-2024-0001" but clone/reissue chains append a
         suffix ("FD-2024-0001-R1"). A splat (*) captures the whole tail, so
         the page reads the full id from `useParams()["*"]`.
       */}
-      <Route path="/samples/*/report"><ProtectedRoute><LayoutWrapper component={SampleReportPage} /></ProtectedRoute></Route>
-      <Route path="/samples/*"><ProtectedRoute><LayoutWrapper component={SampleDetail} /></ProtectedRoute></Route>
-      <Route path="/workflow"><ProtectedRoute><LayoutWrapper component={WorkflowBoard} /></ProtectedRoute></Route>
-      <Route path="/clients"><ProtectedRoute><LayoutWrapper component={ClientsList} /></ProtectedRoute></Route>
-      <Route path="/reports"><ProtectedRoute><LayoutWrapper component={ReportsList} /></ProtectedRoute></Route>
-      <Route path="/reports/:id"><ProtectedRoute><LayoutWrapper component={ReportDetail} /></ProtectedRoute></Route>
-      <Route path="/inventory"><ProtectedRoute><LayoutWrapper component={InventoryList} /></ProtectedRoute></Route>
-      <Route path="/invoices"><ProtectedRoute><LayoutWrapper component={InvoicesList} /></ProtectedRoute></Route>
-      <Route path="/invoices/:id"><ProtectedRoute><LayoutWrapper component={InvoiceDetail} /></ProtectedRoute></Route>
+      <Route path="/samples/*/report"><ProtectedRoute permissions={["samples.read"]}><LayoutWrapper component={SampleReportPage} /></ProtectedRoute></Route>
+      <Route path="/samples/*"><ProtectedRoute permissions={["samples.read"]}><LayoutWrapper component={SampleDetail} /></ProtectedRoute></Route>
+      <Route path="/workflow"><ProtectedRoute permissions={["samples.write"]}><LayoutWrapper component={WorkflowBoard} /></ProtectedRoute></Route>
+      <Route path="/clients"><ProtectedRoute permissions={["clients.access"]}><LayoutWrapper component={ClientsList} /></ProtectedRoute></Route>
+      <Route path="/reports"><ProtectedRoute permissions={["reports.access"]}><LayoutWrapper component={ReportsList} /></ProtectedRoute></Route>
+      <Route path="/reports/:id"><ProtectedRoute permissions={["reports.access"]}><LayoutWrapper component={ReportDetail} /></ProtectedRoute></Route>
+      <Route path="/inventory"><ProtectedRoute permissions={["inventory.access"]}><LayoutWrapper component={InventoryList} /></ProtectedRoute></Route>
+      <Route path="/invoices"><ProtectedRoute permissions={["billing.access"]}><LayoutWrapper component={InvoicesList} /></ProtectedRoute></Route>
+      <Route path="/invoices/:id"><ProtectedRoute permissions={["billing.access"]}><LayoutWrapper component={InvoiceDetail} /></ProtectedRoute></Route>
 
-      {/* Quotation Routes — admin + lab_manager (BDM role reuses lab_manager). */}
-      <Route path="/quotations"><ProtectedRoute roles={["admin","lab_manager"]}><LayoutWrapper component={QuotationsList} /></ProtectedRoute></Route>
-      <Route path="/quotations/new"><ProtectedRoute roles={["admin","lab_manager"]}><LayoutWrapper component={NewQuotation} /></ProtectedRoute></Route>
-      <Route path="/quotations/:id"><ProtectedRoute roles={["admin","lab_manager"]}><LayoutWrapper component={QuotationDetail} /></ProtectedRoute></Route>
-      <Route path="/analytics"><ProtectedRoute><LayoutWrapper component={Analytics} /></ProtectedRoute></Route>
+      {/* Quotation Routes — the `quotations.write` permission (was: admin + lab_manager). */}
+      <Route path="/quotations"><ProtectedRoute permissions={["quotations.write"]}><LayoutWrapper component={QuotationsList} /></ProtectedRoute></Route>
+      <Route path="/quotations/new"><ProtectedRoute permissions={["quotations.write"]}><LayoutWrapper component={NewQuotation} /></ProtectedRoute></Route>
+      <Route path="/quotations/:id"><ProtectedRoute permissions={["quotations.write"]}><LayoutWrapper component={QuotationDetail} /></ProtectedRoute></Route>
+      <Route path="/analytics"><ProtectedRoute permissions={["analytics.access"]}><LayoutWrapper component={Analytics} /></ProtectedRoute></Route>
       {/*
         The platform admin console is guarded by the SUPERADMIN session, not
         the tenant one — a tenant `admin` token must not be able to open these
@@ -160,29 +177,28 @@ function Router() {
         The LABORATORY USER DIRECTORY — a DUAL-FAMILY route.
 
         The backend serves it from `/api/v1/admin/users`, guarded by
-        `require_admin_or_superadmin` (writes) and
-        `require_authenticated_or_superadmin` (reads)
-        (`backend/app/core/deps.py:256-330`), which accept EITHER token
-        family: a tenant `access` token whose role is `admin`, or a
+        `require_permission_or_superadmin("users.directory.write")` (writes)
+        and `require_authenticated_or_superadmin` (reads)
+        (`backend/app/core/deps.py`), which accept EITHER token family: a
+        tenant `access` token whose role holds `users.directory.write`, or a
         superadmin `superadmin_access` token. The client agrees — the page
         resolves the family from the session that serves it
         (`useTokenFamily()`) and passes it down explicitly. It must NOT
         pick "whichever token is in storage": the backend's
-        `require_admin_or_superadmin` returns early for a platform
-        principal and SKIPS the tenant `admin` role check, so a
-        superadmin token would hand a laboratory admin platform authority
-        over their own writes.
+        `require_permission_or_superadmin` returns early for a platform
+        principal and SKIPS the tenant permission check, so a superadmin
+        token would hand a laboratory admin platform authority over their
+        own writes.
 
         It used to be `platformOnly`, so a laboratory `admin` was bounced to
         `/superadmin` — a login screen they have no credentials for. That is
         the bug this route fixes.
 
-        `roles={["admin"]}` is checked against the TENANT role (this is what
-        keeps an `analyst` out — the backend's READ guard admits ANY
-        authenticated tenant user); `allowPlatform` against the PLATFORM role.
+        `permissions` is checked against the TENANT permission set; the
+        `allowPlatform` list against the PLATFORM role.
       */}
-      <Route path="/admin/users"><ProtectedRoute roles={["admin"]} allowPlatform={PLATFORM_ROLES}><LayoutWrapper component={UsersAdmin} /></ProtectedRoute></Route>
-      <Route path="/admin/users/:id"><ProtectedRoute roles={["admin"]} allowPlatform={PLATFORM_ROLES}><LayoutWrapper component={UserDetail} /></ProtectedRoute></Route>
+      <Route path="/admin/users"><ProtectedRoute permissions={["users.directory.write"]} allowPlatform={PLATFORM_ROLES}><LayoutWrapper component={UsersAdmin} /></ProtectedRoute></Route>
+      <Route path="/admin/users/:id"><ProtectedRoute permissions={["users.directory.write"]} allowPlatform={PLATFORM_ROLES}><LayoutWrapper component={UserDetail} /></ProtectedRoute></Route>
       <Route path="/admin/roles"><ProtectedRoute platformOnly roles={PLATFORM_ROLES}><LayoutWrapper component={RolesAdmin} /></ProtectedRoute></Route>
       {/*
         The platform console's OWN settings route.
@@ -195,36 +211,36 @@ function Router() {
         keep a settings screen.
       */}
       <Route path="/admin/settings"><ProtectedRoute platformOnly roles={PLATFORM_ROLES}><LayoutWrapper component={Settings} /></ProtectedRoute></Route>
-      <Route path="/client-portal"><ProtectedRoute roles={["client"]}><LayoutWrapper component={ClientPortal} /></ProtectedRoute></Route>
-      <Route path="/settings"><ProtectedRoute><LayoutWrapper component={Settings} /></ProtectedRoute></Route>
+      <Route path="/client-portal"><ProtectedRoute permissions={["portal.access"]}><LayoutWrapper component={ClientPortal} /></ProtectedRoute></Route>
+      <Route path="/settings"><ProtectedRoute permissions={["settings.access"]}><LayoutWrapper component={Settings} /></ProtectedRoute></Route>
 
-      {/* Accounting Routes */}
-      <Route path="/accounting/dashboard"><ProtectedRoute roles={["admin", "accountant"]}><LayoutWrapper component={AccountingDashboard} /></ProtectedRoute></Route>
-      <Route path="/accounting/journals"><ProtectedRoute roles={["admin", "accountant"]}><LayoutWrapper component={AccountingJournals} /></ProtectedRoute></Route>
-      <Route path="/accounting/ledger"><ProtectedRoute roles={["admin", "accountant"]}><LayoutWrapper component={AccountingLedger} /></ProtectedRoute></Route>
-      <Route path="/accounting/reports"><ProtectedRoute roles={["admin", "accountant"]}><LayoutWrapper component={AccountingReports} /></ProtectedRoute></Route>
-      <Route path="/accounting/chart-of-accounts"><ProtectedRoute roles={["admin", "accountant"]}><LayoutWrapper component={ChartOfAccounts} /></ProtectedRoute></Route>
+      {/* Accounting Routes — the `accounting.access` permission (was: admin + accountant). */}
+      <Route path="/accounting/dashboard"><ProtectedRoute permissions={["accounting.access"]}><LayoutWrapper component={AccountingDashboard} /></ProtectedRoute></Route>
+      <Route path="/accounting/journals"><ProtectedRoute permissions={["accounting.access"]}><LayoutWrapper component={AccountingJournals} /></ProtectedRoute></Route>
+      <Route path="/accounting/ledger"><ProtectedRoute permissions={["accounting.access"]}><LayoutWrapper component={AccountingLedger} /></ProtectedRoute></Route>
+      <Route path="/accounting/reports"><ProtectedRoute permissions={["accounting.access"]}><LayoutWrapper component={AccountingReports} /></ProtectedRoute></Route>
+      <Route path="/accounting/chart-of-accounts"><ProtectedRoute permissions={["accounting.access"]}><LayoutWrapper component={ChartOfAccounts} /></ProtectedRoute></Route>
 
-      {/* Specification Routes */}
-      <Route path="/specifications"><ProtectedRoute><LayoutWrapper component={SpecificationList} /></ProtectedRoute></Route>
-      <Route path="/specifications/new"><ProtectedRoute><LayoutWrapper component={NewSpecification} /></ProtectedRoute></Route>
-      <Route path="/specifications/library"><ProtectedRoute><LayoutWrapper component={ParameterLibrary} /></ProtectedRoute></Route>
-      <Route path="/specifications/approval"><ProtectedRoute><LayoutWrapper component={ApprovalQueue} /></ProtectedRoute></Route>
-      <Route path="/specifications/history"><ProtectedRoute><LayoutWrapper component={VersionHistory} /></ProtectedRoute></Route>
-      <Route path="/specifications/test-master"><ProtectedRoute><LayoutWrapper component={TestMasterPage} /></ProtectedRoute></Route>
-      <Route path="/specifications/test-parameters"><ProtectedRoute><LayoutWrapper component={TestParameterCatalogue} /></ProtectedRoute></Route>
+      {/* Specification Routes — the `specifications.write` permission. */}
+      <Route path="/specifications"><ProtectedRoute permissions={["specifications.write"]}><LayoutWrapper component={SpecificationList} /></ProtectedRoute></Route>
+      <Route path="/specifications/new"><ProtectedRoute permissions={["specifications.write"]}><LayoutWrapper component={NewSpecification} /></ProtectedRoute></Route>
+      <Route path="/specifications/library"><ProtectedRoute permissions={["specifications.write"]}><LayoutWrapper component={ParameterLibrary} /></ProtectedRoute></Route>
+      <Route path="/specifications/approval"><ProtectedRoute permissions={["specifications.write"]}><LayoutWrapper component={ApprovalQueue} /></ProtectedRoute></Route>
+      <Route path="/specifications/history"><ProtectedRoute permissions={["specifications.write"]}><LayoutWrapper component={VersionHistory} /></ProtectedRoute></Route>
+      <Route path="/specifications/test-master"><ProtectedRoute permissions={["specifications.write"]}><LayoutWrapper component={TestMasterPage} /></ProtectedRoute></Route>
+      <Route path="/specifications/test-parameters"><ProtectedRoute permissions={["test_parameter.manage"]}><LayoutWrapper component={TestParameterCatalogue} /></ProtectedRoute></Route>
 
-      {/* Approval Routes */}
-      <Route path="/approvals"><ProtectedRoute><LayoutWrapper component={ApprovalsQueue} /></ProtectedRoute></Route>
-      <Route path="/approvals/my-submissions"><ProtectedRoute><LayoutWrapper component={MySubmissions} /></ProtectedRoute></Route>
+      {/* Approval Routes — the `test_approvals.access` permission. */}
+      <Route path="/approvals"><ProtectedRoute permissions={["test_approvals.access"]}><LayoutWrapper component={ApprovalsQueue} /></ProtectedRoute></Route>
+      <Route path="/approvals/my-submissions"><ProtectedRoute permissions={["test_approvals.access"]}><LayoutWrapper component={MySubmissions} /></ProtectedRoute></Route>
 
       {/* Pre-sample pipeline: Client Requests + Technical Evaluation.
           Splats handle the slash-bearing ids if we add them later. */}
-      <Route path="/client-requests"><ProtectedRoute roles={["admin", "lab_manager", "receptionist"]}><LayoutWrapper component={ClientRequestsList} /></ProtectedRoute></Route>
-      <Route path="/client-requests/new"><ProtectedRoute roles={["admin", "lab_manager", "receptionist"]}><LayoutWrapper component={NewClientRequest} /></ProtectedRoute></Route>
-      <Route path="/client-requests/*"><ProtectedRoute roles={["admin", "lab_manager", "receptionist"]}><LayoutWrapper component={ClientRequestDetail} /></ProtectedRoute></Route>
-      <Route path="/technical-evaluation"><ProtectedRoute roles={["admin", "lab_manager"]}><LayoutWrapper component={TechnicalEvaluationList} /></ProtectedRoute></Route>
-      <Route path="/technical-evaluation/*"><ProtectedRoute roles={["admin", "lab_manager"]}><LayoutWrapper component={TechnicalEvaluationDetail} /></ProtectedRoute></Route>
+      <Route path="/client-requests"><ProtectedRoute permissions={["client_requests.write"]}><LayoutWrapper component={ClientRequestsList} /></ProtectedRoute></Route>
+      <Route path="/client-requests/new"><ProtectedRoute permissions={["client_requests.write"]}><LayoutWrapper component={NewClientRequest} /></ProtectedRoute></Route>
+      <Route path="/client-requests/*"><ProtectedRoute permissions={["client_requests.write"]}><LayoutWrapper component={ClientRequestDetail} /></ProtectedRoute></Route>
+      <Route path="/technical-evaluation"><ProtectedRoute permissions={["client_requests.te_decide"]}><LayoutWrapper component={TechnicalEvaluationList} /></ProtectedRoute></Route>
+      <Route path="/technical-evaluation/*"><ProtectedRoute permissions={["client_requests.te_decide"]}><LayoutWrapper component={TechnicalEvaluationDetail} /></ProtectedRoute></Route>
 
       {/* 404 */}
       <Route component={NotFound} />

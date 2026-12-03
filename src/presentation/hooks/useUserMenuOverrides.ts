@@ -76,9 +76,15 @@ export function useUserMenuOverrides() {
   };
 
   return {
-    /** Returns `"grant" | "deny"` for an explicit override, or `null` to inherit. */
-    getOverride: (userId: string, key: MenuKey): OverrideEffect | null => {
-      return state[userId]?.[key] ?? null;
+    /**
+     * Returns `"grant" | "deny"` for an explicit override, or `null` to inherit.
+     *
+     * The key is a plain `string`, not the `MenuKey` union: the catalogue is
+     * SERVER-owned now (ADR 0012), so a key the SPA has no constant for is a
+     * legitimate input. An unknown key has no override, so it inherits.
+     */
+    getOverride: (userId: string, key: string): OverrideEffect | null => {
+      return state[userId]?.[key as MenuKey] ?? null;
     },
 
     /**

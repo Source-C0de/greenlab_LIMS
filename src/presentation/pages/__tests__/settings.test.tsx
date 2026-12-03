@@ -428,8 +428,19 @@ describe("Settings — platform (superadmin) session", () => {
       await new Promise((r) => setTimeout(r, 50));
     });
 
+    // The PROFILE endpoint exactly — not a prefix of it.
+    //
+    // `GET /api/v1/auth/me/permissions` is a DIFFERENT route with a
+    // different guard, and the page legitimately reads it (the signature
+    // block is gated on the `signature.hold` permission). A prefix match
+    // would swallow that call and fail for the wrong reason. The trailing
+    // `?`/`#` guard keeps `/auth/me` from matching `/auth/me/permissions`
+    // while still matching a query string on the profile route itself.
+    const isProfileCall = (url: string) =>
+      /\/api\/v1\/auth\/me(?:[?#]|$)/.test(url);
+
     expect(
-      calls.some((c) => c.url.includes("/api/v1/auth/me") && c.method === "GET"),
+      calls.some((c) => isProfileCall(c.url) && c.method === "GET"),
     ).toBe(false);
   });
 

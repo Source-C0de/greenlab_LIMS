@@ -115,12 +115,18 @@ describe("useRoleMenuMatrix", () => {
     expect(parsed.analyst).toEqual(["quotations"]);
   });
 
-  it("supports the full 32-key vocabulary", () => {
+  it("supports the full 34-key vocabulary", () => {
+    // The catalogue is GENERATED from the backend
+    // (`backend/app/domains/roles/menu_catalogue.py`), which publishes 34
+    // keys — the two the SPA had lost (`samples_list` and
+    // `specifications_list`) were restored. The count is asserted against
+    // the generated list itself so a catalogue change cannot drift past
+    // this test unnoticed.
     const { result } = mount();
     const all: MenuKey[] = [...MENU_KEY_LIST];
-    expect(all.length).toBe(32);
+    expect(all.length).toBe(34);
     act_setRole(result.current.setRole, "lab_manager", all);
-    expect(result.current.getRoleKeys("lab_manager")).toHaveLength(32);
+    expect(result.current.getRoleKeys("lab_manager")).toHaveLength(34);
   });
 
   it("resetRole restores the seed for a seeded role", () => {

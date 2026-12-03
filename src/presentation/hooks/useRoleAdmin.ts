@@ -29,6 +29,16 @@ interface CreateRoleInput {
   descriptionEn: string;
   descriptionAr: string;
   iconName: string;
+  /**
+   * The two role FLAGS (ADR 0011 D3/D4) and the landing route.
+   *
+   * Optional so the existing callers (which predate the flags) keep
+   * compiling; a role created without them is neither a tenant admin nor
+   * a portal user.
+   */
+  isTenantAdmin?: boolean;
+  isPortalUser?: boolean;
+  landingRoute?: string | null;
 }
 
 /**
@@ -84,6 +94,9 @@ export function useRoleAdmin() {
       descriptionEn: input.descriptionEn.trim(),
       descriptionAr: input.descriptionAr.trim(),
       iconName: input.iconName,
+      isTenantAdmin: input.isTenantAdmin ?? false,
+      isPortalUser: input.isPortalUser ?? false,
+      landingRoute: input.landingRoute ?? null,
     };
     registry.addRole(entry);
     rolePerms.addRole(entry.slug, true);
@@ -153,6 +166,9 @@ export function useRoleAdmin() {
           descriptionEn: m.descriptionEn,
           descriptionAr: m.descriptionAr,
           iconName: m.iconName,
+          isTenantAdmin: m.isTenantAdmin,
+          isPortalUser: m.isPortalUser,
+          landingRoute: m.landingRoute,
         }));
     },
 

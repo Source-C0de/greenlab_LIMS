@@ -82,8 +82,14 @@ export function useEffectiveMenuVisibility(role?: Role) {
      * Effective visibility for a (user, menu) pair.
      * If `userId` is omitted, only the role + global layers are checked
      * (useful for sidebar rendering where the "current user" is implicit).
+     *
+     * The key is a plain `string`, NOT the `MenuKey` union: the catalogue
+     * is server-owned now (ADR 0012), so a key the SPA has no constant for
+     * is a legitimate input. The local stores treat an unknown key as
+     * "not enabled" (the matrix has no cell for it) unless the server has
+     * granted it.
      */
-    isEnabled: (key: MenuKey, forRole: Role, userId?: string): boolean => {
+    isEnabled: (key: string, forRole: Role, userId?: string): boolean => {
       // The global kill-switch is SPA-owned and stays first in the chain in
       // BOTH modes — it is a platform-wide "hide this menu everywhere", and
       // it wins over every other layer.

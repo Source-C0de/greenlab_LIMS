@@ -49,6 +49,32 @@ export interface Role {
   iconName: RoleIconName;
   isActive: boolean;
   isCustom: boolean;
+  /**
+   * Does this role administer the laboratory?
+   *
+   * A FLAG, not a permission (ADR 0011 D4): it is a property of the role
+   * itself, not a grantable capability. At most ONE role may hold it — the
+   * backend rejects a second with a 409. The last-admin guard follows this
+   * flag, so a CUSTOM admin role is protected exactly like the built-in
+   * `admin` (which the old slug comparison could not see).
+   */
+  isTenantAdmin: boolean;
+  /**
+   * Is this role an EXTERNAL portal user, scoped to its own client?
+   *
+   * Also a flag (ADR 0011 D3). The row-scoping branch in the backend
+   * (`scope.own_client`) is a role PROPERTY — a client contact is scoped,
+   * a lab manager is not — so this is not grantable per-user.
+   */
+  isPortalUser: boolean;
+  /**
+   * Where a user holding this role lands after login.
+   *
+   * `null` means "use the SPA's default for the role". The server seeds the
+   * 7 built-in roles with today's landing routes; a custom role gets one
+   * only if its admin types it.
+   */
+  landingRoute: string | null;
   updatedAt: string;
 }
 
@@ -62,6 +88,9 @@ interface RawRole {
   icon_name: string;
   is_active: boolean;
   is_custom: boolean;
+  is_tenant_admin: boolean;
+  is_portal_user: boolean;
+  landing_route: string | null;
   updated_at: string;
 }
 
@@ -71,6 +100,14 @@ export interface RoleUpdate {
   descriptionEn?: string;
   descriptionAr?: string;
   iconName?: RoleIconName;
+  /**
+   * The role flags and landing route are editable through the SAME PATCH
+   * as the labels (ADR 0011 D4 / D10) — they are role metadata, not a
+   * separate resource.
+   */
+  isTenantAdmin?: boolean;
+  isPortalUser?: boolean;
+  landingRoute?: string | null;
 }
 
 export interface RoleCreate {
@@ -80,6 +117,9 @@ export interface RoleCreate {
   descriptionEn: string;
   descriptionAr: string;
   iconName: RoleIconName;
+  isTenantAdmin?: boolean;
+  isPortalUser?: boolean;
+  landingRoute?: string | null;
 }
 
 export interface RoleStatusUpdate {
@@ -203,6 +243,13 @@ function normalizeRole(raw: RawRole): Role {
     iconName: raw.icon_name as RoleIconName,
     isActive: raw.is_active,
     isCustom: raw.is_custom,
+    // The three fields the flag migration added. They are `?? false` /
+    // `?? null` defensively: a backend predating the migration would send
+    // `undefined`, and a missing flag must NOT read as "this role
+    // administers the laboratory".
+    isTenantAdmin: raw.is_tenant_admin ?? false,
+    isPortalUser: raw.is_portal_user ?? false,
+    landingRoute: raw.landing_route ?? null,
     updatedAt: raw.updated_at,
   };
 }
@@ -237,20 +284,36 @@ function normalizeMenuCell(raw: RawRoleMenuCell): RoleMenuCell {
 /**
  * GET /admin/menu-keys — the backend's menu-key catalogue.
  *
- * The backend now serves the SAME 32 keys the SPA's `MENU_REGISTRY` uses
- * (`backend/app/domains/roles/menu_catalogue.py` is generated from it), so
- * there is no longer a second, 10-key vocabulary to reconcile. The old
- * `SEED_ADMIN_MENU_KEYS` constant in `@/shared/lib/adminMenuKeys` was
- * removed for exactly that reason — it had become a second, wrong source of
- * truth.
+ * The backend OWNS the catalogue (ADR 0012): `backend/app/domains/roles/
+ * menu_catalogue.py` is the authoring source, and the SPA's `MENU_REGISTRY`
+ * is the mock-mode mirror generated from it by
+ * `backend/scripts/sync_menu_catalogue.py`. So the two always agree about
+ * what exists — and a key added on the server reaches the sidebar with no
+ * frontend change.
+ *
+ * The old `SEED_ADMIN_MENU_KEYS` constant in `@/shared/lib/adminMenuKeys`
+ * was removed for exactly that reason — it had become a second, wrong
+ * source of truth.
  */
 interface AdminMenuKeyResponse {
   key: string;
   labelEn: string;
   labelAr: string;
-  group: "lab" | "client" | "accounting" | "admin";
+  group: string;
   href: string;
   displayOrder: number;
+  /**
+   * The access permission this menu item requires, or `null`.
+   *
+   * This is the SECONDARY, ADDITIVE sidebar filter (ADR 0012): a menu
+   * whose backing API the user cannot call is hidden even when the role
+   * matrix grants it.
+   */
+  requiredPermission: string | null;
+  /** The icon NAME — a `LucideIcon` is a React value and cannot cross the wire. */
+  iconName: string | null;
+  /** The parent menu key, for sub-menu entries. */
+  parentKey: string | null;
 }
 
 /** The shape the backend actually sends (snake_case). */
@@ -261,6 +324,9 @@ interface RawMenuKey {
   group: string;
   href: string;
   display_order: number;
+  required_permission?: string | null;
+  icon_name?: string | null;
+  parent_key?: string | null;
 }
 
 function normalizeMenuKey(raw: RawMenuKey): AdminMenuKeyResponse {
@@ -268,9 +334,12 @@ function normalizeMenuKey(raw: RawMenuKey): AdminMenuKeyResponse {
     key: raw.key,
     labelEn: raw.label_en,
     labelAr: raw.label_ar,
-    group: raw.group as AdminMenuKeyResponse["group"],
+    group: raw.group,
     href: raw.href,
     displayOrder: raw.display_order,
+    requiredPermission: raw.required_permission ?? null,
+    iconName: raw.icon_name ?? null,
+    parentKey: raw.parent_key ?? null,
   };
 }
 
@@ -422,4 +491,196 @@ export async function putRoleMenuPermissions(
     family,
   );
   return { role: raw.role, cells: raw.cells.map(normalizeMenuCell) };
+}
+
+// ---------------------------------------------------------------------------
+// The permission catalogue — the capability vocabulary (ADR 0011).
+// ---------------------------------------------------------------------------
+
+/**
+ * One row of `GET /admin/permissions` — a capability a role may hold.
+ *
+ * The catalogue is REFERENCE DATA owned by the backend. It is not editable
+ * from the UI: the vocabulary is the contract the `require_permission`
+ * guards are written against, so adding a key is a code change by
+ * design. What the UI does is GRANT these keys to roles.
+ */
+export interface PermissionCatalogueEntry {
+  key: string;
+  labelEn: string;
+  labelAr: string;
+  descriptionEn: string;
+  descriptionAr: string;
+  group: string;
+  isActive: boolean;
+}
+
+/** The shape the backend actually sends (snake_case). */
+interface RawPermission {
+  key: string;
+  label_en: string;
+  label_ar: string;
+  description_en: string;
+  description_ar: string;
+  group: string;
+  is_active: boolean;
+}
+
+function normalizePermission(raw: RawPermission): PermissionCatalogueEntry {
+  return {
+    key: raw.key,
+    labelEn: raw.label_en,
+    labelAr: raw.label_ar,
+    descriptionEn: raw.description_en,
+    descriptionAr: raw.description_ar,
+    group: raw.group,
+    isActive: raw.is_active,
+  };
+}
+
+/** GET /admin/permissions — the permission catalogue. */
+export async function listPermissionCatalogue(
+  family: TokenFamily = "tenant",
+): Promise<PermissionCatalogueEntry[]> {
+  const raw = await unwrap<RawPermission[]>(
+    "/admin/permissions",
+    undefined,
+    family,
+  );
+  return raw.map(normalizePermission);
+}
+
+// ---------------------------------------------------------------------------
+// The role x permission matrix — the capability assignment.
+// ---------------------------------------------------------------------------
+
+export interface RolePermissionCell {
+  permissionKey: string;
+  enabled: boolean;
+}
+
+/** The shape the backend actually sends (snake_case). */
+interface RawRolePermissionCell {
+  permission_key: string;
+  enabled: boolean;
+}
+
+export interface RolePermissions {
+  role: string;
+  cells: RolePermissionCell[];
+}
+
+/** The shape the backend actually sends (snake_case). */
+interface RawRolePermissions {
+  role: string;
+  cells: RawRolePermissionCell[];
+}
+
+/**
+ * A role's RESOLVED permission set — the keys it actually holds.
+ *
+ * The parallel of `RolePermissions`, and deliberately a different shape:
+ * that one is the raw *configuration* (the cells an admin wrote), this one
+ * is the *resolved effect* after the "unconfigured ⇒ canonical defaults"
+ * rule is applied.
+ */
+export interface ResolvedRolePermissions {
+  role: string;
+  permissions: string[];
+}
+
+/** The shape the backend actually sends (snake_case). */
+interface RawResolvedRolePermissions {
+  role: string;
+  permissions: string[];
+}
+
+/**
+ * The wire shape of a cell in a `PUT /admin/roles/:role/permissions` body.
+ *
+ * The backend accepts BOTH spellings during the rollout window
+ * (`permission_key` / `permissionKey`, read at the router), but snake_case
+ * is the documented format and the one the menu-permissions PUT uses.
+ */
+interface RolePermissionCellPut {
+  permission_key: string;
+  enabled: boolean;
+}
+
+export interface RolePermissionsReplace {
+  cells: RolePermissionCellPut[];
+}
+
+function normalizePermissionCell(raw: RawRolePermissionCell): RolePermissionCell {
+  return {
+    permissionKey: raw.permission_key,
+    enabled: raw.enabled,
+  };
+}
+
+/**
+ * GET /admin/roles/:role/permissions — the role's RAW permission cells.
+ *
+ * These are the *configuration* of an arbitrary role, not the resolved set
+ * of some user. A role with ZERO cells is "unconfigured", which resolves
+ * to the canonical defaults server-side — the same contract the menu
+ * matrix uses (ADR 0009 §4).
+ */
+export async function getRolePermissions(
+  slug: string,
+  family: TokenFamily = "tenant",
+): Promise<RolePermissions> {
+  const raw = await unwrap<RawRolePermissions>(
+    `/admin/roles/${encodeURIComponent(slug)}/permissions`,
+    undefined,
+    family,
+  );
+  return { role: raw.role, cells: raw.cells.map(normalizePermissionCell) };
+}
+
+/**
+ * GET /admin/roles/:role/resolved-permissions — what the role HOLDS.
+ *
+ * The difference from `getRolePermissions` matters to the "Assign
+ * Permissions" modal. The raw endpoint returns the *configuration* — the
+ * cells an admin wrote. For a role nobody configured the raw cells are
+ * EMPTY, while the role still resolves to the canonical default set
+ * (the "zero rows ⇒ unconfigured ⇒ canonical defaults" rule, ADR 0011).
+ *
+ * A modal seeded from the raw cells would therefore open on a role that
+ * holds twenty capabilities with every checkbox unticked — and because the
+ * modal's Save is a FULL REPLACE, the admin's first innocent Save would
+ * strip them all. The modal seeds from THIS instead.
+ */
+export async function getResolvedRolePermissions(
+  slug: string,
+  family: TokenFamily = "tenant",
+): Promise<ResolvedRolePermissions> {
+  const raw = await unwrap<RawResolvedRolePermissions>(
+    `/admin/roles/${encodeURIComponent(slug)}/resolved-permissions`,
+    undefined,
+    family,
+  );
+  return { role: raw.role, permissions: raw.permissions };
+}
+
+/**
+ * PUT /admin/roles/:role/permissions — atomic replace.
+ *
+ * A FULL replace: the body carries every cell the role should hold. A body
+ * with an explicitly EMPTY `cells` list means "this role holds nothing" —
+ * which is different from "no `cells` key at all", which the backend
+ * rejects as malformed (it would otherwise wipe the assignment silently).
+ */
+export async function putRolePermissions(
+  slug: string,
+  body: RolePermissionsReplace,
+  family: TokenFamily = "tenant",
+): Promise<RolePermissions> {
+  const raw = await unwrap<RawRolePermissions>(
+    `/admin/roles/${encodeURIComponent(slug)}/permissions`,
+    { method: "PUT", body },
+    family,
+  );
+  return { role: raw.role, cells: raw.cells.map(normalizePermissionCell) };
 }
