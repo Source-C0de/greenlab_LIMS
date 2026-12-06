@@ -843,7 +843,6 @@ export default function SamplesList() {
                   <TableHead>{isRtl ? "العميل" : "Client"}</TableHead>
                   <TableHead>{isRtl ? "الدفعة" : "Batch"}</TableHead>
                   <TableHead>{isRtl ? "الحالة" : "Status"}</TableHead>
-                  <TableHead>{isRtl ? "التقرير" : "Report"}</TableHead>
                   <TableHead>{isRtl ? "الأولوية" : "Priority"}</TableHead>
                   <TableHead className="w-[120px] text-right">
                     {isRtl ? "إجراء" : "Action"}
@@ -854,7 +853,7 @@ export default function SamplesList() {
                 {pageRows.length === 0 ? (
                   <TableRow>
                     <TableCell
-                      colSpan={7}
+                      colSpan={6}
                       className={EMPTY_CELL_CLASS}
                     >
                       {isRtl
@@ -878,24 +877,6 @@ export default function SamplesList() {
                         </TableCell>
                         <TableCell>
                           <StatusBadge status={s.status} />
-                        </TableCell>
-                        <TableCell>
-                          {isApproved ? (
-                            <Link href={`/samples/${s.id}/report`}>
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                className="gap-1.5 text-emerald-700 border-emerald-200 bg-emerald-50 hover:bg-emerald-100 hover:text-emerald-800"
-                              >
-                                <FileText className="h-3.5 w-3.5" />
-                                {isRtl ? "عرض" : "View"}
-                              </Button>
-                            </Link>
-                          ) : (
-                            <span className="text-xs text-muted-foreground">
-                              —
-                            </span>
-                          )}
                         </TableCell>
                         <TableCell>
                           <span
