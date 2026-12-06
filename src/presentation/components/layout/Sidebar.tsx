@@ -27,6 +27,7 @@ import { usePermissions } from "@/presentation/hooks/usePermissions";
 import { isApiEnabled } from "@/infrastructure/api/api";
 import type { ToggleableRole } from "@/infrastructure/mock/data/rolePermissions";
 import type { NavNode } from "@/presentation/lib/navCatalogue";
+import { buildSidebarRows } from "@/presentation/lib/sidebarRows";
 
 /**
  * The sidebar.
@@ -156,6 +157,16 @@ interface SidebarRowProps {
  * One template, not two, because two hand-written templates is exactly how
  * the sub-menu ended up looking nothing like the main menu in the first
  * place.
+ *
+ * ── The heading variant ────────────────────────────────────────────────────
+ *
+ * A row can render as a HEADING: a non-interactive label that groups the
+ * granted children beneath it. It happens when the parent's own capability
+ * was denied but one of its children was granted — the grouping survives,
+ * the link does not.
+ *
+ * A heading must NOT be an `<a href>`. It names a page the user was not
+ * granted, so linking to it would offer a route the router will refuse.
  */
 function SidebarRow({
   href,
@@ -165,31 +176,43 @@ function SidebarRow({
   isActive,
   isRtl,
   depth,
-}: SidebarRowProps) {
+  isHeading = false,
+}: SidebarRowProps & { isHeading?: boolean }) {
   // A child sits inside the indented sub-menu container, which already
   // provides the leading offset (and the guide line). Giving the child
   // `px-3` as well would push its icon off the guide line, so the child
   // keeps its trailing padding only.
   const padding = depth === 0 ? "px-3" : "ps-0 pe-3";
 
+  const className = `
+    flex items-center ${padding} py-2.5 text-[15px] font-normal rounded-md transition-colors
+    ${isActive
+      ? 'bg-sidebar-active text-sidebar-active-foreground'
+      : 'text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground'
+    }
+  `;
+
+  // The icon-to-label gap is a margin on the icon's END side (the icon is
+  // first in the DOM, the label second), so `me-3` mirrors automatically. A
+  // `ml-3`/`mr-3` ternary would be a second source of truth that can
+  // disagree with `dir="rtl"`.
+  const iconClass = `h-5 w-5 me-3 ${isActive ? 'text-sidebar-active-foreground' : 'text-muted-foreground'}`;
+
+  if (isHeading) {
+    return (
+      <div
+        className={`${padding} py-2.5 text-[15px] font-normal text-muted-foreground`}
+        data-testid={`sidebar-heading-${labelEn}`}
+      >
+        <Icon className={`${iconClass} opacity-60`} />
+        {isRtl ? labelAr : labelEn}
+      </div>
+    );
+  }
+
   return (
-    <Link
-      href={href}
-      className={`
-        flex items-center ${padding} py-2.5 text-[15px] font-normal rounded-md transition-colors
-        ${isActive
-          ? 'bg-sidebar-active text-sidebar-active-foreground'
-          : 'text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground'
-        }
-      `}
-    >
-      {/*
-        The gap between the icon and the label is a margin on the icon's
-        END side (the icon is first in the DOM, the label second), so `me-3`
-        mirrors automatically. A `ml-3`/`mr-3` ternary would be a second
-        source of truth that can disagree with `dir="rtl"`.
-      */}
-      <Icon className={`h-5 w-5 me-3 ${isActive ? 'text-sidebar-active-foreground' : 'text-muted-foreground'}`} />
+    <Link href={href} className={className}>
+      <Icon className={iconClass} />
       {isRtl ? labelAr : labelEn}
     </Link>
   );
@@ -312,6 +335,27 @@ export function Sidebar({ isOpen }: SidebarProps) {
           : item,
       );
 
+  // ── The render rows ───────────────────────────────────────────────────
+  //
+  // The nav TREE is the catalogue's structure — what exists and how it
+  // nests. It says nothing about who may see what. The RENDER ROWS are the
+  // tree after each key has been decided on its OWN merits.
+  //
+  // This split matters because the old code dropped the whole subtree when
+  // the parent was denied — so a role granted "Sample Receiving" but not
+  // "Samples" saw neither. The grant existed in the matrix and was simply
+  // not rendered. Nothing in the resolution chain wanted that: both
+  // `resolveVisibility` and the backend's `get_effective_menus()` decide
+  // each key independently.
+  //
+  // `buildSidebarRows` is PURE and lives in `presentation/lib/sidebarRows.ts`
+  // so it can be tested without a DOM.
+  const renderRows = buildSidebarRows(navItems, {
+    isVisible: (key) => visibility.isEnabled(key, effectiveRole, user?.id),
+    isPermitted: (node) =>
+      !node.requiredPermission || permissions.has(node.requiredPermission),
+  });
+
   // Resolve which row owns the current location ONCE, before the JSX.
   //
   // The parent and one of its children can share an href (`samples` is both
@@ -319,15 +363,117 @@ export function Sidebar({ isOpen }: SidebarProps) {
   // rows would light up at once. `pickActiveRowKey` picks the single most
   // specific row (longest href; deeper level breaks a tie), so exactly one
   // row in the sidebar is ever highlighted.
-  const navRows: NavRow[] = navItems.flatMap((item) => [
-    { href: item.href, depth: 0 as NavDepth },
-    ...(item.children ?? []).map(
-      (child): NavRow => ({ href: child.href, depth: 1 as NavDepth }),
-    ),
-  ]);
+  //
+  // The rows come from the SAME filtered list that will be rendered. When
+  // they came from the raw tree instead, a promoted child (parent denied,
+  // child granted) could be rendered at a depth the active-key calculation
+  // knew nothing about — and would never light up.
+  const navRows: NavRow[] = renderRows.map((row) => ({
+    href: row.href,
+    depth: row.depth,
+  }));
   const activeKey = pickActiveRowKey(location, navRows);
   const isActiveRow = (href: string, depth: NavDepth) =>
     activeKey === rowKey(href, depth);
+
+  // ── The sub-menu containers ────────────────────────────────────────────
+  //
+  // Both containers indent their rows the same way (`ms-8` + the `border-s`
+  // guide line + `ps-2`), because a child is the same kind of thing in both
+  // cases. Only the GATE differs, and it differs because the two parents
+  // mean different things.
+  //
+  //  - A GRANTED parent owns a real page, so its sub-menu is part of that
+  //    page's subtree: it opens anywhere under the parent's href.
+  //
+  //  - A DENIED parent is only a label — there is no page to open — so its
+  //    granted children open on their OWN href. This is what keeps a
+  //    promoted "Sample Receiving" from appearing on an unrelated page.
+  const subMenuContainer = "ms-8 space-y-1 mt-1 border-s border-sidebar-border ps-2";
+
+  const childrenOf = (parentKey: string) => {
+    const children = renderRows.filter(
+      (row) => row.depth === 1 && row.parentKey === parentKey,
+    );
+    if (children.length === 0) return null;
+
+    const parent = renderRows.find((row) => row.key === parentKey);
+    if (!parent) return null;
+
+    /*
+      The visibility gate is UNCHANGED in behaviour: the old expression was
+      `isActive || location.startsWith(item.href)`, and because `isActive`
+      already included `location === item.href`, that was logically identical
+      to `location.startsWith(item.href)` alone.
+
+      It can no longer be written in terms of `isActive`, because `isActive`
+      is now the SINGLE owner of the highlight: on `/samples` the child owns
+      it and the parent does not — yet the sub-menu must still render there.
+    */
+    if (!location.startsWith(parent.href)) return null;
+
+    return (
+      <div className={subMenuContainer}>
+        {children.map((child) => (
+          <SidebarRow
+            key={child.key}
+            href={child.href}
+            labelEn={child.labelEn}
+            labelAr={child.labelAr}
+            icon={child.icon}
+            isActive={isActiveRow(child.href, 1)}
+            isRtl={isRtl}
+            depth={1}
+          />
+        ))}
+      </div>
+    );
+  };
+
+  const promotedChildren = (parentKey: string) => {
+    const children = renderRows.filter(
+      (row) => row.depth === 1 && row.parentKey === parentKey,
+    );
+    if (children.length === 0) return null;
+
+    /*
+      A promoted child is ALWAYS rendered.
+
+      ── Why there is no location gate here ─────────────────────────────────
+      A promoted child is one whose parent was DENIED but which was
+      granted on its own — "Sample Receiving" for a role that has no
+      "Samples" page. It is a real, granted, clickable page.
+
+      Gating it on the current location made it VANISH the moment the
+      user opened any other menu, and since the parent's caption is a
+      heading rather than a link, there was no way back to it. The grant
+      existed in the matrix but was unreachable in practice.
+
+      So the granted child is always in the sidebar. It is not "inside"
+      a parent subtree — there is no parent page to be inside — and the
+      indent is what carries the grouping, not the routing.
+
+      The GRANTED-parent case (`childrenOf`) keeps its location gate: the
+      sub-menu belongs to the parent's page, and showing it elsewhere
+      would duplicate the parent's own children.
+    */
+    return (
+      <div className={subMenuContainer}>
+        {children.map((child) => (
+          <SidebarRow
+            key={child.key}
+            href={child.href}
+            labelEn={child.labelEn}
+            labelAr={child.labelAr}
+            icon={child.icon}
+            isActive={isActiveRow(child.href, 1)}
+            isRtl={isRtl}
+            depth={1}
+          />
+        ))}
+      </div>
+    );
+  };
 
   return (
     <aside className={`
@@ -344,92 +490,47 @@ export function Sidebar({ isOpen }: SidebarProps) {
 
       <div className="flex-1 overflow-y-auto py-4">
         <nav className="space-y-1 px-3">
-          {navItems.map((item) => {
-            const isActive = isActiveRow(item.href, 0);
-
-            // ── Filter 1: THE MATRIX ──────────────────────────────────────
-            // "May this role SEE this item?"
-            //
-            // A node the server granted but the matrix denies is dropped.
-            // In mock mode the matrix is the local seed.
-            const matrixAllows = visibility.isEnabled(
-              item.key,
-              effectiveRole,
-              user?.id,
-            );
-
-            // ── Filter 2: THE PERMISSION ──────────────────────────────────
-            // "May this role USE what this item links to?"
-            //
-            // A node with a `required_permission` the user does not hold is
-            // HIDDEN even when the matrix grants it. This is the SECONDARY,
-            // ADDITIVE filter — it can only ever REMOVE an item.
-            //
-            // A node with NO required permission passes this filter: the
-            // server published no requirement for it.
-            const permissionAllows =
-              !item.requiredPermission ||
-              permissions.has(item.requiredPermission);
-
-            if (!matrixAllows || !permissionAllows) return null;
-
-            // The children carry their own keys, so each one is filtered on
-            // its own merits — a parent may be visible while one of its
-            // children is not.
-            const children = (item.children ?? []).filter((child) => {
-              const childMatrix = visibility.isEnabled(
-                child.key,
-                effectiveRole,
-                user?.id,
+          {renderRows.map((row) => {
+            // A heading is a denied parent that still labels a group of
+            // granted children. It is not a link, so it is never "active".
+            if (row.isHeading) {
+              return (
+                <div key={row.key} className="space-y-1">
+                  <SidebarRow
+                    href={row.href}
+                    labelEn={row.labelEn}
+                    labelAr={row.labelAr}
+                    icon={row.icon}
+                    isActive={false}
+                    isRtl={isRtl}
+                    depth={0}
+                    isHeading
+                  />
+                  {promotedChildren(row.key)}
+                </div>
               );
-              const childPermission =
-                !child.requiredPermission ||
-                permissions.has(child.requiredPermission);
-              return childMatrix && childPermission;
-            });
+            }
 
-            return (
-              <div key={item.key} className="space-y-1">
-                <SidebarRow
-                  href={item.href}
-                  labelEn={item.labelEn}
-                  labelAr={item.labelAr}
-                  icon={item.icon}
-                  isActive={isActive}
-                  isRtl={isRtl}
-                  depth={0}
-                />
+            if (row.depth === 0) {
+              return (
+                <div key={row.key} className="space-y-1">
+                  <SidebarRow
+                    href={row.href}
+                    labelEn={row.labelEn}
+                    labelAr={row.labelAr}
+                    icon={row.icon}
+                    isActive={isActiveRow(row.href, 0)}
+                    isRtl={isRtl}
+                    depth={0}
+                  />
+                  {childrenOf(row.key)}
+                </div>
+              );
+            }
 
-                {/*
-                  The visibility gate is UNCHANGED in behaviour: the old
-                  expression was `isActive || location.startsWith(item.href)`,
-                  and because `isActive` already included
-                  `location === item.href`, that was logically identical to
-                  `location.startsWith(item.href)` alone.
-
-                  It can no longer be written in terms of `isActive`,
-                  because `isActive` is now the SINGLE owner of the
-                  highlight: on `/samples` the child owns it and the parent
-                  does not — yet the sub-menu must still render there.
-                */}
-                {children.length > 0 && location.startsWith(item.href) && (
-                  <div className="ms-8 space-y-1 mt-1 border-s border-sidebar-border ps-2">
-                    {children.map((child) => (
-                      <SidebarRow
-                        key={child.key}
-                        href={child.href}
-                        labelEn={child.labelEn}
-                        labelAr={child.labelAr}
-                        icon={child.icon}
-                        isActive={isActiveRow(child.href, 1)}
-                        isRtl={isRtl}
-                        depth={1}
-                      />
-                    ))}
-                  </div>
-                )}
-              </div>
-            );
+            // A depth-1 row renders inside its parent's sub-menu container,
+            // which is emitted by the parent's own branch above.
+            return null;
           })}
         </nav>
       </div>

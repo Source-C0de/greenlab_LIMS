@@ -9,6 +9,7 @@ import { Label } from "@/shared/ui/label";
 import { MENU_GROUP_LABELS } from "@/infrastructure/mock/data/menuPermissions";
 import type { MenuCatalogueEntry } from "@/infrastructure/api/clients/menuCatalogueApi";
 import { useMenuCatalogue } from "@/presentation/hooks/useMenuCatalogue";
+import { groupCatalogueByParent } from "@/presentation/lib/navCatalogue";
 import { useAppContext } from "@/presentation/providers/AppContext";
 
 interface UserMatrixProps {
@@ -57,14 +58,31 @@ export function UserOverrideMatrix({
   // Group the catalogue, preserving the order the groups first appear in
   // (the catalogue is ordered by `displayOrder`, so the group order it
   // implies matches the sidebar's).
+  //
+  // The entries are also NESTED by `parentKey`, so a child renders under
+  // its parent. The nesting is what makes the independence legible: an
+  // admin can see that "Samples List" and "Sample Receiving" sit under
+  // "Samples" and that each one is overridden on its own.
+  //
+  // `groupCatalogueByParent` owns the rule, so this screen and the sidebar
+  // agree on the structure.
   const groups = useMemo(() => {
-    const byGroup = new Map<string, MenuCatalogueEntry[]>();
-    for (const entry of entries) {
-      const bucket = byGroup.get(entry.group);
-      if (bucket) bucket.push(entry);
-      else byGroup.set(entry.group, [entry]);
+    const { roots, childrenOf } = groupCatalogueByParent(entries);
+
+    const rootsByGroup = new Map<string, MenuCatalogueEntry[]>();
+    for (const root of roots) {
+      const bucket = rootsByGroup.get(root.group);
+      if (bucket) bucket.push(root);
+      else rootsByGroup.set(root.group, [root]);
     }
-    return [...byGroup.entries()];
+
+    return [...rootsByGroup.entries()].map(([group, groupRoots]) => ({
+      group,
+      nodes: groupRoots.map((root) => ({
+        entry: root,
+        children: childrenOf.get(root.key) ?? [],
+      })),
+    }));
   }, [entries]);
 
   return (
@@ -89,8 +107,8 @@ export function UserOverrideMatrix({
               </tr>
             </thead>
             <tbody>
-              {groups.map(([group, groupEntries]) => {
-                if (groupEntries.length === 0) return null;
+              {groups.map(({ group, nodes }) => {
+                if (nodes.length === 0) return null;
                 // A group the SPA has no bilingual label for renders its
                 // raw name rather than nothing.
                 const label = MENU_GROUP_LABELS[group];
@@ -108,51 +126,35 @@ export function UserOverrideMatrix({
                           : group}
                       </td>
                     </tr>
-                    {groupEntries.map((entry) => {
-                      const key = entry.key;
-                      const current = getOverride(userId, key);
-                      return (
-                        <tr key={key} className="border-b last:border-b-0">
-                          <td className="p-3 sticky start-0 bg-card z-10">
-                            <div className="flex flex-col">
-                              <Label className="text-sm font-medium">
-                                {isRtl ? entry.labelAr : entry.labelEn}
-                              </Label>
-                              <span className="text-xs text-muted-foreground font-mono">
-                                {key}
-                              </span>
-                            </div>
-                          </td>
-                          <td className="text-center p-3">
-                            <div className="inline-flex rounded-md border bg-muted/40 p-0.5">
-                              <OverrideButton
-                                active={current === null}
-                                onClick={() => setOverride(userId, key, null)}
-                                labelEn="Inherit"
-                                labelAr="حسب الدور"
-                                isRtl={isRtl}
-                              />
-                              <OverrideButton
-                                active={current === "grant"}
-                                onClick={() => setOverride(userId, key, "grant")}
-                                labelEn="Grant"
-                                labelAr="منح"
-                                isRtl={isRtl}
-                                tone="green"
-                              />
-                              <OverrideButton
-                                active={current === "deny"}
-                                onClick={() => setOverride(userId, key, "deny")}
-                                labelEn="Deny"
-                                labelAr="منع"
-                                isRtl={isRtl}
-                                tone="red"
-                              />
-                            </div>
-                          </td>
-                        </tr>
-                      );
-                    })}
+                    {nodes.map((node) => (
+                      <Fragment key={node.entry.key}>
+                        <OverrideRow
+                          entry={node.entry}
+                          userId={userId}
+                          getOverride={getOverride}
+                          setOverride={setOverride}
+                          isRtl={isRtl}
+                        />
+                        {/*
+                          The CHILDREN are indented under their parent. Each
+                          one carries its OWN override — a parent "Deny"
+                          deliberately does not deny its children, because
+                          the point of this screen is that the sub-items are
+                          granted independently.
+                        */}
+                        {node.children.map((child) => (
+                          <OverrideRow
+                            key={child.key}
+                            entry={child}
+                            userId={userId}
+                            getOverride={getOverride}
+                            setOverride={setOverride}
+                            isRtl={isRtl}
+                            isChild
+                          />
+                        ))}
+                      </Fragment>
+                    ))}
                   </Fragment>
                 );
               })}
@@ -195,5 +197,79 @@ function OverrideButton({
     >
       {isRtl ? labelAr : labelEn}
     </button>
+  );
+}
+
+/**
+ * One catalogue key's override row.
+ *
+ * A child row is INDENTED under its parent so the nesting is visible. The
+ * three buttons are the same for parent and child: the override belongs to
+ * the key, and the key decides for itself.
+ */
+function OverrideRow({
+  entry,
+  userId,
+  getOverride,
+  setOverride,
+  isRtl,
+  isChild = false,
+}: {
+  entry: MenuCatalogueEntry;
+  userId: string;
+  getOverride: (userId: string, key: string) => "grant" | "deny" | null;
+  setOverride: (
+    userId: string,
+    key: string,
+    effect: "grant" | "deny" | null,
+  ) => void;
+  isRtl: boolean;
+  isChild?: boolean;
+}) {
+  const key = entry.key;
+  const current = getOverride(userId, key);
+
+  return (
+    <tr className="border-b last:border-b-0">
+      <td
+        className={`p-3 sticky start-0 bg-card z-10 ${isChild ? "ps-8" : ""}`}
+      >
+        <div className="flex flex-col">
+          <Label className="text-sm font-medium">
+            {isRtl ? entry.labelAr : entry.labelEn}
+          </Label>
+          <span className="text-xs text-muted-foreground font-mono">
+            {key}
+          </span>
+        </div>
+      </td>
+      <td className="text-center p-3">
+        <div className="inline-flex rounded-md border bg-muted/40 p-0.5">
+          <OverrideButton
+            active={current === null}
+            onClick={() => setOverride(userId, key, null)}
+            labelEn="Inherit"
+            labelAr="حسب الدور"
+            isRtl={isRtl}
+          />
+          <OverrideButton
+            active={current === "grant"}
+            onClick={() => setOverride(userId, key, "grant")}
+            labelEn="Grant"
+            labelAr="منح"
+            isRtl={isRtl}
+            tone="green"
+          />
+          <OverrideButton
+            active={current === "deny"}
+            onClick={() => setOverride(userId, key, "deny")}
+            labelEn="Deny"
+            labelAr="منع"
+            isRtl={isRtl}
+            tone="red"
+          />
+        </div>
+      </td>
+    </tr>
   );
 }

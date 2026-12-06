@@ -218,11 +218,15 @@ describe("Roles page — Assign Menus modal", () => {
     await openModal("analyst");
 
     // Un-tick everything the modal lists.
+    //
+    // A parent whose children do not all agree reports "indeterminate", so
+    // it counts as "on" here — the loop must switch those off too, or the
+    // group would survive the sweep.
     for (const key of MENU_KEY_LIST) {
       const row = screen.getByTestId(`assign-menus-row-${key}`);
       const checkbox = row.querySelector('button[role="checkbox"]');
       const state = checkbox?.getAttribute("data-state");
-      if (state === "checked") {
+      if (state === "checked" || state === "indeterminate") {
         await toggleRow(key);
       }
     }
@@ -274,5 +278,158 @@ describe("Roles page — Assign Menus modal", () => {
     );
 
     expect(enabled).toBe(false);
+  });
+});
+
+// ── Independent access to a parent and its children ───────────────────────
+//
+// "Samples" is a parent menu; "Samples List" and "Sample Receiving" are its
+// children. The user wants to grant those two INDEPENDENTLY — the grant
+// must not be inherited from the parent, and the parent must not be granted
+// implicitly when a child is.
+//
+// These tests pin the NESTED rendering, the tri-state parent, and — the
+// important one — that a saved set can contain a child WITHOUT its parent.
+
+describe("Roles page — Assign Menus modal, parent and children", () => {
+  let originalAuth: AuthSession;
+
+  beforeEach(() => {
+    vi.stubEnv("VITE_USE_API", "false");
+    window.localStorage.clear();
+    originalAuth = container.auth;
+    (container as { auth: AuthSession }).auth = superadminSession();
+  });
+
+  afterEach(() => {
+    (container as { auth: AuthSession }).auth = originalAuth;
+    cleanup();
+    window.localStorage.clear();
+    vi.unstubAllEnvs();
+  });
+
+  /** The checkbox state of a row: "checked" | "unchecked" | "indeterminate". */
+  async function rowState(key: string): Promise<string | null> {
+    const row = await screen.findByTestId(`assign-menus-row-${key}`);
+    return (
+      row.querySelector('button[role="checkbox"]')?.getAttribute("data-state") ??
+      null
+    );
+  }
+
+  it("nests the children under their parent", async () => {
+    renderPage();
+    await openModal("analyst");
+
+    const parent = screen.getByTestId("assign-menus-row-samples");
+    const child = screen.getByTestId("assign-menus-row-samples_receiving");
+
+    // The child is rendered INSIDE the parent's wrapper, so the grouping is
+    // visible — that is what makes the independence legible.
+    //
+    // (`toContainElement` needs jest-dom, which this suite does not load,
+    // so the containment is checked against the raw DOM.)
+    expect(parent.parentElement?.contains(child)).toBe(true);
+  });
+
+  it("ticking a parent ticks its children too", async () => {
+    renderPage();
+    await openModal("analyst");
+
+    // The analyst seed already ticks `samples`. Un-tick it first — the
+    // parent is a bulk control, so its children go off with it — then tick
+    // it again and check the children came back with it.
+    await toggleRow("samples");
+    expect(await rowState("samples_receiving")).toBe("unchecked");
+    expect(await rowState("samples_list")).toBe("unchecked");
+
+    await toggleRow("samples");
+    expect(await rowState("samples")).toBe("checked");
+    expect(await rowState("samples_receiving")).toBe("checked");
+    expect(await rowState("samples_list")).toBe("checked");
+  });
+
+  it("shows the parent as indeterminate when only some children are granted", async () => {
+    renderPage();
+    await openModal("analyst");
+
+    // Un-tick the parent (which takes its children with it), then tick ONE
+    // child. The parent must read as PARTLY granted.
+    await toggleRow("samples");
+    await toggleRow("samples_receiving");
+
+    expect(await rowState("samples_receiving")).toBe("checked");
+    expect(await rowState("samples")).toBe("indeterminate");
+  });
+
+  it("ticking a child does NOT tick the parent", async () => {
+    renderPage();
+    await openModal("analyst");
+
+    await toggleRow("samples");
+    expect(await rowState("samples")).toBe("unchecked");
+
+    await toggleRow("samples_receiving");
+
+    // The parent is NOT granted — only the child is.
+    expect(await rowState("samples_receiving")).toBe("checked");
+    expect(await rowState("samples")).not.toBe("checked");
+  });
+
+  it("SAVES a granted child without its parent", async () => {
+    // ── The user's exact scenario ──────────────────────────────────────
+    // Grant "Sample Receiving" to a role WITHOUT granting "Samples".
+    renderPage();
+    await openModal("analyst");
+
+    await toggleRow("samples");
+    await toggleRow("samples_receiving");
+    await save();
+
+    const persisted = matrixSnapshot();
+    expect(persisted.analyst ?? []).toContain("samples_receiving");
+    expect(persisted.analyst ?? []).not.toContain("samples");
+    // The sibling was never granted either.
+    expect(persisted.analyst ?? []).not.toContain("samples_list");
+  });
+
+  it("saves exactly the set the admin saw ticked", async () => {
+    renderPage();
+    await openModal("analyst");
+
+    await toggleRow("samples");
+    await toggleRow("samples_receiving");
+
+    // Read the LEAF keys' states before saving — the modal closes on save.
+    //
+    // The PARENT's checkbox describes the GROUP (itself plus its
+    // children), so "indeterminate" means the group is mixed — it does NOT
+    // mean the parent's own key is granted. The per-key grant is what the
+    // persisted set records, and for a LEAF the checkbox is exactly that.
+    //
+    // So the invariant to pin is:
+    //
+    //   - every leaf that reads "checked" is in the persisted set;
+    //   - every leaf that reads "unchecked" is absent from it;
+    //   - the parent whose group is mixed is NOT in the set, because the
+    //     admin switched it off and only re-ticked the one child.
+    const leafChecked: string[] = [];
+    const leafUnchecked: string[] = [];
+    for (const key of MENU_KEY_LIST) {
+      const row = screen.getByTestId(`assign-menus-row-${key}`);
+      const state = row.querySelector('button[role="checkbox"]')?.getAttribute("data-state");
+      if (state === "checked") leafChecked.push(key);
+      else if (state === "unchecked") leafUnchecked.push(key);
+    }
+
+    await save();
+
+    const persisted = matrixSnapshot().analyst ?? [];
+
+    for (const key of leafChecked) expect(persisted).toContain(key);
+    for (const key of leafUnchecked) expect(persisted).not.toContain(key);
+
+    // And the mixed group's parent itself was NOT granted.
+    expect(persisted).not.toContain("samples");
   });
 });

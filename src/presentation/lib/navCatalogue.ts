@@ -133,31 +133,50 @@ export interface NavNode {
 }
 
 /**
- * Build the sidebar's nav tree from the server's flat catalogue.
+ * The catalogue's parent/child structure, split into roots and children.
+ *
+ * ── Why this is a shared helper ────────────────────────────────────────────
+ *
+ * The PARENTING rule is needed in two places that must agree:
+ *
+ *  - `buildNav` (below), which builds the tree the SIDEBAR renders, and
+ *  - the admin "Assign Menus" modal and the per-user override matrix, which
+ *    show the catalogue as a flat list of independently-grantable keys.
+ *
+ * When they disagree, an admin sees a structure that does not match what the
+ * sidebar draws. So the rule lives here, once.
+ */
+export interface CatalogueGrouping {
+  /**
+   * The top-level entries — those with no `parentKey`, PLUS any child whose
+   * named parent is absent from the catalogue.
+   */
+  readonly roots: readonly MenuCatalogueEntry[];
+  /** The children of each parent key. A parent with no children is absent. */
+  readonly childrenOf: ReadonlyMap<string, readonly MenuCatalogueEntry[]>;
+}
+
+/**
+ * Split the flat catalogue into roots and per-parent children.
  *
  * ── The rules ──────────────────────────────────────────────────────────────
  *
- *  1. **ORDER** — by `displayOrder`, then by key. The key tiebreak keeps the
- *     order STABLE across catalogue reads, so the sidebar does not reshuffle
- *     when two keys share an order.
- *
- *  2. **PARENTING** — a row with a `parentKey` becomes a child of that key.
+ *  1. **PARENTING** — a row with a `parentKey` becomes a child of that key.
  *     A child whose parent is NOT in the catalogue is promoted to a
  *     top-level item: it must remain reachable. Dropping it would make a
  *     server-added key invisible because of a half-configured parent.
  *
- *  3. **THE PARENT IS THE LINK** — a parent with children still links to
- *     its OWN `href`. The children are additional entries beneath it. (The
- *     sidebar renders the parent as a link AND its children, matching the
- *     pre-inversion behaviour.)
- *
- *  4. **AN ORPHAN PARENT** — a catalogue key that is named as a `parentKey`
+ *  2. **AN ORPHAN PARENT** — a catalogue key that is named as a `parentKey`
  *     but has no row of its own does not appear. There is nothing to render
  *     for it: no label, no href, no icon.
+ *
+ * The returned order is the CATALOGUE's order, not a sorted one. Sorting is
+ * a separate concern (`buildNav` sorts by `displayOrder`; the admin UI keeps
+ * the server's order). Callers that want an order apply their own.
  */
-export function buildNav(
+export function groupCatalogueByParent(
   catalogue: readonly MenuCatalogueEntry[],
-): NavNode[] {
+): CatalogueGrouping {
   // Index by key so the parenting pass is O(n) rather than O(n²).
   const byKey = new Map<string, MenuCatalogueEntry>();
   for (const entry of catalogue) {
@@ -180,6 +199,30 @@ export function buildNav(
     }
   }
 
+  return { roots, childrenOf };
+}
+
+/**
+ * Build the sidebar's nav tree from the server's flat catalogue.
+ *
+ * ── The rules ──────────────────────────────────────────────────────────────
+ *
+ *  1. **ORDER** — by `displayOrder`, then by key. The key tiebreak keeps the
+ *     order STABLE across catalogue reads, so the sidebar does not reshuffle
+ *     when two keys share an order.
+ *
+ *  2. **PARENTING** — see `groupCatalogueByParent`, which owns the rule.
+ *
+ *  3. **THE PARENT IS THE LINK** — a parent with children still links to
+ *     its OWN `href`. The children are additional entries beneath it. (The
+ *     sidebar renders the parent as a link AND its children, matching the
+ *     pre-inversion behaviour.)
+ */
+export function buildNav(
+  catalogue: readonly MenuCatalogueEntry[],
+): NavNode[] {
+  const { roots, childrenOf } = groupCatalogueByParent(catalogue);
+
   const toNode = (entry: MenuCatalogueEntry): NavNode => ({
     key: entry.key,
     labelEn: entry.labelEn,
@@ -194,16 +237,17 @@ export function buildNav(
   const byOrder = (a: MenuCatalogueEntry, b: MenuCatalogueEntry) =>
     a.displayOrder - b.displayOrder || a.key.localeCompare(b.key);
 
-  roots.sort(byOrder);
+  // The grouping returns readonly arrays; sort copies of them so the
+  // caller's catalogue is never mutated.
+  const sortedRoots = [...roots].sort(byOrder);
 
-  return roots.map((entry) => {
+  return sortedRoots.map((entry) => {
     const node = toNode(entry);
     const children = childrenOf.get(entry.key);
     if (!children || children.length === 0) return node;
-    children.sort(byOrder);
     return {
       ...node,
-      children: children.map(toNode),
+      children: [...children].sort(byOrder).map(toNode),
     };
   });
 }

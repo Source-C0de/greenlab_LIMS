@@ -62,6 +62,22 @@ import {
   type MenuGroup,
 } from "@/infrastructure/mock/data/menuPermissions";
 import { useMenuCatalogue } from "@/presentation/hooks/useMenuCatalogue";
+import { groupCatalogueByParent } from "@/presentation/lib/navCatalogue";
+import type { MenuCatalogueEntry } from "@/infrastructure/api/clients/menuCatalogueApi";
+
+/**
+ * One node of the "Assign Menus" tree.
+ *
+ * A node is a catalogue entry plus its children. The nesting is what makes
+ * the independence legible: "Samples List" and "Sample Receiving" are shown
+ * UNDER "Samples", so an admin can see that ticking one does not have to
+ * mean ticking the other.
+ */
+interface MenuKeyNode {
+  key: string;
+  entry: MenuCatalogueEntry;
+  children: MenuKeyNode[];
+}
 
 interface EditForm {
   labelEn: string;
@@ -304,15 +320,6 @@ export default function RolesAdmin() {
   // ---------------------------------------------------------------------
   const { entries: catalogueEntries } = useMenuCatalogue(family);
 
-  // A key→entry lookup for the modal's labels. A key the catalogue does
-  // not carry falls back to the raw key — it still renders, because the
-  // server's answer is authoritative and a stale local registry must not
-  // hide a menu the server published.
-  const catalogueByKey = useMemo(
-    () => new Map(catalogueEntries.map((e) => [e.key, e])),
-    [catalogueEntries],
-  );
-
   // The catalogue is a flat list; the modal groups it by `group`.
   const groupOrder = useMemo(() => {
     const seen: string[] = [];
@@ -322,16 +329,51 @@ export default function RolesAdmin() {
     return seen;
   }, [catalogueEntries]);
 
-  const menuKeyGroups = groupOrder.map((group) => ({
-    group,
-    labelEn: MENU_GROUP_LABELS[group as MenuGroup]?.en ?? group,
-    labelAr: MENU_GROUP_LABELS[group as MenuGroup]?.ar ?? group,
-    keys: catalogueEntries
-      .filter((entry) => entry.group === group)
-      .map((entry) => entry.key),
-  })).filter((g) => g.keys.length > 0);
+  // ── The parent/child structure ────────────────────────────────────────
+  //
+  // The modal shows the catalogue as a NESTED tree, because the nesting is
+  // the whole point: an admin grants "Samples List" and "Sample Receiving"
+  // independently, and they are children of "Samples". A flat list hid that
+  // relationship — the three looked like unrelated checkboxes, so the
+  // independence was invisible.
+  //
+  // `groupCatalogueByParent` owns the rule, so the modal and the sidebar
+  // agree on the structure (including the promotion of a child whose parent
+  // is absent from the catalogue).
+  const menuKeyGroups = useMemo(() => {
+    const { roots, childrenOf } = groupCatalogueByParent(catalogueEntries);
 
-  const menuKeys: string[] = menuKeyGroups.flatMap((g) => g.keys);
+    // Index the roots by group so a group keeps its own top-level entries.
+    const rootsByGroup = new Map<string, MenuCatalogueEntry[]>();
+    for (const root of roots) {
+      const bucket = rootsByGroup.get(root.group);
+      if (bucket) bucket.push(root);
+      else rootsByGroup.set(root.group, [root]);
+    }
+
+    const toNode = (entry: MenuCatalogueEntry): MenuKeyNode => ({
+      key: entry.key,
+      entry,
+      children: (childrenOf.get(entry.key) ?? []).map(toNode),
+    });
+
+    return groupOrder
+      .map((group) => ({
+        group,
+        labelEn: MENU_GROUP_LABELS[group as MenuGroup]?.en ?? group,
+        labelAr: MENU_GROUP_LABELS[group as MenuGroup]?.ar ?? group,
+        nodes: (rootsByGroup.get(group) ?? []).map(toNode),
+      }))
+      .filter((g) => g.nodes.length > 0);
+  }, [catalogueEntries, groupOrder]);
+
+  const menuKeys: string[] = useMemo(
+    () =>
+      menuKeyGroups.flatMap((g) =>
+        g.nodes.flatMap((n) => [n.key, ...n.children.map((c) => c.key)]),
+      ),
+    [menuKeyGroups],
+  );
 
   // ---------------------------------------------------------------------
   // "Assign Menus" modal — per-role menu assignment.
@@ -678,14 +720,93 @@ export default function RolesAdmin() {
     hasEditedDraft.current = false;
   }
 
+  /**
+   * Toggle one key in the draft.
+   *
+   * ── The rules ──────────────────────────────────────────────────────────
+   *
+   *  1. Ticking a PARENT ticks its children too. That is a BULK action the
+   *     admin explicitly performed on that parent — "give me all of
+   *     Samples" — and the resulting flat set is exactly what the admin
+   *     sees ticked, so the saved data never contradicts the screen.
+   *
+   *  2. Unticking a PARENT unticks its children too, for the same reason:
+   *     the parent is the bulk control, and leaving the children on would
+   *     show a group that looks half-on after the admin switched it off.
+   *
+   *  3. Ticking a CHILD does NOT tick the parent. The parent then shows as
+   *     INDETERMINATE: "Samples" is partly granted.
+   *
+   *     This is the case the whole feature exists for — granting "Sample
+   *     Receiving" without granting the Samples List page. Auto-ticking the
+   *     parent would silently grant the very thing the admin is trying to
+   *     withhold, and the saved matrix would contain a key the admin never
+   *     chose.
+   *
+   *  4. Unticking a CHILD unticks only that child. The parent keeps its
+   *     own state, so a sub-item can be withdrawn while the rest of the
+   *     group stays.
+   */
   function toggleDraft(key: string) {
     hasEditedDraft.current = true;
     setDraftKeys((prev) => {
       const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
+      const children = childKeysOf(key);
+      if (next.has(key)) {
+        next.delete(key);
+        // The parent is the bulk control: switching it off switches the
+        // children off with it.
+        for (const child of children) next.delete(child);
+        return next;
+      }
+      next.add(key);
+      for (const child of children) next.add(child);
       return next;
     });
+  }
+
+  /**
+   * The catalogue children of a key — the keys a bulk parent-tick brings
+   * along. Direct children only; the catalogue is two levels deep.
+   */
+  function childKeysOf(key: string): string[] {
+    for (const group of menuKeyGroups) {
+      for (const node of group.nodes) {
+        if (node.key === key) return node.children.map((c) => c.key);
+      }
+    }
+    return [];
+  }
+
+  /**
+   * The parent's checkbox state: checked, unchecked, or INDETERMINATE.
+   *
+   * The state describes the GROUP, not just the parent key:
+   *
+   *  - **checked** — the parent AND every child are granted.
+   *  - **unchecked** — the parent and no child is granted.
+   *  - **indeterminate** — anything in between: some children are granted
+   *    without the parent, or the parent is granted without all of them.
+   *
+   * Indeterminate is the state that says "the sub-items are independent of
+   * the parent" — the exact case this screen exists for.
+   *
+   * A parent with no children is simply checked or unchecked; there is no
+   * partial state to report.
+   */
+  function parentCheckState(node: MenuKeyNode): boolean | "indeterminate" {
+    const self = draftKeys.has(node.key);
+    if (node.children.length === 0) return self;
+
+    const granted = node.children.filter((c) => draftKeys.has(c.key)).length;
+    const allChildren = granted === node.children.length;
+    const noChildren = granted === 0;
+
+    if (self && allChildren) return true;
+    if (!self && noChildren) return false;
+
+    // The parent and its children do not agree — the group is partly on.
+    return "indeterminate";
   }
 
   function saveMenus() {
@@ -1013,6 +1134,18 @@ export default function RolesAdmin() {
                 "اختر أقسام القائمة التي يمكن لهذا الدور رؤيتها. تُطبَّق التغييرات عند الحفظ.",
               )}
             </DialogDescription>
+            {/*
+              The nesting rule is not self-evident, and getting it wrong is
+              how an admin grants more than they meant to. Say it outright:
+              a parent groups its sub-items, and a sub-item can be granted
+              on its own.
+            */}
+            <p className="text-xs text-muted-foreground">
+              {t(
+                "A parent menu groups its sub-items. You can grant a sub-item on its own.",
+                "القائمة الأصلية تجمع عناصرها الفرعية. يمكنك منح عنصر فرعي بشكل مستقل.",
+              )}
+            </p>
           </DialogHeader>
 
           {/* API-mode loading + error states. In mock mode the local
@@ -1037,37 +1170,56 @@ export default function RolesAdmin() {
                 <p className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground bg-muted/40">
                   {isRtl ? g.labelAr : g.labelEn}
                 </p>
-                {g.keys.map((key) => {
-                  // The label comes from the CATALOGUE, not from a local
-                  // constant — the server publishes the labels, so a menu
-                  // item it added renders with its own bilingual labels.
-                  const entry = catalogueByKey.get(key);
-                  return (
+                {g.nodes.map((node) => (
+                  <div key={node.key}>
                     <label
-                      key={key}
                       className="flex items-center gap-3 py-2.5 px-3 cursor-pointer hover:bg-muted/40"
-                      data-testid={`assign-menus-row-${key}`}
+                      data-testid={`assign-menus-row-${node.key}`}
                     >
                       <Checkbox
-                        checked={draftKeys.has(key)}
-                        onCheckedChange={() => toggleDraft(key)}
+                        checked={parentCheckState(node)}
+                        onCheckedChange={() => toggleDraft(node.key)}
                       />
                       <span className="flex-1 text-sm">
-                        {entry
-                          ? isRtl
-                            ? entry.labelAr
-                            : entry.labelEn
-                          : key}
+                        {isRtl ? node.entry.labelAr : node.entry.labelEn}
                       </span>
                       <span
                         className="text-xs text-muted-foreground font-mono"
                         dir="ltr"
                       >
-                        {key}
+                        {node.key}
                       </span>
                     </label>
-                  );
-                })}
+
+                    {/*
+                      The CHILDREN are indented under their parent, so the
+                      relationship is visible: "Samples List" and "Sample
+                      Receiving" belong to "Samples", and each one is ticked
+                      on its own.
+                    */}
+                    {node.children.map((child) => (
+                      <label
+                        key={child.key}
+                        className="flex items-center gap-3 py-2.5 ps-8 pe-3 cursor-pointer hover:bg-muted/40"
+                        data-testid={`assign-menus-row-${child.key}`}
+                      >
+                        <Checkbox
+                          checked={draftKeys.has(child.key)}
+                          onCheckedChange={() => toggleDraft(child.key)}
+                        />
+                        <span className="flex-1 text-sm">
+                          {isRtl ? child.entry.labelAr : child.entry.labelEn}
+                        </span>
+                        <span
+                          className="text-xs text-muted-foreground font-mono"
+                          dir="ltr"
+                        >
+                          {child.key}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                ))}
               </div>
             ))}
           </div>
