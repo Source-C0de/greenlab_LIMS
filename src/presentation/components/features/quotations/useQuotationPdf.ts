@@ -13,6 +13,7 @@
 import { useCallback, useState } from "react";
 import { toast } from "sonner";
 import { buildAndDownloadPdf } from "@/shared/lib/pdf-report";
+import { maskedQuotationNumber } from "@/domain/quotation/model";
 import { quotationPageSections } from "@/presentation/components/features/quotations/QuotationPreview";
 
 /** The bits of a quotation that identify the document in the PDF. */
@@ -24,9 +25,18 @@ interface QuotationPdfIdentity {
 export function useQuotationPdf(quotation: QuotationPdfIdentity) {
   const [downloading, setDownloading] = useState(false);
 
-  // The PDF filename and metadata carry the organised number, never the
-  // internal draft uid.
-  const reportId = quotation.id ?? quotation.draftNumber ?? "draft";
+  /*
+    The PDF's title, keywords and filename must carry a REFERENCE TOKEN, not
+    the real number — a viewer's title bar and the Downloads folder are
+    disclosure surfaces too. The raw number is never written into the
+    artifact, and never the internal draft uid.
+
+    The token is drawn fresh per render, so the filename changes between
+    downloads. That is the intended trade: the artifact is the client-facing
+    document, and the record is addressed by the real number in the staff
+    chrome.
+  */
+  const reportId = maskedQuotationNumber(quotation) || "draft";
 
   const downloadPdf = useCallback(
     async (root: HTMLElement | null) => {
