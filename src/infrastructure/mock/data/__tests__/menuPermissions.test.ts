@@ -8,12 +8,18 @@
  * `user_menu_overrides.menu_key`. A key longer than that would overflow the
  * column at runtime — on Postgres, not in the test suite.
  *
- * The registry is also the SPA's *authoring* source: the backend's
- * `app/domains/roles/menu_catalogue.py` is generated from it by
- * `backend/scripts/sync_menu_catalogue.py`, and
+ * ── The direction of the sync ─────────────────────────────────────────────
+ *
+ * The registry is the MOCK-MODE MIRROR, not the authoring source. ADR 0012
+ * (decision D7) inverted the direction: the backend's
+ * `app/domains/roles/menu_catalogue.py` is the authoring source, and
+ * `backend/scripts/sync_menu_catalogue.py` generates THIS file from it.
  * `backend/tests/test_menu_catalogue_sync.py` asserts the two agree.
- * These tests pin the properties the backend relies on, on the SPA's side of
- * the contract.
+ *
+ * So these tests pin the properties the backend relies on, on the SPA's
+ * side of the contract — the widths, the pattern, the bilingual labels.
+ * A key that appears here but not in the backend catalogue is a stale
+ * mirror; the backend-side test is the one that catches the drift.
  */
 
 import { describe, expect, it } from "vitest";
@@ -23,7 +29,6 @@ import {
   MENU_KEY_LIST,
   MENU_REGISTRY,
   isMenuKey,
-  type MenuKey,
 } from "@/infrastructure/mock/data/menuPermissions";
 import { SEED_BY_ROLE } from "@/infrastructure/mock/data/role-menu-permissions";
 
@@ -34,11 +39,12 @@ const MAX_KEY_LENGTH = 32;
 const KEY_PATTERN = /^[a-z][a-z0-9_]*$/;
 
 describe("menu-key registry", () => {
-  it("holds the 32 keys the backend catalogue serves", () => {
-    // The backend's catalogue (`backend/app/domains/roles/menu_catalogue.py`)
-    // is generated from this registry. If the count changes here, the
-    // backend must be re-synced.
-    expect(MENU_KEY_LIST).toHaveLength(32);
+  it("holds the 34 keys the backend catalogue serves", () => {
+    // This registry is GENERATED from the backend's catalogue
+    // (`backend/app/domains/roles/menu_catalogue.py`). If the count
+    // changes here, the backend catalogue changed first and the sync
+    // script has not been run.
+    expect(MENU_KEY_LIST).toHaveLength(34);
   });
 
   it("has unique keys", () => {
@@ -99,7 +105,7 @@ describe("menu-key registry", () => {
   });
 
   it("names no legacy key in the default role seeds", () => {
-    // The 10-key admin catalogue was replaced by these 32 keys. A legacy
+    // The 10-key admin catalogue was replaced by these 34 keys. A legacy
     // key in a seed would silently never match a sidebar item — which is
     // exactly how "the assignment is inert" happened.
     const LEGACY = [
@@ -119,10 +125,22 @@ describe("menu-key registry", () => {
     }
   });
 
-  it("keeps the type union and the registry in step", () => {
-    // A key present in the registry but missing from the `MenuKey` union
-    // would be un-reachable by type-safe code.
-    const unionKeys = Object.keys(MENU_REGISTRY) as MenuKey[];
-    expect(unionKeys.sort()).toEqual([...MENU_KEY_LIST].sort());
+  it("keeps the key list and the registry in step", () => {
+    // `MENU_KEY_LIST` is derived from the registry, so the two can never
+    // disagree — but the derivation is what the sidebar and the admin
+    // UI both read, so the assertion pins it.
+    const registryKeys = Object.keys(MENU_REGISTRY);
+    expect(registryKeys.sort()).toEqual([...MENU_KEY_LIST].sort());
+  });
+
+  it("gives every key an icon name the SPA can resolve", () => {
+    // The SPA's remaining rendering hint about the menu is the icon NAME
+    // → component map. A key with an unknown name still renders (the
+    // resolver falls back to the group default), but it is a sign the
+    // catalogue and the SPA's map have drifted.
+    for (const key of MENU_KEY_LIST) {
+      const entry = MENU_REGISTRY[key];
+      expect(entry.iconName, `${key} has no icon name`).not.toBe("");
+    }
   });
 });

@@ -13,6 +13,7 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  maskedQuotationNumber,
   quotationsForWorkOrder,
   quotationNumber,
   type Quotation,
@@ -139,5 +140,102 @@ describe("quotationNumber", () => {
     expect(quotationNumber({ draftNumber: "QUO-2026-D0001" })).toBe(
       "QUO-2026-D0001",
     );
+  });
+});
+
+/**
+ * `maskedQuotationNumber` — the number as it may be PRINTED.
+ *
+ * The printed quotation is handed to a client, so the serial and the year
+ * are hidden from the sheet and replaced by a RANDOM token. The prefix
+ * stays readable so the reader still knows it is a quotation reference.
+ *
+ * The token is random, so these assertions are about SHAPE — the prefix,
+ * the fixed length, the alphabet — never about an exact value.
+ */
+describe("maskedQuotationNumber", () => {
+  /** `QUO-` plus 8 characters from the unambiguous token alphabet. */
+  const TOKEN_SHAPE = /^QUO-[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/;
+
+  /** A token with NO prefix, for the fail-closed branch. */
+  const BARE_TOKEN_SHAPE = /^[ABCDEFGHJKLMNPQRSTUVWXYZ23456789]{8}$/;
+
+  it("keeps the QUO- prefix and hides the serial and the year", () => {
+    const masked = maskedQuotationNumber({ id: "QUO-2026-0001" });
+
+    expect(masked).toMatch(TOKEN_SHAPE);
+    // The real number must not survive in any part of the value.
+    expect(masked).not.toContain("2026");
+    expect(masked).not.toContain("0001");
+  });
+
+  it("masks a DRAFT number the same way", () => {
+    expect(maskedQuotationNumber({ draftNumber: "QUO-2026-D0007" })).toMatch(
+      TOKEN_SHAPE,
+    );
+  });
+
+  it("prefers the issued number, so a reissued quotation reads as issued", () => {
+    expect(
+      maskedQuotationNumber({
+        id: "QUO-2026-0001",
+        draftNumber: "QUO-2026-D0001",
+      }),
+    ).toMatch(TOKEN_SHAPE);
+  });
+
+  it("is a FIXED width — the token does not leak the serial's length", () => {
+    expect(maskedQuotationNumber({ id: "QUO-1" })).toMatch(TOKEN_SHAPE);
+    expect(maskedQuotationNumber({ id: "QUO-2026-00000001" })).toMatch(
+      TOKEN_SHAPE,
+    );
+  });
+
+  it("prints the issued and the draft form with the SAME shape", () => {
+    // The two forms are different lengths, so a token sized to the input
+    // would render them differently — and reveal which one it is.
+    const issued = maskedQuotationNumber({ id: "QUO-2026-0001" });
+    const draft = maskedQuotationNumber({ draftNumber: "QUO-2026-D0007" });
+
+    expect(issued).toMatch(TOKEN_SHAPE);
+    expect(draft).toMatch(TOKEN_SHAPE);
+    expect(issued.length).toBe(draft.length);
+  });
+
+  it("emits a DIFFERENT token on every call — it is not derived from the number", () => {
+    const tokens = new Set(
+      Array.from({ length: 25 }, () =>
+        maskedQuotationNumber({ id: "QUO-2026-0001" }),
+      ),
+    );
+
+    // A derived token (a hash of the serial, a checksum) would be stable;
+    // a random one is not. One collision in 25 draws is possible but
+    // vanishingly unlikely, so the set is expected to hold every draw.
+    expect(tokens.size).toBe(25);
+  });
+
+  it("masks a value whose prefix is not QUO- in full", () => {
+    // Fail closed: an unrecognised shape is tokenised entirely, so no head
+    // of the value is ever printed.
+    expect(maskedQuotationNumber({ id: "SECRET-123" })).toMatch(
+      BARE_TOKEN_SHAPE,
+    );
+    expect(maskedQuotationNumber({ id: "SECRET" })).toMatch(BARE_TOKEN_SHAPE);
+  });
+
+  it("returns an empty string when there is no number at all", () => {
+    expect(maskedQuotationNumber({})).toBe("");
+  });
+
+  it("never leaks the internal uid", () => {
+    // The uid is not even part of the parameter type, so it cannot reach
+    // the output.
+    expect(
+      maskedQuotationNumber({
+        id: undefined,
+        draftNumber: undefined,
+      }),
+    ).toBe("");
   });
 });

@@ -196,9 +196,18 @@ describe("Sidebar menu filtering", () => {
   it("GRANTS a menu the role did not have by default", async () => {
     // This is the case the hard-coded `roles[]` filter made impossible:
     // `quotations` belongs to admin/lab_manager, not to an analyst.
-    setRole("analyst");
-    setMatrix({ analyst: ["dashboard", "samples", "quotations", "settings"] });
-    (container as { auth: AuthSession }).auth = sessionFor("analyst");
+    //
+    // The role is `lab_manager` because the sidebar applies TWO filters:
+    // the MENU matrix ("may this role see it?") and the PERMISSION set
+    // ("may this role use what it links to?"). `quotations` requires
+    // `quotations.write`, which the `analyst` does NOT hold — so granting
+    // the menu to an analyst would (correctly) stay hidden and the test
+    // would be asserting the wrong thing. `lab_manager` holds it.
+    setRole("lab_manager");
+    setMatrix({
+      lab_manager: ["dashboard", "samples", "quotations", "settings"],
+    });
+    (container as { auth: AuthSession }).auth = sessionFor("lab_manager");
 
     await renderSidebar(null);
 
@@ -283,9 +292,13 @@ describe("Sidebar menu filtering", () => {
   it("applies a per-user GRANT on top of a role-level deny", async () => {
     // The Grant button used to be a no-op: the override fell through to
     // the role check, which had already denied the key.
-    setRole("analyst");
-    setMatrix({ analyst: ["dashboard", "settings"] });
-    (container as { auth: AuthSession }).auth = sessionFor("analyst");
+    //
+    // `lab_manager` because `quotations` requires the `quotations.write`
+    // permission — the `analyst` does not hold it, so a grant to an
+    // analyst would (correctly) remain hidden.
+    setRole("lab_manager");
+    setMatrix({ lab_manager: ["dashboard", "settings"] });
+    (container as { auth: AuthSession }).auth = sessionFor("lab_manager");
     window.localStorage.setItem(
       USER_OVERRIDES_KEY,
       JSON.stringify({ "U-1": { quotations: "grant" } }),

@@ -40,6 +40,24 @@ const LEGACY_ROLE_MENU_MATRIX_STORAGE_KEY = "glims_role_menu_matrix_v1";
 export const USER_MENU_OVERRIDES_STORAGE_KEY = "glims_user_menu_overrides_v1";
 
 /**
+ * The role × PERMISSION matrix mirror.
+ *
+ * The capability counterpart of `ROLE_MENU_MATRIX_STORAGE_KEY`, and a
+ * SEPARATE key on purpose: the two matrices are independent resources with
+ * independent endpoints, so one must not clobber the other.
+ */
+export const ROLE_PERMISSION_MATRIX_STORAGE_KEY =
+  "glims_role_permission_matrix_v1";
+
+/**
+ * The role ARCHIVE/ENABLE flag mirror.
+ *
+ * Distinct from the two matrices above: it records whether a role is
+ * enabled at all, not which menus it sees or which capabilities it holds.
+ */
+export const ROLE_PERMISSIONS_STORAGE_KEY = "glims_role_permissions_v1";
+
+/**
  * Every menu-permission key, for a blanket logout cleanup.
  *
  * `LEGACY_ROLE_MENU_MATRIX_STORAGE_KEY` is included on purpose: a browser
@@ -51,4 +69,6 @@ export const ALL_MENU_STORAGE_KEYS: readonly string[] = [
   ROLE_MENU_MATRIX_STORAGE_KEY,
   LEGACY_ROLE_MENU_MATRIX_STORAGE_KEY,
   USER_MENU_OVERRIDES_STORAGE_KEY,
+  ROLE_PERMISSION_MATRIX_STORAGE_KEY,
+  ROLE_PERMISSIONS_STORAGE_KEY,
 ];

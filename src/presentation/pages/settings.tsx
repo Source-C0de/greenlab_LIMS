@@ -15,6 +15,7 @@ import {
 } from "@/infrastructure/api/tanstack-queries";
 import { useAuth } from "@/presentation/providers/AuthContext";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { usePermissions } from "@/presentation/hooks/usePermissions";
 import { useRoleLabelRecord } from "@/presentation/hooks/useRoleLabels";
 import { SignatureUploader } from "@/presentation/components/features/profile/SignatureUploader";
 import { formatDateTime } from "@/shared/lib/date-format";
@@ -218,19 +219,31 @@ function PersonalInformation() {
 
   const roleRecord = useRoleLabelRecord(serverUser?.role ?? "");
 
+  // The server-resolved permission set. Read UNCONDITIONALLY — hooks cannot
+  // be conditional, and the early returns below (`!serverUser`) would
+  // otherwise leave the hook order dependent on the render path.
+  const permissions = usePermissions();
+
   const { language } = useAppContext();
   const isRtl = language === "ar";
   const labels = profileLabelsByLanguage[isRtl ? "ar" : "en"];
 
-  // The gate reads the RAW role slug, not the normalised `role`.
-  // `normaliseRole` maps `reviewer` → `analyst` and any UNKNOWN slug →
-  // `admin` (`authUserNormaliser.ts:82-96`), so a tenant-defined custom
-  // role would normalise to `admin` and the signature block would be
-  // hidden from a user the backend allows.
+  // The signature block is gated on the `signature.hold` PERMISSION, not on
+  // a role slug.
   //
-  // The backend gate is the same rule: 403 unless the raw slug is not
-  // literally `admin`.
-  const canUseSignature = (serverUser?.rawRole ?? "") !== "admin";
+  // The old gate read the RAW role slug and compared it to the literal
+  // `"admin"` — because the backend's rule was a DENY-list ("every role
+  // EXCEPT `admin` may hold a signature"). ADR 0011 transposed that
+  // deny-list into a grant: `signature.hold` is a permission every role
+  // holds EXCEPT `admin`, and the backend's `_assert_may_have_signature`
+  // now checks that permission.
+  //
+  // Reading the permission set instead of the slug also fixes the old
+  // custom-role bug: `normaliseRole` used to map an UNKNOWN slug to
+  // `admin`, which would have hidden the block from a user the backend
+  // allows. (The normaliser no longer does that — it passes unknown slugs
+  // through verbatim — but the permission check is the right gate anyway.)
+  const canUseSignature = permissions.has("signature.hold");
 
   // `useMemo` would buy nothing here — three string comparisons are cheaper
   // than the hook's own dependency bookkeeping.

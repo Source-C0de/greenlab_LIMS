@@ -11,11 +11,10 @@
 
 import { useCallback, useState } from "react";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { usePermissions } from "@/presentation/hooks/usePermissions";
 import { container } from "@/infrastructure/di/container";
 import type { WorkOrderRowDraft } from "@/domain/workOrder/model";
 import type { TestMaster } from "@/infrastructure/mock/data/specifications";
-
-const ALLOWED_ROLES = new Set(["receptionist", "lab_manager", "admin"]);
 
 /** Convert one TestMaster into one work-order test-row draft. */
 export function testMasterToRow(m: TestMaster): WorkOrderRowDraft {
@@ -41,9 +40,21 @@ interface AddFromCatalogResult {
 }
 
 export function useAddTestsFromCatalog() {
-  const { currentRole, language } = useAppContext();
+  const { language } = useAppContext();
   const isRtl = language === "ar";
   const [error, setError] = useState<string | null>(null);
+
+  // The gate is now SERVER-RESOLVED: `client_requests.write` is read from the
+  // signed-in user's permission set, so a tenant-defined role granted the
+  // permission may append catalogue tests, and a built-in role that was NOT
+  // granted it may not.
+  const permissions = usePermissions();
+
+  // `usePermissions` returns a fresh object on every render, so depending on
+  // it directly would rebuild the callback on every render and defeat the
+  // memoization the old `currentRole` dependency provided. This token is a
+  // stable STRING that changes only when the resolved permission set does.
+  const permissionToken = [...permissions.permissions].sort().join("|");
 
   const addFromCatalog = useCallback(
     async (
@@ -58,7 +69,7 @@ export function useAddTestsFromCatalog() {
         addedIds: [],
         skippedNames: [],
       };
-      if (!ALLOWED_ROLES.has(currentRole)) {
+      if (!permissions.has("client_requests.write")) {
         setError(isRtl ? "غير مصرح" : "Not authorized");
         return failure;
       }
@@ -102,7 +113,7 @@ export function useAddTestsFromCatalog() {
         skippedNames,
       };
     },
-    [currentRole, isRtl],
+    [permissionToken, isRtl],
   );
 
   return { addFromCatalog, error };

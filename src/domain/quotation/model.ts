@@ -12,6 +12,9 @@
  * re-exported by `rules.ts` and by
  * `infrastructure/domain-support/quotation-utils.ts`.
  *
+ * `maskedQuotationNumber()` below is the PRINTED form of the identifier —
+ * a random token, not the real number.
+ *
  * THE THREE IDENTIFIERS. A quotation carries three, and conflating them is
  * a real defect surface:
  *
@@ -24,6 +27,8 @@
  * meaningless to a reader. `quotationNumber()` below is that rule, written
  * down once.
  */
+
+import { randomToken } from "@/shared/lib/random-token";
 
 export type QuotationStatus =
   | "draft"
@@ -240,6 +245,75 @@ export function quotationNumber(quotation: {
   draftNumber?: string;
 }): string {
   return quotation.id ?? quotation.draftNumber ?? "";
+}
+
+/**
+ * The quotation family's number prefix.
+ *
+ * Anything that is NOT this prefix is tokenised in FULL — see
+ * `maskedQuotationNumber`.
+ */
+const QUOTATION_NUMBER_PREFIX = "QUO-";
+
+/**
+ * The length of the random token that stands in for the hidden serial.
+ *
+ * FIXED, and deliberately not derived from the number. A token sized to the
+ * input leaks how long the serial is, and — because the issued form
+ * (`2026-0001`, 9 characters) and the draft form (`2026-D0007`, 10) are
+ * different lengths — it would make the two forms print differently. A
+ * fixed length prints every quotation identically, so the sheet does not
+ * even reveal whether it is a draft.
+ */
+const MASK_LENGTH = 8;
+
+/**
+ * The quotation number as it may be PRINTED: the `QUO-` prefix and a
+ * RANDOM token. The serial and the year are hidden, and what is printed
+ * matches nothing the reader can look up.
+ *
+ * WHY THIS EXISTS: the printed quotation is handed to a client and may sit
+ * on a desk, be photographed, or be forwarded. The full number is still
+ * shown on the list page and in the staff-facing chrome, where the BDM
+ * needs it to find a record — but a sheet in someone else's hands does not
+ * need to carry it.
+ *
+ * WHY A RANDOM TOKEN AND NOT A MASK OF THE REAL NUMBER: a mask (`••••••••`)
+ * says only "there is a number here"; a token reads as a reference the
+ * reader could quote back, while carrying no information about the serial
+ * or the year. A token derived from the number by any invertible or
+ * guessable transform (a hash of the serial, a checksum) would still be
+ * attacked by brute force over a small, sequential serial space — so the
+ * token is drawn from `crypto.getRandomValues` instead, and is NOT
+ * reproducible from the quotation.
+ *
+ * CONSEQUENCE, STATED PLAINLY: the printed token changes on every render.
+ * Two printouts of the SAME quotation carry DIFFERENT tokens, and neither
+ * can be matched back to the record. That is the intended trade — the sheet
+ * is a client-facing artifact, and the record is addressed by the real
+ * number on the list page and in the staff chrome.
+ *
+ * WHY THE PREFIX IS RECOGNISED, NOT MERELY SPLIT: splitting at the first
+ * `-` would print `SECRET-XXXXXXXX` for an unrecognised value, leaking a
+ * six-character head. Recognising `QUO-` explicitly means anything else
+ * is tokenised in full — the fail-closed branch.
+ *
+ * WHY THE LENGTH IS FIXED: see `MASK_LENGTH`.
+ *
+ * WHY IT TAKES THE QUOTATION AND NOT A STRING: so the `id ?? draftNumber`
+ * rule cannot be bypassed by a caller reaching for the fields directly,
+ * and so `draftId` is not even part of the signature.
+ */
+export function maskedQuotationNumber(quotation: {
+  id?: string;
+  draftNumber?: string;
+}): string {
+  const raw = quotation.id ?? quotation.draftNumber ?? "";
+  if (!raw) return "";
+  const prefix = raw.startsWith(QUOTATION_NUMBER_PREFIX)
+    ? QUOTATION_NUMBER_PREFIX
+    : "";
+  return prefix + randomToken(MASK_LENGTH);
 }
 
 /**

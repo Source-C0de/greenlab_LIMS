@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import {
   Card,
@@ -33,10 +33,12 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/shared/ui/select";
-import { Pencil, Archive, Plus, Trash2, ListChecks } from "lucide-react";
+import { Pencil, Archive, Plus, Trash2, ListChecks, ShieldPlus } from "lucide-react";
 import { toast } from "sonner";
 import { useRoleMenuMatrix } from "@/presentation/hooks/useRoleMenuMatrix";
+import { useRolePermissionMatrix } from "@/presentation/hooks/useRolePermissionMatrix";
 import { useRoleAdmin, SLUG_PATTERN, type CreateRoleError } from "@/presentation/hooks/useRoleAdmin";
+import { RolePermissionsDialog } from "@/presentation/components/features/admin/RolePermissionsDialog";
 import {
   useRoleRegistry,
   ICON_PICKER,
@@ -56,11 +58,26 @@ import {
 import { describeApiError } from "@/infrastructure/api/errors";
 import type { Role as ApiRole, RoleIconName } from "@/infrastructure/api/clients/rolesApi";
 import {
-  MENU_REGISTRY,
   MENU_GROUP_LABELS,
-  MENU_GROUP_ORDER,
-  type MenuKey,
+  type MenuGroup,
 } from "@/infrastructure/mock/data/menuPermissions";
+import { useMenuCatalogue } from "@/presentation/hooks/useMenuCatalogue";
+import { groupCatalogueByParent } from "@/presentation/lib/navCatalogue";
+import type { MenuCatalogueEntry } from "@/infrastructure/api/clients/menuCatalogueApi";
+
+/**
+ * One node of the "Assign Menus" tree.
+ *
+ * A node is a catalogue entry plus its children. The nesting is what makes
+ * the independence legible: "Samples List" and "Sample Receiving" are shown
+ * UNDER "Samples", so an admin can see that ticking one does not have to
+ * mean ticking the other.
+ */
+interface MenuKeyNode {
+  key: string;
+  entry: MenuCatalogueEntry;
+  children: MenuKeyNode[];
+}
 
 interface EditForm {
   labelEn: string;
@@ -68,6 +85,23 @@ interface EditForm {
   descriptionEn: string;
   descriptionAr: string;
   iconName: string;
+  /**
+   * The two role FLAGS (ADR 0011 D3/D4).
+   *
+   * They are role PROPERTIES, not grantable capabilities — the row-scoping
+   * branch and the last-admin guard both read them off the role itself. So
+   * they are edited here, next to the labels, and NOT in the Permissions
+   * modal.
+   */
+  isTenantAdmin: boolean;
+  isPortalUser: boolean;
+  /**
+   * Where a user holding this role lands after login.
+   *
+   * Empty means "use the SPA's default for the role" (see
+   * `presentation/lib/roleRedirects.ts`).
+   */
+  landingRoute: string;
 }
 
 const EMPTY_EDIT: EditForm = {
@@ -76,7 +110,20 @@ const EMPTY_EDIT: EditForm = {
   descriptionEn: "",
   descriptionAr: "",
   iconName: "ShieldCheck",
+  isTenantAdmin: false,
+  isPortalUser: false,
+  landingRoute: "",
 };
+
+/**
+ * The empty server role list.
+ *
+ * Module-level, so it has a STABLE identity: `rolesQuery.data ?? []`
+ * would allocate a fresh array on every render, which would change the
+ * identity of the `roleList` memo's dependency and defeat the memo
+ * entirely.
+ */
+const EMPTY_ROLES: ApiRole[] = [];
 
 const EMPTY_ADD: EditForm & { slug: string } = {
   slug: "",
@@ -85,7 +132,34 @@ const EMPTY_ADD: EditForm & { slug: string } = {
   descriptionEn: "",
   descriptionAr: "",
   iconName: "ShieldCheck",
+  isTenantAdmin: false,
+  isPortalUser: false,
+  landingRoute: "",
 };
+
+/**
+ * The landing routes an admin may pick for a role.
+ *
+ * The list is the set of routes the SPA actually serves. It is a
+ * convenience, not an authorisation list — a route the SPA does not know
+ * can still be typed in, because the value is free text.
+ */
+const LANDING_ROUTE_OPTIONS: readonly { value: string; labelEn: string; labelAr: string }[] = [
+  { value: "/dashboard", labelEn: "Dashboard", labelAr: "لوحة القيادة" },
+  { value: "/samples", labelEn: "Samples", labelAr: "العينات" },
+  { value: "/samples/receiving", labelEn: "Sample Receiving", labelAr: "استقبال العينات" },
+  { value: "/clients", labelEn: "Clients", labelAr: "العملاء" },
+  { value: "/reports", labelEn: "Reports", labelAr: "التقارير" },
+  { value: "/inventory", labelEn: "Inventory", labelAr: "المخزون" },
+  { value: "/analytics", labelEn: "Analytics", labelAr: "التحليلات" },
+  { value: "/accounting/dashboard", labelEn: "Accounting", labelAr: "المحاسبة" },
+  { value: "/invoices", labelEn: "Invoices", labelAr: "الفواتير" },
+  { value: "/quotations", labelEn: "Quotations", labelAr: "عروض الأسعار" },
+  { value: "/client-portal", labelEn: "Client Portal", labelAr: "بوابة العميل" },
+  { value: "/specifications", labelEn: "Specifications", labelAr: "المواصفات" },
+  { value: "/approvals", labelEn: "Approvals", labelAr: "الاعتمادات" },
+  { value: "/settings", labelEn: "Settings", labelAr: "الإعدادات" },
+];
 
 const ERROR_MESSAGES_EN: Record<CreateRoleError, string> = {
   "slug-required": "Slug is required",
@@ -122,6 +196,7 @@ export default function RolesAdmin() {
   // Data layer.
   // ---------------------------------------------------------------------
   const localMatrix = useRoleMenuMatrix();
+  const localPermissionMatrix = useRolePermissionMatrix();
   const localRoleAdmin = useRoleAdmin();
   const localRegistry = useRoleRegistry();
   // ── The token family for this page ──────────────────────────────────────
@@ -155,10 +230,29 @@ export default function RolesAdmin() {
   const deleteMut = useDeleteRole(family);
   const putMatrixMut = usePutRoleMenuPermissions(family);
 
-  // The list of roles to render. In API mode the server is the source of
-  // truth. In mock mode, the registry's seed + custom list.
-  const apiRoles: ApiRole[] = rolesQuery.data ?? [];
-  const mockRoleList = localRoleAdmin.list();
+  /*
+    The list of roles to render. In API mode the server is the source of
+    truth. In mock mode, the registry's seed + custom list.
+
+    `?? EMPTY_ROLES` — a MODULE-level constant, because `?? []` allocates
+    a FRESH array on every render, which would change `apiRoles`' identity
+    on every render and defeat the `roleList` memo below.
+  */
+  const apiRoles: ApiRole[] = rolesQuery.data ?? EMPTY_ROLES;
+
+  /*
+    The write counters of the three local stores — the invalidation signal
+    for the `roleList` memo. See `useLocalStore`'s `getVersion`.
+  */
+  const registryVersion = localRegistry.getVersion();
+  const matrixVersion = localMatrix.getVersion();
+  const permissionMatrixVersion = localPermissionMatrix.getVersion();
+
+  const mockRoleList = useMemo(
+    () => localRoleAdmin.list(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [localRoleAdmin, registryVersion, matrixVersion, permissionMatrixVersion],
+  );
 
   // Snapshot of the role being edited (for the If-Match header).
   const [editingUpdatedAt, setEditingUpdatedAt] = useState<string | null>(null);
@@ -175,33 +269,67 @@ export default function RolesAdmin() {
     iconName: string;
     isActive: boolean;
     isCustom: boolean;
+    /** Does this role administer the laboratory? (ADR 0011 D4.) */
+    isTenantAdmin: boolean;
+    /** Is this role an EXTERNAL portal user, scoped to its own client? (D3.) */
+    isPortalUser: boolean;
+    /** Where a user holding this role lands after login. */
+    landingRoute: string | null;
     updatedAt: string;
   }
 
-  const roleList: RoleVM[] = api
-    ? apiRoles.map((r) => ({
-        slug: r.role,
-        labelEn: r.labelEn,
-        labelAr: r.labelAr,
-        descriptionEn: r.descriptionEn,
-        descriptionAr: r.descriptionAr,
-        iconName: r.iconName,
-        isActive: r.isActive,
-        isCustom: r.isCustom,
-        updatedAt: r.updatedAt,
-      }))
-    : mockRoleList.map((r) => ({
-        slug: r.slug,
-        labelEn: r.labelEn,
-        labelAr: r.labelAr,
-        descriptionEn: r.descriptionEn,
-        descriptionAr: r.descriptionAr,
-        iconName: r.iconName,
-        isActive: !localRoleAdmin.isArchived(r.slug),
-        isCustom: !localRoleAdmin.isFixed(r.slug),
-        // No real updatedAt in mock mode; supply a stable value for parity.
-        updatedAt: "mock",
-      }));
+  /*
+    The resolved view-model — MEMOISED, because the page re-renders on
+    every keystroke in the Add/Edit dialogs and this rebuilds the whole
+    `RoleVM[]` for every role, on every keystroke.
+  */
+  const roleList: RoleVM[] = useMemo(
+    () =>
+      api
+        ? apiRoles.map((r) => ({
+            slug: r.role,
+            labelEn: r.labelEn,
+            labelAr: r.labelAr,
+            descriptionEn: r.descriptionEn,
+            descriptionAr: r.descriptionAr,
+            iconName: r.iconName,
+            isActive: r.isActive,
+            isCustom: r.isCustom,
+            isTenantAdmin: r.isTenantAdmin,
+            isPortalUser: r.isPortalUser,
+            landingRoute: r.landingRoute,
+            updatedAt: r.updatedAt,
+          }))
+        : mockRoleList.map((r) => {
+            const meta = localRegistry.getMeta(r.slug);
+            return {
+              slug: r.slug,
+              labelEn: r.labelEn,
+              labelAr: r.labelAr,
+              descriptionEn: r.descriptionEn,
+              descriptionAr: r.descriptionAr,
+              iconName: r.iconName,
+              isActive: !localRoleAdmin.isArchived(r.slug),
+              isCustom: !localRoleAdmin.isFixed(r.slug),
+              isTenantAdmin: meta?.isTenantAdmin ?? false,
+              isPortalUser: meta?.isPortalUser ?? false,
+              landingRoute: meta?.landingRoute ?? null,
+              // No real updatedAt in mock mode; supply a stable value for parity.
+              updatedAt: "mock",
+            };
+          }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      api,
+      apiRoles,
+      mockRoleList,
+      localRegistry,
+      localRoleAdmin,
+      registryVersion,
+      matrixVersion,
+      permissionMatrixVersion,
+    ],
+  );
 
   function getRole(slug: string): RoleVM | undefined {
     return roleList.find((r) => r.slug === slug);
@@ -223,28 +351,96 @@ export default function RolesAdmin() {
   // ---------------------------------------------------------------------
   // The menu catalogue the "Assign Menus" modal edits.
   //
-  // This is the SPA's own `MENU_REGISTRY` — the 32 `MenuKey` values the
-  // sidebar actually reads. It is ALSO the backend's vocabulary: the
-  // roles contract specifies `GET /admin/menu-keys` as "the 32 MenuKey
-  // values" and caps `PUT .../menu-permissions` at `max_length=32`.
+  // SERVER-OWNED (ADR 0012): in API mode this is the backend's
+  // `GET /admin/menu-keys` — so a menu item added on the server appears
+  // in this modal with NO frontend change and NO rebuild. That is the
+  // whole point of the inversion.
+  //
+  // In mock mode it is the local `MENU_REGISTRY` mirror — the same 32
+  // keys, the same shape.
   //
   // The modal used to render a 10-key ADMIN catalogue instead
   // (`SEED_ADMIN_MENU_KEYS`, since deleted), whose keys only overlapped
   // the sidebar's by 5. Assigning "Accounting" wrote `accounting`, but
   // the sidebar checks `accounting_dashboard` — so most assignments were
   // inert and the user's menu never changed. Both admin screens (this
-  // modal and the per-user override matrix) now use the same 32 keys.
+  // modal and the per-user override matrix) now use the same catalogue.
   // ---------------------------------------------------------------------
-  const menuKeyGroups = MENU_GROUP_ORDER.map((group) => ({
-    group,
-    labelEn: MENU_GROUP_LABELS[group].en,
-    labelAr: MENU_GROUP_LABELS[group].ar,
-    keys: (Object.keys(MENU_REGISTRY) as MenuKey[]).filter(
-      (key) => MENU_REGISTRY[key].group === group,
-    ),
-  })).filter((g) => g.keys.length > 0);
+  const { entries: catalogueEntries } = useMenuCatalogue(family);
 
-  const menuKeys: MenuKey[] = menuKeyGroups.flatMap((g) => g.keys);
+  // The catalogue is a flat list; the modal groups it by `group`.
+  const groupOrder = useMemo(() => {
+    const seen: string[] = [];
+    for (const entry of catalogueEntries) {
+      if (!seen.includes(entry.group)) seen.push(entry.group);
+    }
+    return seen;
+  }, [catalogueEntries]);
+
+  // ── The parent/child structure ────────────────────────────────────────
+  //
+  // The modal shows the catalogue as a NESTED tree, because the nesting is
+  // the whole point: an admin grants "Samples List" and "Sample Receiving"
+  // independently, and they are children of "Samples". A flat list hid that
+  // relationship — the three looked like unrelated checkboxes, so the
+  // independence was invisible.
+  //
+  // `groupCatalogueByParent` owns the rule, so the modal and the sidebar
+  // agree on the structure (including the promotion of a child whose parent
+  // is absent from the catalogue).
+  const menuKeyGroups = useMemo(() => {
+    const { roots, childrenOf } = groupCatalogueByParent(catalogueEntries);
+
+    // Index the roots by group so a group keeps its own top-level entries.
+    const rootsByGroup = new Map<string, MenuCatalogueEntry[]>();
+    for (const root of roots) {
+      const bucket = rootsByGroup.get(root.group);
+      if (bucket) bucket.push(root);
+      else rootsByGroup.set(root.group, [root]);
+    }
+
+    const toNode = (entry: MenuCatalogueEntry): MenuKeyNode => ({
+      key: entry.key,
+      entry,
+      children: (childrenOf.get(entry.key) ?? []).map(toNode),
+    });
+
+    return groupOrder
+      .map((group) => ({
+        group,
+        labelEn: MENU_GROUP_LABELS[group as MenuGroup]?.en ?? group,
+        labelAr: MENU_GROUP_LABELS[group as MenuGroup]?.ar ?? group,
+        nodes: (rootsByGroup.get(group) ?? []).map(toNode),
+      }))
+      .filter((g) => g.nodes.length > 0);
+  }, [catalogueEntries, groupOrder]);
+
+  /**
+   * Catalogue key → its direct children's keys.
+   *
+   * Built once from the grouped tree so the bulk parent-tick does not scan
+   * every group and node on each toggle.
+   */
+  const childKeysByKey = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const group of menuKeyGroups) {
+      for (const node of group.nodes) {
+        map.set(
+          node.key,
+          node.children.map((c) => c.key),
+        );
+      }
+    }
+    return map;
+  }, [menuKeyGroups]);
+
+  const menuKeys: string[] = useMemo(
+    () =>
+      menuKeyGroups.flatMap((g) =>
+        g.nodes.flatMap((n) => [n.key, ...n.children.map((c) => c.key)]),
+      ),
+    [menuKeyGroups],
+  );
 
   // ---------------------------------------------------------------------
   // "Assign Menus" modal — per-role menu assignment.
@@ -253,15 +449,19 @@ export default function RolesAdmin() {
   // `deleteRole` pattern used by the other dialogs on this page.
   // ---------------------------------------------------------------------
   const [assignMenusRole, setAssignMenusRole] = useState<ToggleableRole | null>(null);
+  // The "Assign Permissions" modal — the role × PERMISSION matrix.
+  // A separate state from `assignMenusRole` because the two matrices are
+  // independent resources.
+  const [assignPermissionsRole, setAssignPermissionsRole] = useState<ToggleableRole | null>(null);
   // Draft = the keys the user has ticked but not yet saved.
-  const [draftKeys, setDraftKeys] = useState<Set<MenuKey>>(new Set());
+  const [draftKeys, setDraftKeys] = useState<Set<string>>(new Set());
   // Set once the user touches a checkbox. A late GET must not clobber
   // their edits — this is the guard for that.
   const hasEditedDraft = useRef(false);
   // Snapshot of the keys at open time, used to revert the optimistic
   // local mirror if the PUT fails. Reverting to a *fresh read* would be
   // a no-op, because by then the store already holds the new value.
-  const preSaveKeys = useRef<MenuKey[]>([]);
+  const preSaveKeys = useRef<string[]>([]);
 
   // API mode: the server is authoritative for this role's cells. Passing
   // `null` when the modal is closed keeps the query disabled, so no
@@ -303,6 +503,9 @@ export default function RolesAdmin() {
       descriptionEn: meta.descriptionEn,
       descriptionAr: meta.descriptionAr,
       iconName: meta.iconName,
+      isTenantAdmin: meta.isTenantAdmin,
+      isPortalUser: meta.isPortalUser,
+      landingRoute: meta.landingRoute ?? "",
     });
     setEditingUpdatedAt(meta.updatedAt);
     setEditErrors({});
@@ -342,6 +545,11 @@ export default function RolesAdmin() {
             descriptionEn: editForm.descriptionEn,
             descriptionAr: editForm.descriptionAr,
             iconName: editForm.iconName as RoleIconName,
+            // The flags and the landing route are role METADATA — they ride
+            // on the same PATCH as the labels.
+            isTenantAdmin: editForm.isTenantAdmin,
+            isPortalUser: editForm.isPortalUser,
+            landingRoute: editForm.landingRoute.trim() || null,
           },
           updatedAt: editingUpdatedAt ?? undefined,
         },
@@ -357,7 +565,10 @@ export default function RolesAdmin() {
         },
       );
     } else {
-      localRegistry.updateMeta(editingRole, editForm);
+      localRegistry.updateMeta(editingRole, {
+        ...editForm,
+        landingRoute: editForm.landingRoute.trim() || null,
+      });
       toast.success(t("Role updated", "تم تحديث الدور"));
       closeEdit();
     }
@@ -461,6 +672,12 @@ export default function RolesAdmin() {
           descriptionEn: addForm.descriptionEn,
           descriptionAr: addForm.descriptionAr,
           iconName: addForm.iconName as RoleIconName,
+          // A brand-new role is NOT a tenant admin and NOT a portal user
+          // unless the admin says so on this form. The backend enforces
+          // the "at most one tenant admin" rule with a 409.
+          isTenantAdmin: addForm.isTenantAdmin,
+          isPortalUser: addForm.isPortalUser,
+          landingRoute: addForm.landingRoute.trim() || null,
         },
         {
           onSuccess: (row) => {
@@ -570,14 +787,92 @@ export default function RolesAdmin() {
     hasEditedDraft.current = false;
   }
 
-  function toggleDraft(key: MenuKey) {
+  /**
+   * Toggle one key in the draft.
+   *
+   * ── The rules ──────────────────────────────────────────────────────────
+   *
+   *  1. Ticking a PARENT ticks its children too. That is a BULK action the
+   *     admin explicitly performed on that parent — "give me all of
+   *     Samples" — and the resulting flat set is exactly what the admin
+   *     sees ticked, so the saved data never contradicts the screen.
+   *
+   *  2. Unticking a PARENT unticks its children too, for the same reason:
+   *     the parent is the bulk control, and leaving the children on would
+   *     show a group that looks half-on after the admin switched it off.
+   *
+   *  3. Ticking a CHILD does NOT tick the parent. The parent then shows as
+   *     INDETERMINATE: "Samples" is partly granted.
+   *
+   *     This is the case the whole feature exists for — granting "Sample
+   *     Receiving" without granting the Samples List page. Auto-ticking the
+   *     parent would silently grant the very thing the admin is trying to
+   *     withhold, and the saved matrix would contain a key the admin never
+   *     chose.
+   *
+   *  4. Unticking a CHILD unticks only that child. The parent keeps its
+   *     own state, so a sub-item can be withdrawn while the rest of the
+   *     group stays.
+   */
+  function toggleDraft(key: string) {
     hasEditedDraft.current = true;
     setDraftKeys((prev) => {
       const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
+      const children = childKeysOf(key);
+      if (next.has(key)) {
+        next.delete(key);
+        // The parent is the bulk control: switching it off switches the
+        // children off with it.
+        for (const child of children) next.delete(child);
+        return next;
+      }
+      next.add(key);
+      for (const child of children) next.add(child);
       return next;
     });
+  }
+
+  /**
+   * The catalogue children of a key — the keys a bulk parent-tick brings
+   * along. Direct children only; the catalogue is two levels deep.
+   *
+   * Read from a `Map` built once alongside `menuKeyGroups`, rather than by
+   * scanning every group and node on each call — this runs on every
+   * checkbox toggle.
+   */
+  function childKeysOf(key: string): string[] {
+    return childKeysByKey.get(key) ?? [];
+  }
+
+  /**
+   * The parent's checkbox state: checked, unchecked, or INDETERMINATE.
+   *
+   * The state describes the GROUP, not just the parent key:
+   *
+   *  - **checked** — the parent AND every child are granted.
+   *  - **unchecked** — the parent and no child is granted.
+   *  - **indeterminate** — anything in between: some children are granted
+   *    without the parent, or the parent is granted without all of them.
+   *
+   * Indeterminate is the state that says "the sub-items are independent of
+   * the parent" — the exact case this screen exists for.
+   *
+   * A parent with no children is simply checked or unchecked; there is no
+   * partial state to report.
+   */
+  function parentCheckState(node: MenuKeyNode): boolean | "indeterminate" {
+    const self = draftKeys.has(node.key);
+    if (node.children.length === 0) return self;
+
+    const granted = node.children.filter((c) => draftKeys.has(c.key)).length;
+    const allChildren = granted === node.children.length;
+    const noChildren = granted === 0;
+
+    if (self && allChildren) return true;
+    if (!self && noChildren) return false;
+
+    // The parent and its children do not agree — the group is partly on.
+    return "indeterminate";
   }
 
   function saveMenus() {
@@ -621,10 +916,12 @@ export default function RolesAdmin() {
     if (!api || !assignMenusRole) return;
     if (permissionsQuery.isPending || !permissionsQuery.data) return;
     if (hasEditedDraft.current) return;
+    // The server's cells are taken VERBATIM. The catalogue is server-owned
+    // (ADR 0012), so a key the SPA has no constant for is legitimate — it
+    // is a menu the server added, and this modal must be able to grant it.
     const fromServer = permissionsQuery.data.cells
       .filter((c) => c.enabled)
-      .map((c) => c.menuKey)
-      .filter((k): k is MenuKey => k in MENU_REGISTRY);
+      .map((c) => c.menuKey);
     hasEditedDraft.current = true; // server state is now the baseline
     setDraftKeys(new Set(fromServer));
     preSaveKeys.current = fromServer;
@@ -677,6 +974,9 @@ export default function RolesAdmin() {
                 <TableHead className="text-center w-[110px]">
                   {t("Menus", "القوائم")}
                 </TableHead>
+                <TableHead className="text-center w-[130px]">
+                  {t("Permissions", "الصلاحيات")}
+                </TableHead>
                 <TableHead className="text-start w-[130px]">
                   {t("Status", "الحالة")}
                 </TableHead>
@@ -695,7 +995,13 @@ export default function RolesAdmin() {
                 // so we always know it. In API mode the count would cost one
                 // request per role, so we show `—` until the modal has been
                 // opened — the modal is the authoritative view in both modes.
-                const count = localMatrix.getRoleKeys(entry.slug).length;
+                const count = localMatrix.getRoleKeyCount(entry.slug);
+                // The permission count. In mock mode this is free (local
+                // store), so we always know it. In API mode the count would
+                // cost one request per role, so we show `—` — the modal is
+                // the authoritative view in both modes.
+                const permCount =
+                  localPermissionMatrix.getRolePermissionCount(entry.slug);
                 return (
                   <TableRow
                     key={entry.slug}
@@ -735,11 +1041,55 @@ export default function RolesAdmin() {
                         {api ? "—" : `${count} / ${menuKeys.length}`}
                       </span>
                     </TableCell>
+                    <TableCell className="text-center">
+                      <span
+                        className="inline-flex items-center gap-1 text-xs tabular-nums text-muted-foreground"
+                        title={
+                          api
+                            ? t(
+                                "Open “Assign Permissions” to view the count.",
+                                "افتح «تعيين الصلاحيات» لعرض العدد.",
+                              )
+                            : undefined
+                        }
+                      >
+                        {api ? "—" : permCount}
+                      </span>
+                    </TableCell>
                     <TableCell>
                       <div className="flex flex-wrap gap-1.5">
                         {isCustom && (
                           <span className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-primary/10 text-primary">
                             {t("Custom", "مخصص")}
+                          </span>
+                        )}
+                        {/*
+                          The two role FLAGS. They are badges rather than
+                          columns because they are exceptional: exactly one
+                          role can be the tenant admin, and only the portal
+                          role is client-scoped. A badge makes "this role
+                          holds no flag" the quiet default.
+                        */}
+                        {entry.isTenantAdmin && (
+                          <span
+                            className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-400"
+                            title={t(
+                              "Administers the laboratory. The last remaining holder cannot be deleted.",
+                              "يدير المختبر. لا يمكن حذف آخر مالك متبقٍ.",
+                            )}
+                          >
+                            {t("Tenant admin", "مسؤول المختبر")}
+                          </span>
+                        )}
+                        {entry.isPortalUser && (
+                          <span
+                            className="text-[10px] font-medium px-2 py-0.5 rounded-full bg-sky-500/15 text-sky-700 dark:text-sky-400"
+                            title={t(
+                              "An external portal user, scoped to its own client.",
+                              "مستخدم بوابة خارجي، مقيّد بعميله.",
+                            )}
+                          >
+                            {t("Portal", "بوابة")}
                           </span>
                         )}
                         <span
@@ -764,6 +1114,16 @@ export default function RolesAdmin() {
                         >
                           <ListChecks className="h-3.5 w-3.5" />
                           {t("Assign Menus", "تعيين القوائم")}
+                        </Button>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setAssignPermissionsRole(entry.slug)}
+                          className="gap-1.5"
+                          data-testid={`role-assign-permissions-${entry.slug}`}
+                        >
+                          <ShieldPlus className="h-3.5 w-3.5" />
+                          {t("Assign Permissions", "تعيين الصلاحيات")}
                         </Button>
                         <Button
                           variant="ghost"
@@ -840,6 +1200,18 @@ export default function RolesAdmin() {
                 "اختر أقسام القائمة التي يمكن لهذا الدور رؤيتها. تُطبَّق التغييرات عند الحفظ.",
               )}
             </DialogDescription>
+            {/*
+              The nesting rule is not self-evident, and getting it wrong is
+              how an admin grants more than they meant to. Say it outright:
+              a parent groups its sub-items, and a sub-item can be granted
+              on its own.
+            */}
+            <p className="text-xs text-muted-foreground">
+              {t(
+                "A parent menu groups its sub-items. You can grant a sub-item on its own.",
+                "القائمة الأصلية تجمع عناصرها الفرعية. يمكنك منح عنصر فرعي بشكل مستقل.",
+              )}
+            </p>
           </DialogHeader>
 
           {/* API-mode loading + error states. In mock mode the local
@@ -864,30 +1236,56 @@ export default function RolesAdmin() {
                 <p className="px-3 py-1.5 text-xs font-semibold uppercase tracking-wide text-muted-foreground bg-muted/40">
                   {isRtl ? g.labelAr : g.labelEn}
                 </p>
-                {g.keys.map((key) => {
-                  const entry = MENU_REGISTRY[key];
-                  return (
+                {g.nodes.map((node) => (
+                  <div key={node.key}>
                     <label
-                      key={key}
                       className="flex items-center gap-3 py-2.5 px-3 cursor-pointer hover:bg-muted/40"
-                      data-testid={`assign-menus-row-${key}`}
+                      data-testid={`assign-menus-row-${node.key}`}
                     >
                       <Checkbox
-                        checked={draftKeys.has(key)}
-                        onCheckedChange={() => toggleDraft(key)}
+                        checked={parentCheckState(node)}
+                        onCheckedChange={() => toggleDraft(node.key)}
                       />
                       <span className="flex-1 text-sm">
-                        {isRtl ? entry.labelAr : entry.labelEn}
+                        {isRtl ? node.entry.labelAr : node.entry.labelEn}
                       </span>
                       <span
                         className="text-xs text-muted-foreground font-mono"
                         dir="ltr"
                       >
-                        {key}
+                        {node.key}
                       </span>
                     </label>
-                  );
-                })}
+
+                    {/*
+                      The CHILDREN are indented under their parent, so the
+                      relationship is visible: "Samples List" and "Sample
+                      Receiving" belong to "Samples", and each one is ticked
+                      on its own.
+                    */}
+                    {node.children.map((child) => (
+                      <label
+                        key={child.key}
+                        className="flex items-center gap-3 py-2.5 ps-8 pe-3 cursor-pointer hover:bg-muted/40"
+                        data-testid={`assign-menus-row-${child.key}`}
+                      >
+                        <Checkbox
+                          checked={draftKeys.has(child.key)}
+                          onCheckedChange={() => toggleDraft(child.key)}
+                        />
+                        <span className="flex-1 text-sm">
+                          {isRtl ? child.entry.labelAr : child.entry.labelEn}
+                        </span>
+                        <span
+                          className="text-xs text-muted-foreground font-mono"
+                          dir="ltr"
+                        >
+                          {child.key}
+                        </span>
+                      </label>
+                    ))}
+                  </div>
+                ))}
               </div>
             ))}
           </div>
@@ -911,6 +1309,21 @@ export default function RolesAdmin() {
           </DialogFooter>
         </DialogContent>
       </Dialog>
+
+      {/* Assign Permissions dialog — the role × PERMISSION matrix. A
+          separate resource from the menu matrix above, so a separate
+          modal: the two answer different questions ("what can this role
+          SEE" vs "what can this role DO") and are configured
+          independently. */}
+      <RolePermissionsDialog
+        role={assignPermissionsRole}
+        open={assignPermissionsRole !== null}
+        onOpenChange={(open) => {
+          if (!open) setAssignPermissionsRole(null);
+        }}
+        family={family}
+        isRtl={isRtl}
+      />
 
       {/* Edit dialog */}
       <Dialog
@@ -1035,6 +1448,115 @@ export default function RolesAdmin() {
                     })}
                   </SelectContent>
                 </Select>
+              </div>
+
+              {/*
+                The role FLAGS and the landing route.
+
+                These are role PROPERTIES, not grantable capabilities — the
+                row-scoping branch and the last-admin guard read them off
+                the role itself. So they live in the EDIT form, not in the
+                Permissions modal.
+              */}
+              <div className="grid gap-3 rounded-md border p-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  {t("Role flags", "خصائص الدور")}
+                </p>
+
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <Checkbox
+                    checked={editForm.isTenantAdmin}
+                    onCheckedChange={(checked) =>
+                      setEditForm((f) => ({
+                        ...f,
+                        isTenantAdmin: checked === true,
+                      }))
+                    }
+                    className="mt-0.5"
+                    data-testid="edit-flag-tenant-admin"
+                  />
+                  <span className="flex-1">
+                    <span className="block text-sm font-medium">
+                      {t(
+                        "Administers the laboratory",
+                        "يدير المختبر",
+                      )}
+                    </span>
+                    <span className="block text-xs text-muted-foreground">
+                      {t(
+                        "The last role holding this flag cannot be deleted, and the last remaining holder cannot be demoted. Only one role may hold it.",
+                        "لا يمكن حذف آخر دور يحمل هذه الخاصية، ولا يمكن تخفيض رتبة آخر مالك متبقٍ. يمكن لدور واحد فقط أن يحملها.",
+                      )}
+                    </span>
+                  </span>
+                </label>
+
+                <label className="flex items-start gap-3 cursor-pointer">
+                  <Checkbox
+                    checked={editForm.isPortalUser}
+                    onCheckedChange={(checked) =>
+                      setEditForm((f) => ({
+                        ...f,
+                        isPortalUser: checked === true,
+                      }))
+                    }
+                    className="mt-0.5"
+                    data-testid="edit-flag-portal-user"
+                  />
+                  <span className="flex-1">
+                    <span className="block text-sm font-medium">
+                      {t(
+                        "External portal user, scoped to its own client",
+                        "مستخدم بوابة خارجي، مقيّد بعميله",
+                      )}
+                    </span>
+                    <span className="block text-xs text-muted-foreground">
+                      {t(
+                        "Holders see only the records belonging to their own client, and can be linked to a client record.",
+                        "يرى أصحاب هذا الدور سجلات عميلهم فقط، ويمكن ربطهم بسجل عميل.",
+                      )}
+                    </span>
+                  </span>
+                </label>
+
+                <div className="grid gap-1.5">
+                  <Label className="text-sm font-medium">
+                    {t("Landing route", "صفحة البداية")}
+                  </Label>
+                  <Select
+                    value={
+                      editForm.landingRoute === ""
+                        ? "__default__"
+                        : editForm.landingRoute
+                    }
+                    onValueChange={(v) =>
+                      setEditForm((f) => ({
+                        ...f,
+                        landingRoute: v === "__default__" ? "" : v,
+                      }))
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__default__">
+                        {t("Default for the role", "الافتراضي للدور")}
+                      </SelectItem>
+                      {LANDING_ROUTE_OPTIONS.map((r) => (
+                        <SelectItem key={r.value} value={r.value}>
+                          {isRtl ? r.labelAr : r.labelEn}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <span className="text-xs text-muted-foreground">
+                    {t(
+                      "Where a user holding this role lands after signing in.",
+                      "الصفحة التي يصل إليها المستخدم بعد تسجيل الدخول.",
+                    )}
+                  </span>
+                </div>
               </div>
             </div>
           )}
@@ -1297,6 +1819,109 @@ export default function RolesAdmin() {
                   })}
                 </SelectContent>
               </Select>
+            </div>
+
+            {/*
+              The role FLAGS and the landing route — the same fields the
+              Edit dialog carries, for the same reason: they are role
+              PROPERTIES, not grantable capabilities.
+
+              A new role is NOT a tenant admin by default. The backend
+              rejects a SECOND role with `is_tenant_admin` (409), so
+              ticking this here when another role already holds it
+              surfaces that error rather than corrupting the last-admin
+              invariant.
+            */}
+            <div className="grid gap-3 rounded-md border p-3">
+              <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                {t("Role flags", "خصائص الدور")}
+              </p>
+
+              <label className="flex items-start gap-3 cursor-pointer">
+                <Checkbox
+                  checked={addForm.isTenantAdmin}
+                  onCheckedChange={(checked) =>
+                    setAddForm((f) => ({
+                      ...f,
+                      isTenantAdmin: checked === true,
+                    }))
+                  }
+                  className="mt-0.5"
+                  data-testid="add-flag-tenant-admin"
+                />
+                <span className="flex-1">
+                  <span className="block text-sm font-medium">
+                    {t("Administers the laboratory", "يدير المختبر")}
+                  </span>
+                  <span className="block text-xs text-muted-foreground">
+                    {t(
+                      "Only one role may hold this flag. The last remaining holder cannot be deleted.",
+                      "يمكن لدور واحد فقط أن يحمل هذه الخاصية. لا يمكن حذف آخر مالك متبقٍ.",
+                    )}
+                  </span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-3 cursor-pointer">
+                <Checkbox
+                  checked={addForm.isPortalUser}
+                  onCheckedChange={(checked) =>
+                    setAddForm((f) => ({
+                      ...f,
+                      isPortalUser: checked === true,
+                    }))
+                  }
+                  className="mt-0.5"
+                  data-testid="add-flag-portal-user"
+                />
+                <span className="flex-1">
+                  <span className="block text-sm font-medium">
+                    {t(
+                      "External portal user, scoped to its own client",
+                      "مستخدم بوابة خارجي، مقيّد بعميله",
+                    )}
+                  </span>
+                  <span className="block text-xs text-muted-foreground">
+                    {t(
+                      "Holders see only the records belonging to their own client.",
+                      "يرى أصحاب هذا الدور سجلات عميلهم فقط.",
+                    )}
+                  </span>
+                </span>
+              </label>
+
+              <div className="grid gap-1.5">
+                <Label className="text-sm font-medium">
+                  {t("Landing route", "صفحة البداية")}
+                </Label>
+                <Select
+                  value={
+                    addForm.landingRoute === ""
+                      ? "__default__"
+                      : addForm.landingRoute
+                  }
+                  onValueChange={(v) =>
+                    setAddForm((f) => ({
+                      ...f,
+                      landingRoute: v === "__default__" ? "" : v,
+                    }))
+                  }
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__default__">
+                      {t("Default for the role", "الافتراضي للدور")}
+                    </SelectItem>
+                    {LANDING_ROUTE_OPTIONS.map((r) => (
+                      <SelectItem key={r.value} value={r.value}>
+                        {isRtl ? r.labelAr : r.labelEn}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
           </div>
 

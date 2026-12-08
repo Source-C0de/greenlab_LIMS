@@ -33,6 +33,7 @@ import TechnicalEvaluationDetail from "@/presentation/pages/technical-evaluation
 import { AppProvider } from "@/presentation/providers/AppContext";
 import { AuthProvider } from "@/presentation/providers/AuthContext";
 import { container } from "@/infrastructure/di/container";
+import { DEFAULT_ROLE_PERMISSIONS } from "@/infrastructure/mock/data/rolePermissionCatalogue";
 import type { AuthSession, Session } from "@/domain/identity/ports";
 import type { AuthUser } from "@/domain/identity/model";
 import { Ok } from "@/domain/shared/result";
@@ -132,6 +133,44 @@ function envelope(items: unknown[]) {
   };
 }
 
+/**
+ * The API-mode `fetch` stub, routed BY URL.
+ *
+ * Two endpoints are live in API mode, and they answer with different
+ * shapes:
+ *
+ *   - `GET /auth/me/permissions` → `{ data: { role, permissions } }`
+ *   - `GET /test-list/…`         → `{ data: [TestListOut], meta }`
+ *
+ * A single stub that answers every URL with the test-list envelope would
+ * resolve the user's PERMISSION SET to the test-list rows' keys — none of
+ * which are permission keys — and every permission-gated action would be
+ * silently denied. Routing by URL keeps the two contracts apart.
+ */
+function apiFetchStub() {
+  return vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+
+    if (url.includes("/auth/me/permissions")) {
+      return new Response(
+        JSON.stringify({
+          data: {
+            role: LAB_MANAGER.role,
+            permissions: DEFAULT_ROLE_PERMISSIONS[LAB_MANAGER.role] ?? [],
+          },
+          meta: {},
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
+
+    return new Response(JSON.stringify(envelope([API_ROW])), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  });
+}
+
 function renderPage() {
   const queryClient = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -180,12 +219,7 @@ describe("Technical evaluation — catalog panel reads the real test list", () =
       addTestRow: addTestRow as unknown as typeof addTestRow,
     };
 
-    fetchMock = vi.fn(async () =>
-      new Response(JSON.stringify(envelope([API_ROW])), {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      }),
-    );
+    fetchMock = apiFetchStub();
     vi.stubGlobal("fetch", fetchMock);
   });
 
@@ -341,12 +375,29 @@ describe("Technical evaluation — catalog panel reads the real test list", () =
 
   it("api mode shows an error instead of the empty state", async () => {
     vi.stubEnv("VITE_USE_API", "true");
-    fetchMock.mockResolvedValue(
-      new Response(
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      // The permissions endpoint must still succeed — otherwise the
+      // permission-gated panel would never mount and the test would pass
+      // for the wrong reason.
+      if (url.includes("/auth/me/permissions")) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              role: LAB_MANAGER.role,
+              permissions:
+                DEFAULT_ROLE_PERMISSIONS[LAB_MANAGER.role] ?? [],
+            },
+            meta: {},
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Response(
         JSON.stringify({ error: { message: "boom" }, meta: {} }),
         { status: 500, headers: { "Content-Type": "application/json" } },
-      ),
-    );
+      );
+    });
 
     renderPage();
     await openCatalog();
@@ -361,12 +412,27 @@ describe("Technical evaluation — catalog panel reads the real test list", () =
   it("api mode shows a spinner while the catalogue loads", async () => {
     vi.stubEnv("VITE_USE_API", "true");
     let resolveFetch: ((v: Response) => void) | undefined;
-    fetchMock.mockImplementation(
-      () =>
-        new Promise<Response>((resolve) => {
-          resolveFetch = resolve;
-        }),
-    );
+    fetchMock.mockImplementation(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      // The permissions endpoint answers immediately — only the CATALOGUE
+      // hangs, and only the catalogue is under test here.
+      if (url.includes("/auth/me/permissions")) {
+        return new Response(
+          JSON.stringify({
+            data: {
+              role: LAB_MANAGER.role,
+              permissions:
+                DEFAULT_ROLE_PERMISSIONS[LAB_MANAGER.role] ?? [],
+            },
+            meta: {},
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+      return new Promise<Response>((resolve) => {
+        resolveFetch = resolve;
+      });
+    });
 
     renderPage();
     await openCatalog();

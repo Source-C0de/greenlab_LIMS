@@ -80,8 +80,17 @@ import {
 } from "@/infrastructure/domain-support/quotation-utils";
 import type { QuotationTermClause } from "@/infrastructure/domain-support/quotation-utils";
 import type { Quotation, QuotationLineItem } from "@/domain/quotation/model";
-import { QUOTATION_STATUS_LABELS } from "@/domain/quotation/model";
+import {
+  QUOTATION_STATUS_LABELS,
+  maskedQuotationNumber,
+} from "@/domain/quotation/model";
 import { mockBdms } from "@/infrastructure/mock/data";
+import {
+  QUOTATION_DOC_CODE_NO,
+  QUOTATION_DOC_LAST_MODIFIED,
+  QUOTATION_DOC_VERSION,
+} from "@/shared/lib/app-meta";
+import { formatDate } from "@/shared/lib/date-format";
 import type { PdfSection } from "@/shared/lib/pdf-report";
 
 /**
@@ -572,6 +581,36 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
       if (!canEdit || !onChange) return;
       onChange({ ...quotation, ...changes });
     };
+
+    /**
+     * The PRINTED reference token.
+     *
+     * `maskedQuotationNumber` draws a FRESH random token on every call —
+     * that is its security property (see `domain/quotation/model.ts`): the
+     * token is not derived from the number, so it cannot be inverted back
+     * to the serial. Calling it inline during render made the visible
+     * reference FLICKER on every re-render, so it is held in a REF here:
+     * drawn once, redrawn only when the quotation's identity changes.
+     *
+     * A REF, not a memo — a memo keyed on the quotation's identity would
+     * make the token reproducible from the record, which is exactly what
+     * the domain function exists to prevent.
+     */
+    const quotationKey = quotation.id ?? quotation.draftNumber ?? "";
+    const printedReferenceRef = useRef<{
+      key: string;
+      token: string;
+    } | null>(null);
+    if (
+      printedReferenceRef.current === null ||
+      printedReferenceRef.current.key !== quotationKey
+    ) {
+      printedReferenceRef.current = {
+        key: quotationKey,
+        token: maskedQuotationNumber(quotation),
+      };
+    }
+    const printedReference = printedReferenceRef.current.token;
 
     const totals = computeTotals(
       quotation.lineItems,
@@ -1166,21 +1205,123 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
       of the company text off the sheet.
     */
     const renderMasthead = () => (
-      <div className="flex items-center gap-6 border-b border-black/20 px-5 py-4">
-        <img
-          src="/images/GL LOGO_Business Card 1.svg"
-          alt="GreenLab"
-          crossOrigin="anonymous"
-          className="h-16 w-auto shrink-0"
-        />
-
-        <div className="flex min-w-0 flex-1 justify-end">
+      <div>
+        <div className="flex items-center gap-6 px-5 pt-4 pb-3">
           <img
-            src="/images/TEXT_Business Card 1.svg"
-            alt="GreenLab — Food, Drug, Beauty laboratory services"
+            src="/images/GL LOGO_Business Card 1.svg"
+            alt="GreenLab"
             crossOrigin="anonymous"
-            className="h-16 w-auto max-w-full shrink"
+            className="h-16 w-auto shrink-0"
           />
+
+          <div className="flex min-w-0 flex-1 justify-end">
+            <img
+              src="/images/TEXT_Business Card 1.svg"
+              alt="GreenLab — Food, Drug, Beauty laboratory services"
+              crossOrigin="anonymous"
+              className="h-16 w-auto max-w-full shrink"
+            />
+          </div>
+        </div>
+
+        {renderDocControlStrip()}
+      </div>
+    );
+
+    /*
+      1b — Document-control strip.
+
+      A controlled document has to say which template version produced it,
+      which controlled-document code it carries, and when that template was
+      last revised. Without the strip a printed sheet cannot be traced back
+      to the template that generated it, and a customer holding two sheets
+      has no way to tell which is current.
+
+      It sits on its own hairline-separated row UNDER the lockups rather than
+      as a third item in the lockup row. The two logos are sized by height
+      with `w-auto` so their bitmap box is exact (html2canvas ignores
+      `object-fit`), and a third flex item would fight that layout and wrap
+      at narrow widths. As a separate row it also leaves the lockups
+      untouched.
+
+      `dir="ltr"` is PINNED. The lockup row above mirrors with the app
+      language, but this strip is a machine-readable identifier — its field
+      order (version, code, date, then the record's own number and date) must
+      not flip between English and Arabic. The approval block and the terms
+      table are pinned the same way, for the same reason.
+
+      The LABELS are English-only, matching the footer's existing convention
+      (the ISO line and the contact row are English-only too) and keeping the
+      strip narrow enough to sit on one line at A4 width. The VALUES are
+      locale-aware: the issue date follows the reader's language, so an
+      Arabic reader sees Arabic-Indic digits.
+
+      The quotation's own NUMBER is WITHHELD — only the `QUO-` prefix and a
+      RANDOM token are printed. The serial and the year are hidden from
+      anyone holding the sheet; the full number stays on the list page and in
+      the staff-facing chrome, where the BDM still needs it to find the
+      record. The token is random rather than derived from the number, so it
+      carries nothing an attacker could reverse, and it is a FIXED length so
+      the issued and the draft form print identically.
+    */
+    const renderDocControlStrip = () => (
+      <div
+        dir="ltr"
+        data-doc-control
+        className="flex items-center justify-between gap-6 border-y border-black/20 px-5 py-1.5 text-[9px] font-medium leading-tight text-black/55"
+      >
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="whitespace-nowrap">
+            Version No:{" "}
+            <span className="font-semibold text-black">
+              {QUOTATION_DOC_VERSION}
+            </span>
+          </span>
+
+          <span aria-hidden="true" className="text-black/30">
+            ·
+          </span>
+
+          <span className="whitespace-nowrap">
+            Code No:{" "}
+            <span className="font-semibold text-black">
+              {QUOTATION_DOC_CODE_NO}
+            </span>
+          </span>
+
+          <span aria-hidden="true" className="text-black/30">
+            ·
+          </span>
+
+          <span className="whitespace-nowrap">
+            Last Modified:{" "}
+            <span className="font-semibold text-black">
+              {QUOTATION_DOC_LAST_MODIFIED}
+            </span>
+          </span>
+        </div>
+
+        <div className="flex min-w-0 items-center gap-2">
+          <span className="whitespace-nowrap">
+            Quotation No:{" "}
+            <span
+              className="font-semibold tabular-nums text-black"
+              title="Reference token — the real quotation number is withheld for confidentiality"
+            >
+              {printedReference}
+            </span>
+          </span>
+
+          <span aria-hidden="true" className="text-black/30">
+            ·
+          </span>
+
+          <span className="whitespace-nowrap">
+            Issue Date:{" "}
+            <span className="font-semibold tabular-nums text-black">
+              {formatDate(quotation.issueDate, language)}
+            </span>
+          </span>
         </div>
       </div>
     );

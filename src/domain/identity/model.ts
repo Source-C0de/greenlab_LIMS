@@ -52,13 +52,26 @@ export interface AuthUser {
   /**
    * The UN-normalised wire role slug.
    *
-   * `normaliseRole` is lossy — it maps `reviewer` → `analyst` and any
-   * UNKNOWN slug → `admin` — so any gate that must distinguish "is this
-   * literally the admin role" has to read THIS, not the normalised `role`.
-   * A tenant-defined custom role would otherwise be blocked by a gate
-   * that meant to exclude admins.
+   * `normaliseRole` no longer rewrites a recognised slug, but an EMPTY
+   * slug still falls back to `"admin"` — so a gate that must distinguish
+   * "is this literally the admin role" should read THIS, not the
+   * normalised `role`.
+   *
+   * @deprecated Since the `Role` widening (ADR 0011), `role` IS the wire
+   * slug. Kept for the one consumer that still reads it while the
+   * signature gate migrates to a permission check.
    */
   readonly rawRole?: string | null;
+  /**
+   * Where this user lands after login — the server's `roles.landing_route`
+   * for their role.
+   *
+   * `null`/absent means "the role has no configured landing route", and the
+   * SPA falls back to its own constant table (`presentation/lib/
+   * roleRedirects.ts`). This is what lets a CUSTOM role open on the screen
+   * its admin chose, with no frontend change.
+   */
+  readonly landingRoute?: string | null;
   /**
    * The user's signature image metadata. `null` when none is on file.
    */

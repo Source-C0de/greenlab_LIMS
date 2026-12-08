@@ -32,6 +32,7 @@ import { container } from "@/infrastructure/di/container";
 import type { WorkOrder } from "@/domain/workOrder/model";
 import type { Test } from "@/infrastructure/mock/data/samples";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { usePermissions } from "@/presentation/hooks/usePermissions";
 import { toast } from "sonner";
 import { Search, ClipboardList, ArrowLeft, Check } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
@@ -44,8 +45,6 @@ interface AddTestFromTeDialogProps {
   /** Used to mint unique test/parameter ids for the new rows. */
   sampleId: string;
 }
-
-const ALLOWED_ROLES = new Set(["admin", "lab_manager"]);
 
 // Random-suffix id scheme — same as AddTestToSampleDialog and
 // ReplicateTestsDialog. Sequential T-NNN ids are reserved for
@@ -82,8 +81,14 @@ export function AddTestFromTeDialog({
   onAdd,
   sampleId,
 }: AddTestFromTeDialogProps) {
-  const { language, currentRole } = useAppContext();
+  const { language } = useAppContext();
   const isRtl = language === "ar";
+
+  // The gate is now SERVER-RESOLVED: `tests.write` is read from the
+  // signed-in user's permission set, so a tenant-defined role (a slug the
+  // SPA has never heard of) that was granted the permission may copy tests
+  // onto a sample, while a built-in role that was NOT granted it may not.
+  const permissions = usePermissions();
 
   // Step 1: search & pick a TE.
   const [search, setSearch] = useState("");
@@ -143,7 +148,7 @@ export function AddTestFromTeDialog({
     [teRows],
   );
 
-  const roleAllowed = ALLOWED_ROLES.has(currentRole);
+  const roleAllowed = permissions.has("tests.write");
 
   const handleConfirm = () => {
     if (!selectedTe) return;

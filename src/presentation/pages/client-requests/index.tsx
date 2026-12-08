@@ -16,6 +16,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Link } from "wouter";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { usePermissions } from "@/presentation/hooks/usePermissions";
 import { StatusBadge } from "@/presentation/components/shared/StatusBadge";
 import { Button } from "@/shared/ui/button";
 import { Input } from "@/shared/ui/input";
@@ -44,12 +45,21 @@ import { formatDateTime } from "@/shared/lib/date-format";
 import { useAdvanceWorkOrder } from "@/presentation/hooks/work-orders/useAdvanceWorkOrder";
 import { EditClientRequestDialog } from "@/presentation/components/features/client-requests/EditClientRequestDialog";
 
-const ALLOWED_ROLES = new Set(["admin", "lab_manager", "receptionist"]);
-
 export default function ClientRequestsList() {
-  const { currentRole, language } = useAppContext();
+  const { language } = useAppContext();
   const isRtl = language === "ar";
   const labels = clientRequestsLabelsByLanguage[isRtl ? "ar" : "en"];
+
+  // The gate is now SERVER-RESOLVED: `client_requests.write` is read from the
+  // signed-in user's permission set, so a tenant-defined role (a slug the
+  // SPA has never heard of) that was granted the permission sees the list,
+  // while a built-in role that was NOT granted it does not.
+  //
+  // It MUST be called above the guard below: a hook after an early return
+  // changes the hook count between renders (the permission set can change
+  // when the server answers), and React then unmounts the whole tree — a
+  // white page.
+  const permissions = usePermissions();
 
   const { advance, error: advanceError } = useAdvanceWorkOrder();
   const [search, setSearch] = useState("");
@@ -112,7 +122,7 @@ export default function ClientRequestsList() {
     void reload(query);
   }, [reload, query]);
 
-  if (!ALLOWED_ROLES.has(currentRole)) {
+  if (!permissions.has("client_requests.write")) {
     return (
       <div className="p-6 text-sm text-muted-foreground">
         {labels.notAuthorizedToView}

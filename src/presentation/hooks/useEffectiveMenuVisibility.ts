@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { isApiEnabled } from "@/infrastructure/api/api";
 import { useMyMenus } from "@/infrastructure/api/tanstack-queries";
 import { type MenuKey } from "@/infrastructure/mock/data/menuPermissions";
@@ -71,43 +72,75 @@ export function useEffectiveMenuVisibility(role?: Role) {
   // `undefined` means "the server has not decided yet" (pending, failed, or
   // API mode off). `null` means "the server has decided" — and then the
   // local store is not consulted for any key.
-  const serverResolved = apiEnabled
-    ? myMenus.data
-      ? new Map(myMenus.data.menus.map((m) => [m.menuKey, m.enabled]))
-      : null
-    : undefined;
+  //
+  // MEMOISED: the map is rebuilt from the query data on every render
+  // otherwise, and the sidebar asks about every catalogue key.
+  const serverResolved = useMemo(
+    () =>
+      apiEnabled
+        ? myMenus.data
+          ? new Map(myMenus.data.menus.map((m) => [m.menuKey, m.enabled]))
+          : null
+        : undefined,
+    [apiEnabled, myMenus.data],
+  );
 
-  return {
-    /**
-     * Effective visibility for a (user, menu) pair.
-     * If `userId` is omitted, only the role + global layers are checked
-     * (useful for sidebar rendering where the "current user" is implicit).
-     */
-    isEnabled: (key: MenuKey, forRole: Role, userId?: string): boolean => {
-      // The global kill-switch is SPA-owned and stays first in the chain in
-      // BOTH modes — it is a platform-wide "hide this menu everywhere", and
-      // it wins over every other layer.
-      const globalEnabled = menuPerms.isEnabled(key);
+  /*
+    The three stores' write counters — the invalidation signal for the
+    composed object below. See `useLocalStore`'s `getVersion`.
+  */
+  const menuPermsVersion = menuPerms.getVersion();
+  const roleMatrixVersion = roleMatrix.getVersion();
+  const userOverridesVersion = userOverrides.getVersion();
 
-      // ── API mode ────────────────────────────────────────────────────────
-      if (serverResolved !== undefined) {
-        // Superadmins see everything; they are the platform operators who
-        // configure the other roles.
-        if (forRole === "superadmin") return globalEnabled;
+  return useMemo(
+    () => ({
+      /**
+       * Effective visibility for a (user, menu) pair.
+       * If `userId` is omitted, only the role + global layers are checked
+       * (useful for sidebar rendering where the "current user" is implicit).
+       *
+       * The key is a plain `string`, NOT the `MenuKey` union: the catalogue
+       * is server-owned now (ADR 0012), so a key the SPA has no constant for
+       * is a legitimate input. The local stores treat an unknown key as
+       * "not enabled" (the matrix has no cell for it) unless the server has
+       * granted it.
+       */
+      isEnabled: (key: string, forRole: Role, userId?: string): boolean => {
+        // The global kill-switch is SPA-owned and stays first in the chain in
+        // BOTH modes — it is a platform-wide "hide this menu everywhere", and
+        // it wins over every other layer.
+        const globalEnabled = menuPerms.isEnabled(key);
 
-        if (serverResolved !== null) {
-          // The server has decided. Its answer is final — the local mirror
-          // is NOT consulted, so a stale local grant cannot resurrect a
-          // server-denied menu.
-          //
-          // A key the server never mentioned is treated as denied: the
-          // server's resolved set is exhaustive (it intersects with the
-          // catalogue), so an absent key means "not granted to this user".
-          return globalEnabled && serverResolved.get(key) === true;
+        // ── API mode ──────────────────────────────────────────────────────
+        if (serverResolved !== undefined) {
+          // Superadmins see everything; they are the platform operators who
+          // configure the other roles.
+          if (forRole === "superadmin") return globalEnabled;
+
+          if (serverResolved !== null) {
+            // The server has decided. Its answer is final — the local mirror
+            // is NOT consulted, so a stale local grant cannot resurrect a
+            // server-denied menu.
+            //
+            // A key the server never mentioned is treated as denied: the
+            // server's resolved set is exhaustive (it intersects with the
+            // catalogue), so an absent key means "not granted to this user".
+            return globalEnabled && serverResolved.get(key) === true;
+          }
+
+          // The server read is pending or failed — fall back to the local
+          // mirror so the sidebar stays usable offline.
+          const roleEnabled = roleMatrix.isRoleEnabled(forRole, key);
+          return resolveVisibility({
+            role: forRole,
+            globalEnabled,
+            roleEnabled,
+            override: userId ? userOverrides.getOverride(userId, key) : null,
+          });
         }
 
-        // The server read is pending or failed — fall back to the local
-        // mirror so the sidebar stays usable offline.
+        // ── Mock mode ─────────────────────────────────────────────────────
         const roleEnabled = roleMatrix.isRoleEnabled(forRole, key);
         return resolveVisibility({
           role: forRole,
@@ -115,21 +148,25 @@ export function useEffectiveMenuVisibility(role?: Role) {
           roleEnabled,
           override: userId ? userOverrides.getOverride(userId, key) : null,
         });
-      }
+      },
 
-      // ── Mock mode ───────────────────────────────────────────────────────
-      const roleEnabled = roleMatrix.isRoleEnabled(forRole, key);
-      return resolveVisibility({
-        role: forRole,
-        globalEnabled,
-        roleEnabled,
-        override: userId ? userOverrides.getOverride(userId, key) : null,
-      });
-    },
-
-    /** Read-only access to the three underlying stores for UI use. */
-    menuPerms,
-    roleMatrix,
-    userOverrides,
-  };
+      /** Read-only access to the three underlying stores for UI use. */
+      menuPerms,
+      roleMatrix,
+      userOverrides,
+    }),
+    // The counters are the invalidation signal; the API identities are
+    // stable by construction and would freeze the memo if they were the
+    // only deps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      menuPerms,
+      roleMatrix,
+      userOverrides,
+      serverResolved,
+      menuPermsVersion,
+      roleMatrixVersion,
+      userOverridesVersion,
+    ],
+  );
 }
