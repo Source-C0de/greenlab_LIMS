@@ -1,23 +1,3 @@
-import {
-  LayoutDashboard,
-  FlaskConical,
-  GitCommit,
-  Users,
-  FileText,
-  Package,
-  Receipt,
-  BarChart3,
-  Settings,
-  ShieldCheck,
-  Building2,
-  FolderKanban,
-  Calculator,
-  ClipboardCheck,
-  ClipboardList,
-  UserCog,
-  type LucideIcon,
-} from "lucide-react";
-
 /**
  * ── THE MOCK-MODE MENU CATALOGUE ────────────────────────────────────────────
  *
@@ -40,12 +20,14 @@ import {
  *
  * ── What the SPA still owns ────────────────────────────────────────────────
  *
- * Exactly one thing: the icon NAME → COMPONENT map.
+ * Exactly one thing: the icon NAME → COMPONENT map — and that map lives in
+ * ONE place, `@/presentation/lib/navCatalogue`, which resolves both the
+ * server's published names and the `iconName` below.
  *
  * A `LucideIcon` is a React component and cannot cross the wire, so the
- * server publishes a NAME (`menu_keys.icon_name`). The `icon:` field below
- * is the SPA's rendering hint — the only per-key value that has no server
- * equivalent.
+ * server publishes a NAME (`menu_keys.icon_name`). This file carries that
+ * NAME and nothing more — a React component per key would be a second copy
+ * of the map that must agree with the first.
  *
  * Everything else (labels, href, group, order, parent, required permission)
  * is generated from the backend catalogue.
@@ -71,14 +53,6 @@ export interface MenuEntry {
   key: MenuKey;
   labelEn: string;
   labelAr: string;
-  /**
-   * The icon COMPONENT.
-   *
-   * Not generated — a React component cannot be published by the server.
-   * The `iconName` field below is the generated half; this field is the
-   * SPA's local resolution of that name.
-   */
-  icon: LucideIcon;
   href: string;
   group: MenuGroup;
   /**
@@ -92,9 +66,9 @@ export interface MenuEntry {
    * The ICON NAME the server publishes for this key.
    *
    * Mirrors the backend's `menu_keys.icon_name`. The registry carries the
-   * COMPONENT (a React value, which cannot cross the wire), and the server
-   * carries the NAME. Both are kept so the mock catalogue can be handed to
-   * the same code path as the server's.
+   * NAME, and the SPA resolves it to a component through the single
+   * NAME → component map in `@/presentation/lib/navCatalogue` — the same
+   * map the server's published names resolve through.
    */
   iconName: string;
   /**
@@ -116,54 +90,11 @@ export interface MenuEntry {
   requiredPermission?: string;
 }
 
-/**
- * The icon NAME → COMPONENT map.
- *
- * This is the SPA's remaining rendering hint about the menu. A name the
- * server publishes that is not in this map falls back to the group's
- * default (see `resolveIcon` in `@/presentation/lib/navCatalogue`), so a
- * server-added key with a new icon still renders.
- */
-export const ICON_BY_NAME: Record<string, LucideIcon> = {
-  LayoutDashboard,
-  FlaskConical,
-  GitCommit,
-  Users,
-  FileText,
-  Package,
-  Receipt,
-  BarChart3,
-  Settings,
-  ShieldCheck,
-  Building2,
-  FolderKanban,
-  Calculator,
-  ClipboardCheck,
-  ClipboardList,
-  UserCog,
-};
-
-/**
- * The group → icon fallback, for a key whose published icon name is unknown.
- */
-export const GROUP_FALLBACK_ICON: Record<string, LucideIcon> = {
-  lab: FlaskConical,
-  client: Building2,
-  accounting: Calculator,
-  admin: ShieldCheck,
-};
-
-/**
- * The fallback icon for a key in a group the SPA does not know.
- */
-export const DEFAULT_FALLBACK_ICON: LucideIcon = FileText;
-
 export const MENU_REGISTRY: Record<string, MenuEntry> = {
   dashboard: {
     key: "dashboard",
     labelEn: "Dashboard",
     labelAr: "لوحة القيادة",
-    icon: ICON_BY_NAME["LayoutDashboard"],
     href: "/dashboard",
     group: "lab",
     displayOrder: 10,
@@ -174,7 +105,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "samples",
     labelEn: "Samples",
     labelAr: "العينات",
-    icon: ICON_BY_NAME["FlaskConical"],
     href: "/samples",
     group: "lab",
     displayOrder: 20,
@@ -185,7 +115,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "samples_receiving",
     labelEn: "Sample Receiving",
     labelAr: "استلام العينات",
-    icon: ICON_BY_NAME["FlaskConical"],
     href: "/samples/receiving",
     group: "lab",
     displayOrder: 30,
@@ -197,7 +126,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "workflow",
     labelEn: "Workflow",
     labelAr: "سير العمل",
-    icon: ICON_BY_NAME["FolderKanban"],
     href: "/workflow",
     group: "lab",
     displayOrder: 40,
@@ -208,7 +136,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "clients",
     labelEn: "Clients",
     labelAr: "العملاء",
-    icon: ICON_BY_NAME["Users"],
     href: "/clients",
     group: "lab",
     displayOrder: 50,
@@ -219,7 +146,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "reports",
     labelEn: "Reports",
     labelAr: "التقارير",
-    icon: ICON_BY_NAME["FileText"],
     href: "/reports",
     group: "lab",
     displayOrder: 60,
@@ -230,7 +156,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "inventory",
     labelEn: "Inventory",
     labelAr: "المخزون",
-    icon: ICON_BY_NAME["Package"],
     href: "/inventory",
     group: "lab",
     displayOrder: 70,
@@ -241,7 +166,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "analytics",
     labelEn: "Analytics",
     labelAr: "التحليلات",
-    icon: ICON_BY_NAME["BarChart3"],
     href: "/analytics",
     group: "lab",
     displayOrder: 80,
@@ -252,7 +176,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "billing",
     labelEn: "Billing",
     labelAr: "الفوترة",
-    icon: ICON_BY_NAME["Receipt"],
     href: "/invoices",
     group: "lab",
     displayOrder: 90,
@@ -263,7 +186,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "quotations",
     labelEn: "Quotations",
     labelAr: "عروض الأسعار",
-    icon: ICON_BY_NAME["FileText"],
     href: "/quotations",
     group: "lab",
     displayOrder: 100,
@@ -274,7 +196,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "client_requests",
     labelEn: "Client Requests",
     labelAr: "طلبات العملاء",
-    icon: ICON_BY_NAME["ClipboardList"],
     href: "/client-requests",
     group: "lab",
     displayOrder: 110,
@@ -285,7 +206,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "technical_evaluation",
     labelEn: "Technical Evaluation",
     labelAr: "التقييم الفني",
-    icon: ICON_BY_NAME["ClipboardCheck"],
     href: "/technical-evaluation",
     group: "lab",
     displayOrder: 120,
@@ -296,7 +216,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "accounting_dashboard",
     labelEn: "Finance Dashboard",
     labelAr: "اللوحة المالية",
-    icon: ICON_BY_NAME["LayoutDashboard"],
     href: "/accounting/dashboard",
     group: "accounting",
     displayOrder: 130,
@@ -307,7 +226,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "accounting_journals",
     labelEn: "General Journal",
     labelAr: "القيود اليومية",
-    icon: ICON_BY_NAME["FileText"],
     href: "/accounting/journals",
     group: "accounting",
     displayOrder: 140,
@@ -318,7 +236,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "accounting_ledger",
     labelEn: "General Ledger",
     labelAr: "الأستاذ العام",
-    icon: ICON_BY_NAME["GitCommit"],
     href: "/accounting/ledger",
     group: "accounting",
     displayOrder: 150,
@@ -329,7 +246,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "accounting_reports",
     labelEn: "Financial Reports",
     labelAr: "التقارير المالية",
-    icon: ICON_BY_NAME["BarChart3"],
     href: "/accounting/reports",
     group: "accounting",
     displayOrder: 160,
@@ -340,7 +256,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "chart_of_accounts",
     labelEn: "Accounts Tree",
     labelAr: "شجرة الحسابات",
-    icon: ICON_BY_NAME["Calculator"],
     href: "/accounting/chart-of-accounts",
     group: "accounting",
     displayOrder: 170,
@@ -351,7 +266,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "specifications",
     labelEn: "Specifications",
     labelAr: "المواصفات",
-    icon: ICON_BY_NAME["GitCommit"],
     href: "/specifications",
     group: "lab",
     displayOrder: 180,
@@ -362,7 +276,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "specifications_library",
     labelEn: "Test Parameters",
     labelAr: "معلمات الاختبار",
-    icon: ICON_BY_NAME["GitCommit"],
     href: "/specifications/library",
     group: "lab",
     displayOrder: 190,
@@ -374,7 +287,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "specifications_tests",
     labelEn: "Test List",
     labelAr: "سجل الاختبارات",
-    icon: ICON_BY_NAME["GitCommit"],
     href: "/specifications/test-master",
     group: "lab",
     displayOrder: 200,
@@ -386,7 +298,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "specifications_approval",
     labelEn: "Approval Queue",
     labelAr: "قائمة الاعتماد",
-    icon: ICON_BY_NAME["ClipboardCheck"],
     href: "/specifications/approval",
     group: "lab",
     displayOrder: 210,
@@ -398,7 +309,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "specifications_history",
     labelEn: "Version History",
     labelAr: "سجل الإصدارات",
-    icon: ICON_BY_NAME["GitCommit"],
     href: "/specifications/history",
     group: "lab",
     displayOrder: 220,
@@ -410,7 +320,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "specifications_test_parameters",
     labelEn: "Test Parameter Catalogue",
     labelAr: "كتالوج معلمات الاختبار",
-    icon: ICON_BY_NAME["GitCommit"],
     href: "/specifications/test-parameters",
     group: "lab",
     displayOrder: 230,
@@ -422,7 +331,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "saas_admin",
     labelEn: "SaaS Admin",
     labelAr: "إدارة النظام",
-    icon: ICON_BY_NAME["UserCog"],
     href: "/admin",
     group: "admin",
     displayOrder: 240,
@@ -433,7 +341,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "settings",
     labelEn: "Settings",
     labelAr: "الإعدادات",
-    icon: ICON_BY_NAME["Settings"],
     href: "/settings",
     group: "admin",
     displayOrder: 250,
@@ -444,7 +351,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "client_portal",
     labelEn: "My Portal",
     labelAr: "بوابتي",
-    icon: ICON_BY_NAME["Building2"],
     href: "/client-portal",
     group: "client",
     displayOrder: 260,
@@ -455,7 +361,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "my_samples",
     labelEn: "My Samples",
     labelAr: "عيناتي",
-    icon: ICON_BY_NAME["FlaskConical"],
     href: "/samples",
     group: "client",
     displayOrder: 270,
@@ -466,7 +371,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "my_reports",
     labelEn: "My Reports",
     labelAr: "تقاريري",
-    icon: ICON_BY_NAME["FileText"],
     href: "/reports",
     group: "client",
     displayOrder: 280,
@@ -477,7 +381,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "my_invoices",
     labelEn: "My Invoices",
     labelAr: "فواتيري",
-    icon: ICON_BY_NAME["Receipt"],
     href: "/invoices",
     group: "client",
     displayOrder: 290,
@@ -488,7 +391,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "test_approvals",
     labelEn: "Test Approvals",
     labelAr: "اعتماد الاختبارات",
-    icon: ICON_BY_NAME["ClipboardCheck"],
     href: "/approvals",
     group: "lab",
     displayOrder: 300,
@@ -499,7 +401,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "my_submissions",
     labelEn: "My Submissions",
     labelAr: "طلباتي",
-    icon: ICON_BY_NAME["ClipboardCheck"],
     href: "/approvals/my-submissions",
     group: "lab",
     displayOrder: 310,
@@ -510,7 +411,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "marketing_reports",
     labelEn: "Marketing Reports",
     labelAr: "تقارير التسويق",
-    icon: ICON_BY_NAME["LayoutDashboard"],
     href: "/dashboard/marketing",
     group: "lab",
     displayOrder: 320,
@@ -522,7 +422,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "samples_list",
     labelEn: "Samples List",
     labelAr: "قائمة العينات",
-    icon: ICON_BY_NAME["FlaskConical"],
     href: "/samples",
     group: "lab",
     displayOrder: 330,
@@ -534,7 +433,6 @@ export const MENU_REGISTRY: Record<string, MenuEntry> = {
     key: "specifications_list",
     labelEn: "Specification List",
     labelAr: "قائمة المواصفات",
-    icon: ICON_BY_NAME["GitCommit"],
     href: "/specifications",
     group: "lab",
     displayOrder: 340,

@@ -25,47 +25,6 @@
  */
 
 /**
- * The permission catalogue — the 28 capability keys.
- *
- * The `group` is the admin UI's grouping ("samples", "tests", "nav", …).
- * The labels are NOT here: the admin UI reads the catalogue from
- * `GET /admin/permissions` in API mode, which carries the bilingual labels.
- * The mock copy below carries English labels only, for mock mode.
- */
-export const PERMISSION_KEYS = [
-  "dashboard.access",
-  "samples.read",
-  "samples.write",
-  "samples.reverse",
-  "sample_types.manage",
-  "tests.read",
-  "tests.write",
-  "test_list.manage",
-  "test_parameter.manage",
-  "quotations.write",
-  "client_requests.write",
-  "client_requests.te_decide",
-  "specifications.write",
-  "users.manage",
-  "users.directory.write",
-  "clients.manage",
-  "clients.link_portal_user",
-  "clients.access",
-  "reports.access",
-  "inventory.access",
-  "analytics.access",
-  "accounting.access",
-  "billing.access",
-  "portal.access",
-  "settings.access",
-  "test_approvals.access",
-  "scope.own_client",
-  "signature.hold",
-] as const;
-
-export type PermissionKey = (typeof PERMISSION_KEYS)[number];
-
-/**
  * The default permission set per role slug — the mock mirror of the
  * backend's `DEFAULT_ROLE_PERMISSIONS`.
  *

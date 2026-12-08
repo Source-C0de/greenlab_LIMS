@@ -1,9 +1,9 @@
-import { useEffect, useState } from "react";
 import {
   DEFAULT_ROLE_PERMISSIONS,
   DEFAULT_CUSTOM_ROLE_PERMISSIONS,
 } from "@/infrastructure/mock/data/rolePermissionCatalogue";
 import { ROLE_PERMISSION_MATRIX_STORAGE_KEY } from "@/shared/lib/menuStorageKeys";
+import { createLocalStore, useLocalStore, useStoreApi } from "@/presentation/hooks/useLocalStore";
 
 /**
  * The MOCK-MODE role × permission matrix.
@@ -75,53 +75,25 @@ function loadFromStorage(): MatrixMap {
   }
 }
 
-// Module-level singleton — shared across every consumer.
-let state: MatrixMap = loadFromStorage();
-const listeners = new Set<() => void>();
-
-function emit(): void {
-  for (const listener of listeners) listener();
-}
+const store = createLocalStore<MatrixMap>({
+  storageKey: STORAGE_KEY,
+  load: loadFromStorage,
+  serialize: (state) => {
+    const serializable: Serialized = {};
+    for (const role of Object.keys(state)) {
+      serializable[role] = Array.from(state[role]);
+    }
+    return serializable;
+  },
+});
 
 export function useRolePermissionMatrix() {
-  const [, force] = useState(0);
+  useLocalStore(store);
 
-  useEffect(() => {
-    // Re-read storage on mount in case another tab updated it.
-    state = loadFromStorage();
-    force((n) => n + 1);
+  return useStoreApi(() => ({
+    /** A counter that changes on every write — the invalidation signal. */
+    getVersion: (): number => store.getVersion(),
 
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY) {
-        state = loadFromStorage();
-        emit();
-      }
-    };
-    window.addEventListener("storage", onStorage);
-
-    const cb = () => force((n) => n + 1);
-    listeners.add(cb);
-    return () => {
-      listeners.delete(cb);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, []);
-
-  const persist = (next: MatrixMap): void => {
-    state = next;
-    try {
-      const serializable: Serialized = {};
-      for (const role of Object.keys(state)) {
-        serializable[role] = Array.from(state[role]);
-      }
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
-    } catch {
-      // localStorage may be unavailable (private mode, quota); keep in-memory state.
-    }
-    emit();
-  };
-
-  return {
     /**
      * The permission keys a role holds.
      *
@@ -131,36 +103,49 @@ export function useRolePermissionMatrix() {
      * is honoured as-is.
      */
     getRolePermissions: (role: string): string[] => {
-      const row = state[role];
+      const row = store.get()[role];
       if (row) return Array.from(row);
       const seed = DEFAULT_ROLE_PERMISSIONS[role] ?? DEFAULT_CUSTOM_ROLE_PERMISSIONS;
       return [...seed];
     },
 
     /** Does this role hold this permission key? */
-    has: (role: string, permissionKey: string): boolean =>
-      state[role]
-        ? state[role].has(permissionKey)
-        : (
-            DEFAULT_ROLE_PERMISSIONS[role] ?? DEFAULT_CUSTOM_ROLE_PERMISSIONS
-          ).includes(permissionKey),
+    has: (role: string, permissionKey: string): boolean => {
+      const row = store.get()[role];
+      if (row) return row.has(permissionKey);
+      const seed = DEFAULT_ROLE_PERMISSIONS[role] ?? DEFAULT_CUSTOM_ROLE_PERMISSIONS;
+      return seed.includes(permissionKey);
+    },
+
+    /**
+     * How many capabilities this role holds — without allocating the key
+     * array.
+     *
+     * The Roles table renders one count badge per role, so the allocating
+     * `getRolePermissions` meant N array copies per render.
+     */
+    getRolePermissionCount: (role: string): number => {
+      const row = store.get()[role];
+      if (row) return row.size;
+      const seed = DEFAULT_ROLE_PERMISSIONS[role] ?? DEFAULT_CUSTOM_ROLE_PERMISSIONS;
+      return seed.length;
+    },
 
     /** Replace a role's permission set wholesale (the PUT is a full replace). */
     setRole: (role: string, keys: string[]): void => {
-      const next: MatrixMap = { ...state, [role]: new Set(keys) };
-      persist(next);
+      store.set({ ...store.get(), [role]: new Set(keys) });
     },
 
     /** Reset one role back to its canonical defaults. */
     resetRole: (role: string): void => {
       const fresh = buildDefaultMap();
-      const next: MatrixMap = { ...state };
+      const next: MatrixMap = { ...store.get() };
       if (fresh[role]) {
         next[role] = fresh[role];
       } else {
         next[role] = new Set(DEFAULT_CUSTOM_ROLE_PERMISSIONS);
       }
-      persist(next);
+      store.set(next);
     },
-  };
+  }));
 }

@@ -1,12 +1,3 @@
-import {
-  ShieldCheck,
-  Users,
-  FlaskConical,
-  Briefcase,
-  Calculator,
-  ClipboardList,
-} from "lucide-react";
-
 /**
  * Roles that superadmin can enable/disable.
  *
@@ -184,6 +175,3 @@ export function getRoleEntry(slug: string): RoleEntry | undefined {
 
 /** All roles in display order (seeds first, then custom — see useRoleRegistry). */
 export const ALL_TOGGLEABLE_ROLES: string[] = Array.from(ROLE_REGISTRY.keys());
-
-/** Re-export the icons for the icon-picker (matches `iconName` strings). */
-export { ShieldCheck, Users, FlaskConical, Briefcase, Calculator, ClipboardList };

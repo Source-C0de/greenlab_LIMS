@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { isApiEnabled } from "@/infrastructure/api/api";
 import { useMyPermissions } from "@/infrastructure/api/tanstack-queries";
 import { mockPermissionsFor } from "@/infrastructure/mock/data/rolePermissionCatalogue";
@@ -71,11 +72,18 @@ export function usePermissions(): {
   // `undefined` means "the server has not decided yet" (pending, failed, or
   // API mode off). `null` means "the server has decided" — and then the
   // local seed is not consulted for any key.
-  const serverResolved = apiEnabled
-    ? myPermissions.data
-      ? new Set(myPermissions.data.permissions)
-      : null
-    : undefined;
+  //
+  // MEMOISED: the set is rebuilt from the query data on every render
+  // otherwise, and the sidebar asks about every catalogue key.
+  const serverResolved = useMemo(
+    () =>
+      apiEnabled
+        ? myPermissions.data
+          ? new Set(myPermissions.data.permissions)
+          : null
+        : undefined,
+    [apiEnabled, myPermissions.data],
+  );
 
   // The role the set was resolved FOR.
   //
@@ -104,7 +112,7 @@ export function usePermissions(): {
   // PARAMETER for exactly the same reason.
   const role = currentRole || user?.role || myPermissions.data?.role || "";
 
-  const permissions: ReadonlySet<string> = (() => {
+  const permissions: ReadonlySet<string> = useMemo(() => {
     if (isSuperadmin) {
       // The platform operator sees everything.
       return new Set(["*"]);
@@ -119,19 +127,24 @@ export function usePermissions(): {
     }
     // Mock mode — the local seed decides.
     return new Set(mockPermissionsFor(role));
-  })();
+  }, [isSuperadmin, serverResolved, role]);
 
-  const has = (key: string): boolean =>
-    isSuperadmin || permissions.has(key) || permissions.has("*");
+  return useMemo(
+    () => {
+      const has = (key: string): boolean =>
+        isSuperadmin || permissions.has(key) || permissions.has("*");
 
-  const hasAny = (...keys: string[]): boolean =>
-    isSuperadmin || keys.some((key) => has(key));
+      const hasAny = (...keys: string[]): boolean =>
+        isSuperadmin || keys.some((key) => has(key));
 
-  return {
-    permissions,
-    has,
-    hasAny,
-    isResolved: isSuperadmin || serverResolved !== undefined,
-    isSuperadmin,
-  };
+      return {
+        permissions,
+        has,
+        hasAny,
+        isResolved: isSuperadmin || serverResolved !== undefined,
+        isSuperadmin,
+      };
+    },
+    [permissions, isSuperadmin, serverResolved],
+  );
 }

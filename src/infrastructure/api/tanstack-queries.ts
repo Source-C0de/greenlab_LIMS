@@ -1033,11 +1033,18 @@ export function usePutRoleMenuPermissions(
     mutationFn: ({ slug, body }) => apiPutRoleMenuPermissions(slug, body, family),
     onSuccess: (data, { slug }) => {
       qc.setQueryData(roleKeys.matrix(slug, family), data);
-      // Drop every other role's matrix too. The PUT is a full replace for
-      // ONE role, but the sidebar reads one role at a time and the
-      // TanStack cache keys each role separately — invalidating the
-      // whole family makes sure no stale matrix survives elsewhere.
-      qc.invalidateQueries({ queryKey: roleKeys.all });
+      /*
+        Drop every OTHER role's matrix too. The PUT is a full replace for
+        ONE role, but the sidebar reads one role at a time and the
+        TanStack cache keys each role separately — invalidating the
+        matrix family makes sure no stale matrix survives elsewhere.
+
+        Scoped to the MATRIX sub-family, not the whole `roleKeys.all`:
+        that family also holds the permission catalogue, the role list and
+        the permission matrices — resources this PUT cannot change.
+        Dropping them forced a refetch while the modal was still open.
+      */
+      qc.invalidateQueries({ queryKey: [...roleKeys.all, "matrix"] });
       // The assignment changed on the server, so the RESOLVED menu set of
       // every user holding this role changed with it. Invalidate it so the
       // admin's own sidebar, and any mounted session of an affected user,
@@ -1137,7 +1144,18 @@ export function usePutRolePermissions(
     mutationFn: ({ slug, body }) => apiPutRolePermissions(slug, body, family),
     onSuccess: (data, { slug }) => {
       qc.setQueryData(roleKeys.permissions(slug, family), data);
-      qc.invalidateQueries({ queryKey: roleKeys.all });
+      /*
+        Invalidate ONLY the permission resources this PUT changed.
+
+        The whole `roleKeys.all` family would also drop the permission
+        CATALOGUE — reference data that a PUT cannot change — forcing a
+        refetch of it on every save while the modal is still open.
+      */
+      qc.invalidateQueries({ queryKey: roleKeys.resolvedPermissions(slug, family) });
+      // The assignment changed on the server, so the RESOLVED permission
+      // set of every user holding this role changed with it. Invalidate it
+      // so the admin's own sidebar, and any mounted session of an affected
+      // user, refetches.
       qc.invalidateQueries({ queryKey: myPermissionsKeys.all });
     },
   });

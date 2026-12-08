@@ -27,7 +27,7 @@ import { usePermissions } from "@/presentation/hooks/usePermissions";
 import { isApiEnabled } from "@/infrastructure/api/api";
 import type { ToggleableRole } from "@/infrastructure/mock/data/rolePermissions";
 import type { NavNode } from "@/presentation/lib/navCatalogue";
-import { buildSidebarRows } from "@/presentation/lib/sidebarRows";
+import { buildSidebarRows, type SidebarRowSpec } from "@/presentation/lib/sidebarRows";
 
 /**
  * The sidebar.
@@ -391,27 +391,25 @@ export function Sidebar({ isOpen }: SidebarProps) {
   //    promoted "Sample Receiving" from appearing on an unrelated page.
   const subMenuContainer = "ms-8 space-y-1 mt-1 border-s border-sidebar-border ps-2";
 
-  const childrenOf = (parentKey: string) => {
-    const children = renderRows.filter(
-      (row) => row.depth === 1 && row.parentKey === parentKey,
-    );
-    if (children.length === 0) return null;
+  /*
+    The depth-1 rows, grouped by their parent key.
 
-    const parent = renderRows.find((row) => row.key === parentKey);
-    if (!parent) return null;
+    Built ONCE instead of filtering `renderRows` inside each parent's
+    branch — the sidebar renders one sub-menu per top-level row, so the
+    old shape was O(rows × children) on every render.
+  */
+  const childrenByParent = new Map<string, SidebarRowSpec[]>();
+  for (const row of renderRows) {
+    if (row.depth !== 1 || !row.parentKey) continue;
+    const bucket = childrenByParent.get(row.parentKey);
+    if (bucket) bucket.push(row);
+    else childrenByParent.set(row.parentKey, [row]);
+  }
 
-    /*
-      The visibility gate is UNCHANGED in behaviour: the old expression was
-      `isActive || location.startsWith(item.href)`, and because `isActive`
-      already included `location === item.href`, that was logically identical
-      to `location.startsWith(item.href)` alone.
-
-      It can no longer be written in terms of `isActive`, because `isActive`
-      is now the SINGLE owner of the highlight: on `/samples` the child owns
-      it and the parent does not — yet the sub-menu must still render there.
-    */
-    if (!location.startsWith(parent.href)) return null;
-
+  /** The sub-menu container for one parent's children. */
+  const subMenu = (parentKey: string) => {
+    const children = childrenByParent.get(parentKey);
+    if (!children || children.length === 0) return null;
     return (
       <div className={subMenuContainer}>
         {children.map((child) => (
@@ -430,12 +428,26 @@ export function Sidebar({ isOpen }: SidebarProps) {
     );
   };
 
-  const promotedChildren = (parentKey: string) => {
-    const children = renderRows.filter(
-      (row) => row.depth === 1 && row.parentKey === parentKey,
-    );
-    if (children.length === 0) return null;
+  const childrenOf = (parentKey: string) => {
+    const parent = renderRows.find((row) => row.key === parentKey);
+    if (!parent) return null;
 
+    /*
+      The visibility gate is UNCHANGED in behaviour: the old expression was
+      `isActive || location.startsWith(item.href)`, and because `isActive`
+      already included `location === item.href`, that was logically identical
+      to `location.startsWith(item.href)` alone.
+
+      It can no longer be written in terms of `isActive`, because `isActive`
+      is now the SINGLE owner of the highlight: on `/samples` the child owns
+      it and the parent does not — yet the sub-menu must still render there.
+    */
+    if (!location.startsWith(parent.href)) return null;
+
+    return subMenu(parentKey);
+  };
+
+  const promotedChildren = (parentKey: string) => {
     /*
       A promoted child is ALWAYS rendered.
 
@@ -457,22 +469,7 @@ export function Sidebar({ isOpen }: SidebarProps) {
       sub-menu belongs to the parent's page, and showing it elsewhere
       would duplicate the parent's own children.
     */
-    return (
-      <div className={subMenuContainer}>
-        {children.map((child) => (
-          <SidebarRow
-            key={child.key}
-            href={child.href}
-            labelEn={child.labelEn}
-            labelAr={child.labelAr}
-            icon={child.icon}
-            isActive={isActiveRow(child.href, 1)}
-            isRtl={isRtl}
-            depth={1}
-          />
-        ))}
-      </div>
-    );
+    return subMenu(parentKey);
   };
 
   return (

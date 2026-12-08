@@ -50,6 +50,14 @@ export const ROLE_PERMISSION_MATRIX_STORAGE_KEY =
   "glims_role_permission_matrix_v1";
 
 /**
+ * The role ARCHIVE/ENABLE flag mirror.
+ *
+ * Distinct from the two matrices above: it records whether a role is
+ * enabled at all, not which menus it sees or which capabilities it holds.
+ */
+export const ROLE_PERMISSIONS_STORAGE_KEY = "glims_role_permissions_v1";
+
+/**
  * Every menu-permission key, for a blanket logout cleanup.
  *
  * `LEGACY_ROLE_MENU_MATRIX_STORAGE_KEY` is included on purpose: a browser
@@ -61,4 +69,6 @@ export const ALL_MENU_STORAGE_KEYS: readonly string[] = [
   ROLE_MENU_MATRIX_STORAGE_KEY,
   LEGACY_ROLE_MENU_MATRIX_STORAGE_KEY,
   USER_MENU_OVERRIDES_STORAGE_KEY,
+  ROLE_PERMISSION_MATRIX_STORAGE_KEY,
+  ROLE_PERMISSIONS_STORAGE_KEY,
 ];

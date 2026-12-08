@@ -31,18 +31,18 @@ export function useQuotationPdf(quotation: QuotationPdfIdentity) {
     disclosure surfaces too. The raw number is never written into the
     artifact, and never the internal draft uid.
 
-    The token is drawn fresh per render, so the filename changes between
-    downloads. That is the intended trade: the artifact is the client-facing
-    document, and the record is addressed by the real number in the staff
-    chrome.
+    The token is drawn FRESH, once per DOWNLOAD. Not per render (the
+    visible reference would flicker while the admin edits) and not
+    memoised on the quotation — `maskedQuotationNumber` is a SECURITY
+    function, and its contract (see `domain/quotation/model.ts`) is that
+    the printed token is not reproducible from the quotation.
   */
-  const reportId = maskedQuotationNumber(quotation) || "draft";
-
   const downloadPdf = useCallback(
     async (root: HTMLElement | null) => {
       if (!root) return;
       const sections = quotationPageSections(root);
       if (sections.length === 0) return;
+      const reportId = maskedQuotationNumber(quotation) || "draft";
       try {
         setDownloading(true);
         await buildAndDownloadPdf({
@@ -65,7 +65,7 @@ export function useQuotationPdf(quotation: QuotationPdfIdentity) {
         setDownloading(false);
       }
     },
-    [reportId],
+    [quotation],
   );
 
   return { downloadPdf, downloading };

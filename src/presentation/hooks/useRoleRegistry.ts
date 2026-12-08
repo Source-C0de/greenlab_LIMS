@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import {
   ShieldCheck,
   Users,
@@ -13,6 +12,11 @@ import {
   type ToggleableRole,
   type RoleEntry,
 } from "@/infrastructure/mock/data/rolePermissions";
+import {
+  createLocalStore,
+  useLocalStore,
+  useStoreApi,
+} from "@/presentation/hooks/useLocalStore";
 
 const STORAGE_KEY = "glims_role_registry_v1";
 const CUSTOM_STORAGE_KEY = "glims_custom_roles_v1";
@@ -141,68 +145,44 @@ function loadFromStorage(): Record<string, RoleMeta> {
 }
 
 // Module-level singleton.
-let state: Record<string, RoleMeta> = loadFromStorage();
-const listeners = new Set<() => void>();
-
-function emit(): void {
-  for (const listener of listeners) listener();
-}
+const store = createLocalStore<Record<string, RoleMeta>>({
+  storageKey: STORAGE_KEY,
+  load: loadFromStorage,
+  serialize: (state) => state,
+});
 
 export function useRoleRegistry() {
-  const [, force] = useState(0);
+  useLocalStore(store);
 
-  useEffect(() => {
-    state = loadFromStorage();
-    force((n) => n + 1);
-
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY || e.key === CUSTOM_STORAGE_KEY) {
-        state = loadFromStorage();
-        emit();
-      }
-    };
-    window.addEventListener("storage", onStorage);
-
-    const cb = () => force((n) => n + 1);
-    listeners.add(cb);
-    return () => {
-      listeners.delete(cb);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, []);
-
-  const persist = (next: Record<string, RoleMeta>): void => {
-    state = next;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // localStorage may be unavailable; keep in-memory state.
-    }
-    emit();
-  };
-
-  return {
+  return useStoreApi(() => ({
     /** Read-only snapshot of one role's metadata. */
-    getMeta: (role: ToggleableRole): RoleMeta | undefined =>
-      state[role] ? { ...state[role] } : undefined,
+    getMeta: (role: ToggleableRole): RoleMeta | undefined => {
+      const entry = store.get()[role];
+      return entry ? { ...entry } : undefined;
+    },
 
     /** Resolve the icon component for a role (string → component). */
     getIcon: (role: ToggleableRole): LucideIcon =>
-      ICON_BY_NAME[state[role]?.iconName ?? "ShieldCheck"] ?? ShieldCheck,
+      ICON_BY_NAME[store.get()[role]?.iconName ?? "ShieldCheck"] ?? ShieldCheck,
 
     /** All roles (seeds first, then custom — insertion order). */
-    listAll: (): RoleMeta[] => Object.values(state),
+    listAll: (): RoleMeta[] => Object.values(store.get()),
+
+    /** A counter that changes on every write — the invalidation signal. */
+    getVersion: (): number => store.getVersion(),
 
     /** Update one role's editable fields. The slug is the key, never changes. */
     updateMeta: (role: ToggleableRole, patch: Partial<RoleMeta>): void => {
+      const state = store.get();
       if (!state[role]) return;
-      persist({ ...state, [role]: { ...state[role], ...patch } });
+      store.set({ ...state, [role]: { ...state[role], ...patch } });
     },
 
     /** Reset one role back to the seed. */
     resetMeta: (role: ToggleableRole): void => {
       const fresh = buildDefaultMap();
-      persist({ ...state, [role]: fresh[role] });
+      const state = store.get();
+      store.set({ ...state, [role]: fresh[role] });
     },
 
     /**
@@ -210,13 +190,14 @@ export function useRoleRegistry() {
      * adds an entry to the registry. Throws on slug collision.
      */
     addRole: (entry: RoleEntry): void => {
+      const state = store.get();
       if (state[entry.slug]) {
         throw new Error(`Role already exists: ${entry.slug}`);
       }
       const customs = loadCustomRoles();
       customs[entry.slug] = entry;
       persistCustomRoles(customs);
-      persist({
+      store.set({
         ...state,
         [entry.slug]: {
           ...entry,
@@ -234,9 +215,9 @@ export function useRoleRegistry() {
         delete customs[slug];
         persistCustomRoles(customs);
       }
-      const next = { ...state };
+      const next = { ...store.get() };
       delete next[slug];
-      persist(next);
+      store.set(next);
     },
-  };
+  }));
 }

@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { isApiEnabled } from "@/infrastructure/api/api";
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 import type { TokenFamily } from "@/infrastructure/api/auth";
@@ -75,9 +76,18 @@ export function useMenuCatalogue(
   const entries: readonly MenuCatalogueEntry[] =
     apiEnabled && query.data ? query.data : localCatalogue();
 
+  /*
+    The nav tree is MEMOISED: `buildNav` sorts and maps the whole
+    catalogue, and the sidebar re-renders on every location change — so
+    rebuilding the tree each time was pure waste. `localCatalogue()` is
+    itself cached at module level, so the mock-mode entries keep a stable
+    identity and this memo holds.
+  */
+  const nav = useMemo(() => buildNav(entries), [entries]);
+
   return {
     entries,
-    nav: buildNav(entries),
+    nav,
     isResolved: !apiEnabled || query.data !== undefined,
     isFromServer: apiEnabled && query.data !== undefined,
   };

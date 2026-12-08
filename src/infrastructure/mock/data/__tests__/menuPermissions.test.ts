@@ -141,7 +141,6 @@ describe("menu-key registry", () => {
     for (const key of MENU_KEY_LIST) {
       const entry = MENU_REGISTRY[key];
       expect(entry.iconName, `${key} has no icon name`).not.toBe("");
-      expect(entry.icon, `${key} has no icon component`).toBeDefined();
     }
   });
 });

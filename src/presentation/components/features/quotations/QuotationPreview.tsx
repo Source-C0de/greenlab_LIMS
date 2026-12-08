@@ -582,6 +582,36 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
       onChange({ ...quotation, ...changes });
     };
 
+    /**
+     * The PRINTED reference token.
+     *
+     * `maskedQuotationNumber` draws a FRESH random token on every call —
+     * that is its security property (see `domain/quotation/model.ts`): the
+     * token is not derived from the number, so it cannot be inverted back
+     * to the serial. Calling it inline during render made the visible
+     * reference FLICKER on every re-render, so it is held in a REF here:
+     * drawn once, redrawn only when the quotation's identity changes.
+     *
+     * A REF, not a memo — a memo keyed on the quotation's identity would
+     * make the token reproducible from the record, which is exactly what
+     * the domain function exists to prevent.
+     */
+    const quotationKey = quotation.id ?? quotation.draftNumber ?? "";
+    const printedReferenceRef = useRef<{
+      key: string;
+      token: string;
+    } | null>(null);
+    if (
+      printedReferenceRef.current === null ||
+      printedReferenceRef.current.key !== quotationKey
+    ) {
+      printedReferenceRef.current = {
+        key: quotationKey,
+        token: maskedQuotationNumber(quotation),
+      };
+    }
+    const printedReference = printedReferenceRef.current.token;
+
     const totals = computeTotals(
       quotation.lineItems,
       quotation.discountType,
@@ -1278,7 +1308,7 @@ export const QuotationPreview = forwardRef<HTMLDivElement, QuotationPreviewProps
               className="font-semibold tabular-nums text-black"
               title="Reference token — the real quotation number is withheld for confidentiality"
             >
-              {maskedQuotationNumber(quotation)}
+              {printedReference}
             </span>
           </span>
 

@@ -115,6 +115,16 @@ const EMPTY_EDIT: EditForm = {
   landingRoute: "",
 };
 
+/**
+ * The empty server role list.
+ *
+ * Module-level, so it has a STABLE identity: `rolesQuery.data ?? []`
+ * would allocate a fresh array on every render, which would change the
+ * identity of the `roleList` memo's dependency and defeat the memo
+ * entirely.
+ */
+const EMPTY_ROLES: ApiRole[] = [];
+
 const EMPTY_ADD: EditForm & { slug: string } = {
   slug: "",
   labelEn: "",
@@ -220,10 +230,29 @@ export default function RolesAdmin() {
   const deleteMut = useDeleteRole(family);
   const putMatrixMut = usePutRoleMenuPermissions(family);
 
-  // The list of roles to render. In API mode the server is the source of
-  // truth. In mock mode, the registry's seed + custom list.
-  const apiRoles: ApiRole[] = rolesQuery.data ?? [];
-  const mockRoleList = localRoleAdmin.list();
+  /*
+    The list of roles to render. In API mode the server is the source of
+    truth. In mock mode, the registry's seed + custom list.
+
+    `?? EMPTY_ROLES` — a MODULE-level constant, because `?? []` allocates
+    a FRESH array on every render, which would change `apiRoles`' identity
+    on every render and defeat the `roleList` memo below.
+  */
+  const apiRoles: ApiRole[] = rolesQuery.data ?? EMPTY_ROLES;
+
+  /*
+    The write counters of the three local stores — the invalidation signal
+    for the `roleList` memo. See `useLocalStore`'s `getVersion`.
+  */
+  const registryVersion = localRegistry.getVersion();
+  const matrixVersion = localMatrix.getVersion();
+  const permissionMatrixVersion = localPermissionMatrix.getVersion();
+
+  const mockRoleList = useMemo(
+    () => localRoleAdmin.list(),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [localRoleAdmin, registryVersion, matrixVersion, permissionMatrixVersion],
+  );
 
   // Snapshot of the role being edited (for the If-Match header).
   const [editingUpdatedAt, setEditingUpdatedAt] = useState<string | null>(null);
@@ -249,39 +278,58 @@ export default function RolesAdmin() {
     updatedAt: string;
   }
 
-  const roleList: RoleVM[] = api
-    ? apiRoles.map((r) => ({
-        slug: r.role,
-        labelEn: r.labelEn,
-        labelAr: r.labelAr,
-        descriptionEn: r.descriptionEn,
-        descriptionAr: r.descriptionAr,
-        iconName: r.iconName,
-        isActive: r.isActive,
-        isCustom: r.isCustom,
-        isTenantAdmin: r.isTenantAdmin,
-        isPortalUser: r.isPortalUser,
-        landingRoute: r.landingRoute,
-        updatedAt: r.updatedAt,
-      }))
-    : mockRoleList.map((r) => {
-        const meta = localRegistry.getMeta(r.slug);
-        return {
-          slug: r.slug,
-          labelEn: r.labelEn,
-          labelAr: r.labelAr,
-          descriptionEn: r.descriptionEn,
-          descriptionAr: r.descriptionAr,
-          iconName: r.iconName,
-          isActive: !localRoleAdmin.isArchived(r.slug),
-          isCustom: !localRoleAdmin.isFixed(r.slug),
-          isTenantAdmin: meta?.isTenantAdmin ?? false,
-          isPortalUser: meta?.isPortalUser ?? false,
-          landingRoute: meta?.landingRoute ?? null,
-          // No real updatedAt in mock mode; supply a stable value for parity.
-          updatedAt: "mock",
-        };
-      });
+  /*
+    The resolved view-model — MEMOISED, because the page re-renders on
+    every keystroke in the Add/Edit dialogs and this rebuilds the whole
+    `RoleVM[]` for every role, on every keystroke.
+  */
+  const roleList: RoleVM[] = useMemo(
+    () =>
+      api
+        ? apiRoles.map((r) => ({
+            slug: r.role,
+            labelEn: r.labelEn,
+            labelAr: r.labelAr,
+            descriptionEn: r.descriptionEn,
+            descriptionAr: r.descriptionAr,
+            iconName: r.iconName,
+            isActive: r.isActive,
+            isCustom: r.isCustom,
+            isTenantAdmin: r.isTenantAdmin,
+            isPortalUser: r.isPortalUser,
+            landingRoute: r.landingRoute,
+            updatedAt: r.updatedAt,
+          }))
+        : mockRoleList.map((r) => {
+            const meta = localRegistry.getMeta(r.slug);
+            return {
+              slug: r.slug,
+              labelEn: r.labelEn,
+              labelAr: r.labelAr,
+              descriptionEn: r.descriptionEn,
+              descriptionAr: r.descriptionAr,
+              iconName: r.iconName,
+              isActive: !localRoleAdmin.isArchived(r.slug),
+              isCustom: !localRoleAdmin.isFixed(r.slug),
+              isTenantAdmin: meta?.isTenantAdmin ?? false,
+              isPortalUser: meta?.isPortalUser ?? false,
+              landingRoute: meta?.landingRoute ?? null,
+              // No real updatedAt in mock mode; supply a stable value for parity.
+              updatedAt: "mock",
+            };
+          }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [
+      api,
+      apiRoles,
+      mockRoleList,
+      localRegistry,
+      localRoleAdmin,
+      registryVersion,
+      matrixVersion,
+      permissionMatrixVersion,
+    ],
+  );
 
   function getRole(slug: string): RoleVM | undefined {
     return roleList.find((r) => r.slug === slug);
@@ -366,6 +414,25 @@ export default function RolesAdmin() {
       }))
       .filter((g) => g.nodes.length > 0);
   }, [catalogueEntries, groupOrder]);
+
+  /**
+   * Catalogue key → its direct children's keys.
+   *
+   * Built once from the grouped tree so the bulk parent-tick does not scan
+   * every group and node on each toggle.
+   */
+  const childKeysByKey = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const group of menuKeyGroups) {
+      for (const node of group.nodes) {
+        map.set(
+          node.key,
+          node.children.map((c) => c.key),
+        );
+      }
+    }
+    return map;
+  }, [menuKeyGroups]);
 
   const menuKeys: string[] = useMemo(
     () =>
@@ -768,14 +835,13 @@ export default function RolesAdmin() {
   /**
    * The catalogue children of a key — the keys a bulk parent-tick brings
    * along. Direct children only; the catalogue is two levels deep.
+   *
+   * Read from a `Map` built once alongside `menuKeyGroups`, rather than by
+   * scanning every group and node on each call — this runs on every
+   * checkbox toggle.
    */
   function childKeysOf(key: string): string[] {
-    for (const group of menuKeyGroups) {
-      for (const node of group.nodes) {
-        if (node.key === key) return node.children.map((c) => c.key);
-      }
-    }
-    return [];
+    return childKeysByKey.get(key) ?? [];
   }
 
   /**
@@ -929,13 +995,13 @@ export default function RolesAdmin() {
                 // so we always know it. In API mode the count would cost one
                 // request per role, so we show `—` until the modal has been
                 // opened — the modal is the authoritative view in both modes.
-                const count = localMatrix.getRoleKeys(entry.slug).length;
+                const count = localMatrix.getRoleKeyCount(entry.slug);
                 // The permission count. In mock mode this is free (local
                 // store), so we always know it. In API mode the count would
                 // cost one request per role, so we show `—` — the modal is
                 // the authoritative view in both modes.
                 const permCount =
-                  localPermissionMatrix.getRolePermissions(entry.slug).length;
+                  localPermissionMatrix.getRolePermissionCount(entry.slug);
                 return (
                   <TableRow
                     key={entry.slug}

@@ -37,7 +37,7 @@
  * laboratory admin's request is never executed with platform authority.
  */
 
-import { apiFetch, fetchEnvelope } from "@/infrastructure/api/api";
+import { fetchEnvelope } from "@/infrastructure/api/api";
 import { getSuperadminToken, getToken } from "@/infrastructure/api/auth";
 import type { TokenFamily } from "@/infrastructure/api/auth";
 
@@ -132,6 +132,3 @@ export async function listMenuCatalogue(
   );
   return raw.map(normalizeCatalogueEntry);
 }
-
-/** Re-exported so callers do not need to reach into `api.ts` for the primitive. */
-export { apiFetch };

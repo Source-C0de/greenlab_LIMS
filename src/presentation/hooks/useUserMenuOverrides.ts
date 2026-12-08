@@ -1,15 +1,15 @@
-import { useEffect, useState } from "react";
 import { type MenuKey } from "@/infrastructure/mock/data/menuPermissions";
 import {
   mockUserMenuOverrides,
   type OverrideEffect,
 } from "@/infrastructure/mock/data/user-menu-overrides";
 import { USER_MENU_OVERRIDES_STORAGE_KEY } from "@/shared/lib/menuStorageKeys";
-
-const STORAGE_KEY = USER_MENU_OVERRIDES_STORAGE_KEY;
+import { createLocalStore, useLocalStore, useStoreApi } from "@/presentation/hooks/useLocalStore";
 
 /** Per-user override map. Absent keys = inherit from role default. */
 type OverridesMap = Record<string, Partial<Record<MenuKey, OverrideEffect>>>;
+
+type Serialized = Record<string, Record<string, OverrideEffect>>;
 
 /** Build the seed from `mockUserMenuOverrides`. */
 function buildDefaultMap(): OverridesMap {
@@ -21,12 +21,10 @@ function buildDefaultMap(): OverridesMap {
   return map;
 }
 
-type Serialized = Record<string, Record<string, OverrideEffect>>;
-
 function loadFromStorage(): OverridesMap {
   if (typeof window === "undefined") return buildDefaultMap();
   try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
+    const raw = window.localStorage.getItem(USER_MENU_OVERRIDES_STORAGE_KEY);
     if (!raw) return buildDefaultMap();
     return JSON.parse(raw) as OverridesMap;
   } catch {
@@ -34,57 +32,28 @@ function loadFromStorage(): OverridesMap {
   }
 }
 
-// Module-level singleton.
-let state: OverridesMap = loadFromStorage();
-const listeners = new Set<() => void>();
-
-function emit(): void {
-  for (const listener of listeners) listener();
-}
+const store = createLocalStore<OverridesMap>({
+  storageKey: USER_MENU_OVERRIDES_STORAGE_KEY,
+  load: loadFromStorage,
+  serialize: (state) => state,
+});
 
 export function useUserMenuOverrides() {
-  const [, force] = useState(0);
+  useLocalStore(store);
 
-  useEffect(() => {
-    state = loadFromStorage();
-    force((n) => n + 1);
+  return useStoreApi(() => ({
+    /** A counter that changes on every write — the invalidation signal. */
+    getVersion: (): number => store.getVersion(),
 
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY) {
-        state = loadFromStorage();
-        emit();
-      }
-    };
-    window.addEventListener("storage", onStorage);
-
-    const cb = () => force((n) => n + 1);
-    listeners.add(cb);
-    return () => {
-      listeners.delete(cb);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, []);
-
-  const persist = (next: OverridesMap): void => {
-    state = next;
-    try {
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
-    } catch {
-      // localStorage may be unavailable; keep in-memory state.
-    }
-    emit();
-  };
-
-  return {
     /**
      * Returns `"grant" | "deny"` for an explicit override, or `null` to inherit.
      *
      * The key is a plain `string`, not the `MenuKey` union: the catalogue is
-     * SERVER-owned now (ADR 0012), so a key the SPA has no constant for is a
-     * legitimate input. An unknown key has no override, so it inherits.
+     * SERVER-owned now (ADR 0012), so a key the SPA has no constant for is
+     * a legitimate input. An unknown key has no override, so it inherits.
      */
     getOverride: (userId: string, key: string): OverrideEffect | null => {
-      return state[userId]?.[key as MenuKey] ?? null;
+      return store.get()[userId]?.[key as MenuKey] ?? null;
     },
 
     /**
@@ -96,6 +65,7 @@ export function useUserMenuOverrides() {
       key: MenuKey,
       effect: OverrideEffect | null,
     ): void => {
+      const state = store.get();
       const next: OverridesMap = { ...state, [userId]: { ...(state[userId] ?? {}) } };
       if (effect === null) {
         delete next[userId][key];
@@ -103,14 +73,14 @@ export function useUserMenuOverrides() {
       } else {
         next[userId][key] = effect;
       }
-      persist(next);
+      store.set(next);
     },
 
     /** Reset every override for one user back to the role default. */
     clearForUser: (userId: string): void => {
-      const next: OverridesMap = { ...state };
+      const next: OverridesMap = { ...store.get() };
       delete next[userId];
-      persist(next);
+      store.set(next);
     },
-  };
+  }));
 }
