@@ -41,7 +41,7 @@ export default function OtpVerify() {
     try {
       const response = await verifyOtp({ email: email.trim(), code: value });
       const user = applyLoginResponse(response);
-      setLocation(redirectForRole(user.role));
+      setLocation(redirectForRole(user.role, user.landingRoute));
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
         setError("Invalid or expired code. Please try again.");

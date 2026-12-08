@@ -7,6 +7,7 @@ import {
   ClipboardCheck,
 } from "lucide-react";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { usePermissions } from "@/presentation/hooks/usePermissions";
 
 interface SampleHeaderProps {
   sample: {
@@ -30,14 +31,21 @@ export function SampleHeader({
   onAssignAnalyst,
   onReview,
 }: SampleHeaderProps) {
-  const { language, currentRole } = useAppContext();
+  const { language } = useAppContext();
   const isRtl = language === "ar";
 
-  const canReview =
-    !!onReview &&
-    (currentRole === "lab_manager" ||
-      currentRole === "admin" ||
-      currentRole === "superadmin");
+  // The server-resolved permission set (ADR 0011). A role slug is tenant-
+  // defined, so a hardcoded role check would deny a custom role that the
+  // tenant admin granted the capability to. Gating on the permission means
+  // ANY role holding it — seeded or created at runtime — gets the action.
+  const permissions = usePermissions();
+
+  // Reversing a sample stage is `samples.reverse`, not a role check.
+  const canReview = !!onReview && permissions.has("samples.reverse");
+
+  // `scope.own_client` marks a portal-scoped user: they only ever see their
+  // own client's records, so the lab-side actions are hidden for them.
+  const isOwnClientScope = permissions.has("scope.own_client");
 
   return (
     <div className="sticky top-0 z-20 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60 border-b pb-4 mb-6">
@@ -112,7 +120,7 @@ export function SampleHeader({
             </Button>
           )}
 
-          {currentRole !== "client" && (
+          {!isOwnClientScope && (
             <>
               <Button variant="outline" size="sm" onClick={onAssignAnalyst}>
                 <UserPlus className="mr-2 h-4 w-4" />{" "}

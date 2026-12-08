@@ -1,3 +1,4 @@
+import { useMemo } from "react";
 import { useRoleRegistry } from "@/presentation/hooks/useRoleRegistry";
 import { useRolePermissions } from "@/presentation/hooks/useRolePermissions";
 import { useRoleMenuMatrix } from "@/presentation/hooks/useRoleMenuMatrix";
@@ -29,6 +30,16 @@ interface CreateRoleInput {
   descriptionEn: string;
   descriptionAr: string;
   iconName: string;
+  /**
+   * The two role FLAGS (ADR 0011 D3/D4) and the landing route.
+   *
+   * Optional so the existing callers (which predate the flags) keep
+   * compiling; a role created without them is neither a tenant admin nor
+   * a portal user.
+   */
+  isTenantAdmin?: boolean;
+  isPortalUser?: boolean;
+  landingRoute?: string | null;
 }
 
 /**
@@ -44,6 +55,17 @@ export function useRoleAdmin() {
   const registry = useRoleRegistry();
   const rolePerms = useRolePermissions();
   const matrix = useRoleMenuMatrix();
+
+  /*
+    The three stores' write counters — the invalidation signal for
+    everything derived from them. See `useLocalStore`'s `getVersion`.
+
+    Reading them HERE (rather than inside the memo) is what makes this
+    hook re-render on a write; the memo below then recomputes.
+  */
+  const registryVersion = registry.getVersion();
+  const rolePermsVersion = rolePerms.getVersion();
+  const matrixVersion = matrix.getVersion();
 
   function isFixed(slug: string): boolean {
     return (FIXED_ROLE_SLUGS as readonly string[]).includes(slug);
@@ -84,6 +106,9 @@ export function useRoleAdmin() {
       descriptionEn: input.descriptionEn.trim(),
       descriptionAr: input.descriptionAr.trim(),
       iconName: input.iconName,
+      isTenantAdmin: input.isTenantAdmin ?? false,
+      isPortalUser: input.isPortalUser ?? false,
+      landingRoute: input.landingRoute ?? null,
     };
     registry.addRole(entry);
     rolePerms.addRole(entry.slug, true);
@@ -122,41 +147,63 @@ export function useRoleAdmin() {
     matrix.resetRole(slug);
   }
 
-  return {
-    /** Validate without throwing — for live form feedback. */
-    validateCreate,
+  /*
+    The API object is rebuilt when one of the three stores changes.
 
-    /** Create a custom role. Throws `CreateRoleError` on failure. */
-    create,
+    Its methods close over the module-level state of the stores, so they
+    never need to change — but the DERIVED values they return (`list`,
+    `isArchived`) do. So the memo depends on the write counters, not on
+    the API identities: the API identities never change, and depending on
+    them would freeze the derived values forever.
 
-    /** Archive (isActive = false). Reversible via `restore`. */
-    archive,
+    The counters are read into local variables above so the dependency
+    array is a list of primitives.
+  */
+  return useMemo(
+    () => ({
+      /** Validate without throwing — for live form feedback. */
+      validateCreate,
 
-    /** Restore (isActive = true). */
-    restore,
+      /** Create a custom role. Throws `CreateRoleError` on failure. */
+      create,
 
-    /** Hard-delete a custom role. Throws on fixed-role slugs. */
-    hardDelete,
+      /** Archive (isActive = false). Reversible via `restore`. */
+      archive,
 
-    /** True if slug is one of the 6 fixed toggleable roles. */
-    isFixed,
+      /** Restore (isActive = true). */
+      restore,
 
-    /** All roles (seeds first, then custom). */
-    list: (): RoleEntry[] => {
-      // Re-derive from registry so labels/icons reflect edits too.
-      return registry
-        .listAll()
-        .map((m) => ({
-          slug: m.slug,
-          labelEn: m.labelEn,
-          labelAr: m.labelAr,
-          descriptionEn: m.descriptionEn,
-          descriptionAr: m.descriptionAr,
-          iconName: m.iconName,
-        }));
-    },
+      /** Hard-delete a custom role. Throws on fixed-role slugs. */
+      hardDelete,
 
-    /** Whether a role is currently archived. */
-    isArchived: (slug: string): boolean => !rolePerms.isEnabled(slug),
-  };
+      /** True if slug is one of the 6 fixed toggleable roles. */
+      isFixed,
+
+      /** All roles (seeds first, then custom). */
+      list: (): RoleEntry[] => {
+        // Re-derive from registry so labels/icons reflect edits too.
+        return registry
+          .listAll()
+          .map((m) => ({
+            slug: m.slug,
+            labelEn: m.labelEn,
+            labelAr: m.labelAr,
+            descriptionEn: m.descriptionEn,
+            descriptionAr: m.descriptionAr,
+            iconName: m.iconName,
+            isTenantAdmin: m.isTenantAdmin,
+            isPortalUser: m.isPortalUser,
+            landingRoute: m.landingRoute,
+          }));
+      },
+
+      /** Whether a role is currently archived. */
+      isArchived: (slug: string): boolean => !rolePerms.isEnabled(slug),
+    }),
+    // The counters are the invalidation signal; the API identities are
+    // stable by construction and would freeze the memo if they were the
+    // only deps.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [registry, rolePerms, matrix, registryVersion, rolePermsVersion, matrixVersion],
+  );
 }

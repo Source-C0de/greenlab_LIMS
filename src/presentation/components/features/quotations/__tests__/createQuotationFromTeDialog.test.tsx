@@ -16,6 +16,18 @@
  * THIS FILE PINS THAT: the stubbed `list` below deliberately returns a work
  * order whose `testRows` is `[]` — the API-mode shape — so a regression to
  * reading the list row fails here rather than in production.
+ *
+ * ── Why the dialog is rendered inside an authenticated tree ───────────────
+ *
+ * The dialog's gate is now SERVER-RESOLVED: it asks
+ * `usePermissions()` whether the signed-in user holds `quotations.write`,
+ * replacing a hardcoded `["admin", "lab_manager"]` role allow-list. That
+ * hook reads the session through `useAuth()`, so the tree needs an
+ * `AuthProvider` — and the session must belong to a role that HOLDS the
+ * permission, or the dialog renders its access-denied state and the tests
+ * below can never reach the list.
+ *
+ * `admin` is the role used here because the old allow-list admitted it.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -28,7 +40,11 @@ import {
 } from "@testing-library/react";
 
 import { CreateQuotationFromTeDialog } from "@/presentation/components/features/quotations/CreateQuotationFromTeDialog";
-import { AppProvider } from "@/presentation/providers/AppContext";
+import {
+  AuthenticatedProviders,
+  setTenantSession,
+  userForRole,
+} from "@/presentation/testing/sessionStub";
 import { container } from "@/infrastructure/di/container";
 import { Ok } from "@/domain/shared/result";
 import type { WorkOrder, WorkOrderTestRow } from "@/domain/workOrder/model";
@@ -79,10 +95,14 @@ function testRow(id: string, testRequired: string): WorkOrderTestRow {
 describe("CreateQuotationFromTeDialog — the TE's tests come from the test-rows route", () => {
   let originalWorkOrders: typeof container.workOrders;
   let originalQuotations: typeof container.quotations;
+  let originalAuth: typeof container.auth;
 
   beforeEach(() => {
     originalWorkOrders = container.workOrders;
     originalQuotations = container.quotations;
+    originalAuth = container.auth;
+    // `admin` holds `quotations.write`, so the dialog's gate opens.
+    setTenantSession(userForRole("admin"));
     (container as { workOrders: typeof container.workOrders }).workOrders = {
       ...originalWorkOrders,
       // The list carries NO tests — the API-mode shape.
@@ -114,18 +134,19 @@ describe("CreateQuotationFromTeDialog — the TE's tests come from the test-rows
       originalWorkOrders;
     (container as { quotations: typeof container.quotations }).quotations =
       originalQuotations;
+    (container as { auth: typeof container.auth }).auth = originalAuth;
     cleanup();
   });
 
   function renderDialog() {
     return render(
-      <AppProvider>
+      <AuthenticatedProviders>
         <CreateQuotationFromTeDialog
           isOpen
           onClose={() => {}}
           onPick={() => {}}
         />
-      </AppProvider>,
+      </AuthenticatedProviders>,
     );
   }
 
@@ -186,6 +207,7 @@ describe("CreateQuotationFromTeDialog — the TE's tests come from the test-rows
 describe("CreateQuotationFromTeDialog — an already-quoted TE stays listed and is marked", () => {
   let originalWorkOrders: typeof container.workOrders;
   let originalQuotations: typeof container.quotations;
+  let originalAuth: typeof container.auth;
 
   function quotationFor(workOrderId: string, id: string): Quotation {
     return {
@@ -214,6 +236,9 @@ describe("CreateQuotationFromTeDialog — an already-quoted TE stays listed and 
   beforeEach(() => {
     originalWorkOrders = container.workOrders;
     originalQuotations = container.quotations;
+    originalAuth = container.auth;
+    // `admin` holds `quotations.write`, so the dialog's gate opens.
+    setTenantSession(userForRole("admin"));
     (container as { workOrders: typeof container.workOrders }).workOrders = {
       ...originalWorkOrders,
       list: async () =>
@@ -242,18 +267,19 @@ describe("CreateQuotationFromTeDialog — an already-quoted TE stays listed and 
       originalWorkOrders;
     (container as { quotations: typeof container.quotations }).quotations =
       originalQuotations;
+    (container as { auth: typeof container.auth }).auth = originalAuth;
     cleanup();
   });
 
   function renderDialog() {
     return render(
-      <AppProvider>
+      <AuthenticatedProviders>
         <CreateQuotationFromTeDialog
           isOpen
           onClose={() => {}}
           onPick={() => {}}
         />
-      </AppProvider>,
+      </AuthenticatedProviders>,
     );
   }
 

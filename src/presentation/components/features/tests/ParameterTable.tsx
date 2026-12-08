@@ -4,6 +4,7 @@ import { Input } from "@/shared/ui/input";
 import { Badge } from "@/shared/ui/badge";
 import { Check, X, AlertCircle } from "lucide-react";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { usePermissions } from "@/presentation/hooks/usePermissions";
 import type { TestLimitType } from "@/infrastructure/mock/data/specifications";
 
 export interface Parameter {
@@ -26,8 +27,12 @@ interface ParameterTableProps {
 }
 
 export function ParameterTable({ parameters, onUpdate }: ParameterTableProps) {
-  const { language, currentRole } = useAppContext();
+  const { language } = useAppContext();
   const isRtl = language === "ar";
+
+  // Server-resolved permission set (ADR 0011). `scope.own_client` marks a
+  // portal-scoped user, who may read results but must not type them in.
+  const permissions = usePermissions();
   const [localParams, setLocalParams] = useState<Parameter[]>(parameters);
 
   useEffect(() => {
@@ -129,7 +134,7 @@ export function ParameterTable({ parameters, onUpdate }: ParameterTableProps) {
                 <Input
                   value={param.value}
                   onChange={(e) => handleValueChange(param.id, e.target.value)}
-                  disabled={currentRole === 'client'}
+                  disabled={permissions.has("scope.own_client")}
                   className={`h-8 w-24 sm:w-32 ${param.status === 'Fail' ? 'border-red-500 focus-visible:ring-red-500' : ''}`}
                   placeholder="0.00"
                 />

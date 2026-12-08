@@ -1,4 +1,3 @@
-import { useEffect, useState } from "react";
 import {
   MENU_KEY_LIST,
   isMenuKey,
@@ -9,6 +8,7 @@ import {
   mockRoleMenuPermissions,
 } from "@/infrastructure/mock/data/role-menu-permissions";
 import { ROLE_MENU_MATRIX_STORAGE_KEY } from "@/shared/lib/menuStorageKeys";
+import { createLocalStore, useLocalStore, useStoreApi } from "@/presentation/hooks/useLocalStore";
 
 /**
  * Storage key version 2.
@@ -85,98 +85,91 @@ function loadFromStorage(): MatrixMap {
   }
 }
 
-// Module-level singleton — shared across every consumer of useRoleMenuMatrix.
-let state: MatrixMap = loadFromStorage();
-const listeners = new Set<() => void>();
-
-function emit(): void {
-  for (const listener of listeners) listener();
-}
+const store = createLocalStore<MatrixMap>({
+  storageKey: STORAGE_KEY,
+  load: loadFromStorage,
+  serialize: (state) => {
+    const serializable: Serialized = {};
+    for (const role of Object.keys(state)) {
+      serializable[role] = Array.from(state[role]);
+    }
+    return serializable;
+  },
+});
 
 export function useRoleMenuMatrix() {
-  const [, force] = useState(0);
+  useLocalStore(store);
 
-  useEffect(() => {
-    // Re-read storage on mount in case another tab updated it.
-    state = loadFromStorage();
-    force((n) => n + 1);
+  return useStoreApi(() => ({
+    /** A counter that changes on every write — the invalidation signal. */
+    getVersion: (): number => store.getVersion(),
 
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === STORAGE_KEY) {
-        state = loadFromStorage();
-        emit();
-      }
-    };
-    window.addEventListener("storage", onStorage);
-
-    const cb = () => force((n) => n + 1);
-    listeners.add(cb);
-    return () => {
-      listeners.delete(cb);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, []);
-
-  const persist = (next: MatrixMap): void => {
-    state = next;
-    try {
-      const serializable: Serialized = {};
-      for (const role of Object.keys(state)) {
-        serializable[role] = Array.from(state[role]);
-      }
-      window.localStorage.setItem(STORAGE_KEY, JSON.stringify(serializable));
-    } catch {
-      // localStorage may be unavailable (private mode, quota); keep in-memory state.
-    }
-    emit();
-  };
-
-  return {
     /**
      * Is this key enabled for this role?
      *
-     * A role with no persisted row falls back to its seed set, so a
-     * newly-created custom role is usable before the admin has opened
-     * "Assign Menus" for it. A role with a persisted but EMPTY row is
-     * honoured as-is — that is the "assign no menus" case, and it must
-     * stay empty rather than silently reverting to the seed.
+     * The key is a plain `string`, not the `MenuKey` union: the catalogue is
+     * SERVER-owned now (ADR 0012), so a key the SPA has no constant for is a
+     * legitimate input. An unknown key has no cell in the row, so it is
+     * "not enabled" — a role is never granted a menu nobody listed.
      */
-    isRoleEnabled: (role: string, key: MenuKey): boolean => {
-      const row = state[role];
-      if (row) return row.has(key);
+    isRoleEnabled: (role: string, key: string): boolean => {
+      const row = store.get()[role];
+      if (row) return row.has(key as MenuKey);
       const seed = SEED_BY_ROLE[role];
-      return seed ? seed.includes(key) : false;
+      return seed ? seed.includes(key as MenuKey) : false;
     },
 
     toggle: (role: string, key: MenuKey): void => {
+      const state = store.get();
       const next: MatrixMap = { ...state, [role]: new Set(state[role] ?? []) };
       if (next[role].has(key)) next[role].delete(key);
       else next[role].add(key);
-      persist(next);
+      store.set(next);
     },
 
-    setRole: (role: string, keys: MenuKey[]): void => {
-      const next: MatrixMap = { ...state, [role]: new Set(keys) };
-      persist(next);
+    /**
+     * Replace a role's menu set wholesale (the PUT is a full replace).
+     *
+     * The keys are plain `string`s, not the `MenuKey` union: the catalogue
+     * is SERVER-owned now (ADR 0012), so a key the SPA has no constant for
+     * is a legitimate input.
+     */
+    setRole: (role: string, keys: string[]): void => {
+      store.set({
+        ...store.get(),
+        [role]: new Set(keys as MenuKey[]),
+      });
     },
 
     resetRole: (role: string): void => {
       const fresh = buildDefaultMap();
-      const next: MatrixMap = { ...state };
+      const next: MatrixMap = { ...store.get() };
       if (fresh[role]) {
         next[role] = fresh[role];
       } else {
         delete next[role];
       }
-      persist(next);
+      store.set(next);
     },
 
     /** Read-only snapshot of one role's enable set (for the matrix UI). */
     getRoleKeys: (role: string): MenuKey[] => {
-      const row = state[role];
+      const row = store.get()[role];
       if (row) return Array.from(row);
       const seed = SEED_BY_ROLE[role];
       return seed ? [...seed] : [];
     },
-  };
+
+    /**
+     * How many menus this role sees — without allocating the key array.
+     *
+     * The Roles table renders one count badge per role, so the allocating
+     * `getRoleKeys` meant N array copies per render.
+     */
+    getRoleKeyCount: (role: string): number => {
+      const row = store.get()[role];
+      if (row) return row.size;
+      return SEED_BY_ROLE[role]?.length ?? 0;
+    },
+  }));
 }

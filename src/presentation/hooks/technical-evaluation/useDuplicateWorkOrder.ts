@@ -8,32 +8,44 @@
 // operation, because the backend's create endpoint is the only way to make a
 // work order.
 //
-// The role scope is deliberately NARROWER than the other work-order hooks:
-// duplication is admin / lab_manager only, because it creates a request that
-// bypasses the CSR's intake.
+// The permission scope is deliberately NARROWER than the other work-order
+// hooks: duplication requires `client_requests.te_decide`, because it creates
+// a request that bypasses the CSR's intake.
+//
+// The gate is SERVER-RESOLVED — the permission set comes from the backend's
+// role × permission matrix, so a tenant-defined role granted the permission
+// may duplicate, and a built-in role that was NOT granted it may not.
 // =========================================================================
 
 import { useCallback, useRef, useState } from "react";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { usePermissions } from "@/presentation/hooks/usePermissions";
 import { container } from "@/infrastructure/di/container";
-
-const ALLOWED_ROLES = new Set(["admin", "lab_manager"]);
 
 interface DuplicateWorkOrderResult {
   newId: string;
 }
 
 export function useDuplicateWorkOrder() {
-  const { currentRole, language } = useAppContext();
+  const { language } = useAppContext();
   const isRtl = language === "ar";
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
+
+  // The server-resolved permission set — the gate's only authority.
+  const permissions = usePermissions();
+
+  // `usePermissions` returns a fresh object on every render, so depending on
+  // it directly would rebuild the callback on every render and defeat the
+  // memoization the old `currentRole` dependency provided. This token is a
+  // stable STRING that changes only when the resolved permission set does.
+  const permissionToken = [...permissions.permissions].sort().join("|");
 
   const duplicate = useCallback(
     async (sourceId: string): Promise<DuplicateWorkOrderResult | null> => {
       setError(null);
 
-      if (!ALLOWED_ROLES.has(currentRole)) {
+      if (!permissions.has("client_requests.te_decide")) {
         setError(isRtl ? "غير مصرح" : "Not authorized");
         return null;
       }
@@ -102,7 +114,7 @@ export function useDuplicateWorkOrder() {
         inFlight.current = false;
       }
     },
-    [currentRole, isRtl],
+    [permissionToken, isRtl],
   );
 
   return { duplicate, error };

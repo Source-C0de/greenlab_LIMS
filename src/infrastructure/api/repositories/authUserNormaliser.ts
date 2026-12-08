@@ -23,7 +23,6 @@
 
 import type { AuthUser, SignatureMeta, UserStatus } from "@/domain/identity/model";
 import type { ProfilePatch } from "@/domain/identity/ports";
-import { PLATFORM_ROLES, TENANT_ROLES } from "@/shared/lib/types";
 
 /**
  * The raw shape the backend emits for a user.
@@ -61,6 +60,14 @@ export interface RawAuthUser
   created_at?: string;
   updated_at?: string;
   /**
+   * Where this user lands after login — the server's `roles.landing_route`
+   * for their role.
+   *
+   * Absent on the login payload (which carries only the narrow `UserOut`),
+   * present on `ProfileOut` when the backend populates it.
+   */
+  landing_route?: string | null;
+  /**
    * The signature metadata on `ProfileOut`. `null`/absent when the user
    * has not uploaded one.
    *
@@ -95,37 +102,30 @@ export interface ProfileWire {
 }
 
 /**
- * The roles the backend can actually mint, per surface.
+ * WHY THIS NO LONGER DEGRADES TO "admin"
+ * ---------------------------------------
+ * The old implementation mapped an UNRECOGNISED slug to `"admin"` — a
+ * privilege escalation: a role the SPA had not enumerated was handed the
+ * admin role's nav and route access. It was introduced to paper over the
+ * `reviewer` gap (ADR 0010 §5). Both causes are gone:
  *
- * Tenant: `app/domains/shared/enums.py:7-15` → admin, lab_manager, analyst,
- * reviewer, client, accountant, receptionist.
- * Superadmin: `app/domains/shared/enums.py:51-55` → superadmin,
- * platform_support, platform_billing, platform_readonly.
+ *  - `reviewer` is now a listed tenant role (`TENANT_ROLES`);
+ *  - a CUSTOM slug is legitimate — the backend holds it in the `roles`
+ *    registry and returns it from `GET /admin/roles`.
  *
- * The previous code cast `raw.role` blindly (`as AuthUser["role"]`), so a
- * backend role the SPA had never heard of — `reviewer`, say — became an
- * invalid role that matched no nav rule and no route guard. An UNRECOGNISED
- * role now degrades to the least-privileged sensible default for the surface
- * rather than passing through as a garbage value.
+ * So the slug passes through VERBATIM. The SPA renders it; it does not
+ * decide what it means. Authorisation comes from the server-resolved
+ * permission set (`GET /auth/me/permissions`, ADR 0011) — a role the SPA
+ * has never heard of still gets exactly the permissions the server grants
+ * it, and no more.
  *
- * The role lists themselves live in `@/shared/lib/types` — one source of
- * truth for what a role IS. The only addition here is `reviewer`, which the
- * backend mints but the SPA has no equivalent for.
+ * An EMPTY/absent slug still falls back to `"admin"` — that is a MISSING
+ * field, not an unrecognised one, and it preserves the pre-hydration
+ * behaviour `AppContext` relies on.
  */
-const TENANT_ROLE_VALUES: readonly string[] = [...TENANT_ROLES, "reviewer"];
-
 function normaliseRole(rawRole: string | undefined): AuthUser["role"] {
   if (!rawRole) return "admin";
-  if ((PLATFORM_ROLES as readonly string[]).includes(rawRole)) {
-    return rawRole as AuthUser["role"];
-  }
-  if (TENANT_ROLE_VALUES.includes(rawRole)) {
-    // `reviewer` exists on the backend but has no SPA equivalent. It is not
-    // in `Role`, so it cannot be surfaced as one — fall back to `analyst`,
-    // the closest laboratory role with the same read-mostly access.
-    return rawRole === "reviewer" ? "analyst" : (rawRole as AuthUser["role"]);
-  }
-  return "admin";
+  return rawRole;
 }
 
 /**
@@ -206,6 +206,8 @@ export function normaliseUser(raw: RawAuthUser): AuthUser {
     role: normaliseRole(raw.role),
     // The UN-normalised wire role slug — see `AuthUser.rawRole`.
     rawRole: raw.role ?? null,
+    // Where this user lands after login — the server's `roles.landing_route`.
+    landingRoute: raw.landing_route ?? null,
     signature: normaliseSignature(raw.signature),
     isActive: normaliseIsActive(raw),
     status: normaliseStatus(raw),

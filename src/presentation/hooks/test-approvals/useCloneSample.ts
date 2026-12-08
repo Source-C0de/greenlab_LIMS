@@ -20,6 +20,7 @@
 
 import { useCallback, useRef, useState } from "react";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { usePermissions } from "@/presentation/hooks/usePermissions";
 import {
   samplesStore,
   notifyStoreChanged,
@@ -28,7 +29,6 @@ import {
 import type { MockSample, Test } from "@/infrastructure/mock/data/samples";
 
 import { todayDate } from "@/shared/lib/date-format";
-const ALLOWED_ROLES = new Set(["admin", "lab_manager"]);
 
 /** Escape a literal for use inside a RegExp. */
 function escapeRegExp(s: string): string {
@@ -110,16 +110,28 @@ export interface CloneSampleInput {
  * @param status The status the cloned sample is given.
  */
 export function useCloneSample(letter: string, status: string) {
-  const { currentRole, language } = useAppContext();
+  const { language } = useAppContext();
   const isRtl = language === "ar";
   const [error, setError] = useState<string | null>(null);
   const inFlight = useRef(false);
+
+  // The gate is now SERVER-RESOLVED: `specifications.write` is read from the
+  // signed-in user's permission set, so a tenant-defined role granted the
+  // permission may reissue / supplement a sample, and a built-in role that
+  // was NOT granted it may not.
+  const permissions = usePermissions();
+
+  // `usePermissions` returns a fresh object on every render, so depending on
+  // it directly would rebuild the callback on every render and defeat the
+  // memoization the old `currentRole` dependency provided. This token is a
+  // stable STRING that changes only when the resolved permission set does.
+  const permissionToken = [...permissions.permissions].sort().join("|");
 
   const clone = useCallback(
     (input: CloneSampleInput): CloneSampleResult | null => {
       setError(null);
 
-      if (!ALLOWED_ROLES.has(currentRole)) {
+      if (!permissions.has("specifications.write")) {
         setError(isRtl ? "غير مصرح" : "Not authorized");
         return null;
       }
@@ -180,7 +192,7 @@ export function useCloneSample(letter: string, status: string) {
         inFlight.current = false;
       }
     },
-    [currentRole, isRtl, letter, status],
+    [permissionToken, isRtl, letter, status],
   );
 
   return { clone, error };

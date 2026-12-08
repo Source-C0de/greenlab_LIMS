@@ -9,6 +9,7 @@ import { Link, useLocation } from "wouter";
 import { toast } from "sonner";
 import { container } from "@/infrastructure/di/container";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { usePermissions } from "@/presentation/hooks/usePermissions";
 import { useDuplicateWorkOrder } from "@/presentation/hooks/technical-evaluation/useDuplicateWorkOrder";
 import { StatusBadge } from "@/presentation/components/shared/StatusBadge";
 import { Button } from "@/shared/ui/button";
@@ -32,13 +33,22 @@ import { ClipboardCheck, Search, Eye, Copy } from "lucide-react";
 import type { WorkOrder, WorkOrderStage } from "@/domain/workOrder/model";
 import { formatDate } from "@/shared/lib/date-format";
 
-const ALLOWED_ROLES = new Set(["admin", "lab_manager"]);
-
 export default function TechnicalEvaluationList() {
-  const { currentRole, language } = useAppContext();
+  const { language } = useAppContext();
   const isRtl = language === "ar";
   const [, setLocation] = useLocation();
   const { duplicate } = useDuplicateWorkOrder();
+
+  // The gate is now SERVER-RESOLVED: `client_requests.te_decide` is read
+  // from the signed-in user's permission set, so a tenant-defined role (a
+  // slug the SPA has never heard of) that was granted the permission sees
+  // the TE list, while a built-in role that was NOT granted it does not.
+  //
+  // It MUST be called ABOVE the guard below — for the same reason the
+  // `useMemo` below must sit above it: a hook after an early return changes
+  // the hook count between renders (the permission set can change when the
+  // server answers), and React then unmounts the whole tree — a white page.
+  const permissions = usePermissions();
 
   const [search, setSearch] = useState("");
   const [stageFilter, setStageFilter] = useState<"all" | WorkOrderStage>("all");
@@ -89,7 +99,7 @@ export default function TechnicalEvaluationList() {
       .sort((a, b) => (a.requestedAt < b.requestedAt ? 1 : -1));
   }, [rows, stageFilter]);
 
-  if (!ALLOWED_ROLES.has(currentRole)) {
+  if (!permissions.has("client_requests.te_decide")) {
     return (
       <div className="p-6 text-sm text-muted-foreground">
         {isRtl ? "غير مصرح" : "Not authorized."}
@@ -218,7 +228,7 @@ export default function TechnicalEvaluationList() {
                         aria-label={
                           isRtl ? `تكرار ${wo.id}` : `Duplicate ${wo.id}`
                         }
-                        disabled={!ALLOWED_ROLES.has(currentRole)}
+                        disabled={!permissions.has("client_requests.te_decide")}
                         onClick={() => {
                           void (async () => {
                             const result = await duplicate(wo.id);

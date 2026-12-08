@@ -137,7 +137,6 @@ export function Header({ toggleSidebar }: HeaderProps) {
    */
   const clearSandboxPermissions = () => {
     try {
-      window.localStorage.removeItem("glims_role_permissions_v1");
       for (const key of ALL_MENU_STORAGE_KEYS) {
         window.localStorage.removeItem(key);
       }

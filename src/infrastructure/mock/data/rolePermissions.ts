@@ -1,12 +1,3 @@
-import {
-  ShieldCheck,
-  Users,
-  FlaskConical,
-  Briefcase,
-  Calculator,
-  ClipboardList,
-} from "lucide-react";
-
 /**
  * Roles that superadmin can enable/disable.
  *
@@ -34,6 +25,31 @@ export interface RoleEntry {
    * `useRoleRegistry.ICON_PICKER`.
    */
   iconName: string;
+  /**
+   * Does this role administer the laboratory? (ADR 0011 D4.)
+   *
+   * A FLAG, not a permission — it is a property of the role itself, not a
+   * grantable capability. At most ONE role may hold it, and the backend
+   * rejects a second with a 409. The last-admin guard follows this flag,
+   * so a CUSTOM admin role is protected exactly like the built-in
+   * `admin` — which the old slug comparison could not see.
+   */
+  isTenantAdmin?: boolean;
+  /**
+   * Is this role an EXTERNAL portal user, scoped to its own client?
+   * (ADR 0011 D3.)
+   *
+   * Also a flag: the row-scoping branch is a role PROPERTY, so it is not
+   * grantable per-user.
+   */
+  isPortalUser?: boolean;
+  /**
+   * Where a user holding this role lands after login.
+   *
+   * `null`/absent means "use the SPA's default for the role" — see
+   * `presentation/lib/roleRedirects.ts`.
+   */
+  landingRoute?: string | null;
 }
 
 // Seed entries — the 6 fixed roles the build ships with. These are
@@ -47,6 +63,11 @@ const SEED_REGISTRY: RoleEntry[] = [
     descriptionEn: "Full access to tenants, billing, accounting and SaaS admin.",
     descriptionAr: "وصول كامل للمستأجرين والفوترة والمحاسبة وإدارة النظام.",
     iconName: "ShieldCheck",
+    // The ONE tenant-admin role. The backend rejects a second role with
+    // this flag (409), which is what keeps the last-admin invariant sound.
+    isTenantAdmin: true,
+    isPortalUser: false,
+    landingRoute: "/dashboard",
   },
   {
     slug: "lab_manager",
@@ -55,6 +76,9 @@ const SEED_REGISTRY: RoleEntry[] = [
     descriptionEn: "Manages samples, workflows, clients, reports, specifications.",
     descriptionAr: "يدير العينات وسير العمل والعملاء والتقارير والمواصفات.",
     iconName: "ClipboardList",
+    isTenantAdmin: false,
+    isPortalUser: false,
+    landingRoute: "/dashboard",
   },
   {
     slug: "analyst",
@@ -63,6 +87,9 @@ const SEED_REGISTRY: RoleEntry[] = [
     descriptionEn: "Executes tests, reviews samples, publishes results.",
     descriptionAr: "ينفذ الاختبارات ويراجع العينات وينشر النتائج.",
     iconName: "FlaskConical",
+    isTenantAdmin: false,
+    isPortalUser: false,
+    landingRoute: "/dashboard",
   },
   {
     slug: "reviewer",
@@ -71,6 +98,9 @@ const SEED_REGISTRY: RoleEntry[] = [
     descriptionEn: "Reviews and approves technical results before release.",
     descriptionAr: "يراجع النتائج الفنية ويعتمدها قبل الإصدار.",
     iconName: "ClipboardList",
+    isTenantAdmin: false,
+    isPortalUser: false,
+    landingRoute: "/dashboard",
   },
   {
     slug: "client",
@@ -79,6 +109,10 @@ const SEED_REGISTRY: RoleEntry[] = [
     descriptionEn: "Customer portal — view samples, reports, invoices.",
     descriptionAr: "بوابة العميل — عرض العينات والتقارير والفواتير.",
     iconName: "Briefcase",
+    // An EXTERNAL portal user: scoped to its own client.
+    isTenantAdmin: false,
+    isPortalUser: true,
+    landingRoute: "/client-portal",
   },
   {
     slug: "accountant",
@@ -87,6 +121,9 @@ const SEED_REGISTRY: RoleEntry[] = [
     descriptionEn: "Manages invoices, journals, ledgers, financial reports.",
     descriptionAr: "يدير الفواتير والقيود اليومية والأستاذ والتقارير المالية.",
     iconName: "Calculator",
+    isTenantAdmin: false,
+    isPortalUser: false,
+    landingRoute: "/accounting/dashboard",
   },
   {
     slug: "receptionist",
@@ -95,6 +132,9 @@ const SEED_REGISTRY: RoleEntry[] = [
     descriptionEn: "Receives samples, registers clients, manages inventory.",
     descriptionAr: "يستقبل العينات ويسجل العملاء ويدير المخزون.",
     iconName: "Users",
+    isTenantAdmin: false,
+    isPortalUser: false,
+    landingRoute: "/samples/receiving",
   },
 ];
 
@@ -135,6 +175,3 @@ export function getRoleEntry(slug: string): RoleEntry | undefined {
 
 /** All roles in display order (seeds first, then custom — see useRoleRegistry). */
 export const ALL_TOGGLEABLE_ROLES: string[] = Array.from(ROLE_REGISTRY.keys());
-
-/** Re-export the icons for the icon-picker (matches `iconName` strings). */
-export { ShieldCheck, Users, FlaskConical, Briefcase, Calculator, ClipboardList };

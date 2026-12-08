@@ -17,6 +17,7 @@ import { AddTestFromTeDialog } from "@/presentation/components/features/samples/
 import { ReplicateTestsDialog } from "@/presentation/components/features/samples/ReplicateTestsDialog";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { usePermissions } from "@/presentation/hooks/usePermissions";
 import { SampleTimeline } from "@/presentation/components/shared/SampleTimeline";
 import type { MockSample } from "@/infrastructure/mock/data/samples";
 
@@ -37,8 +38,14 @@ export function SampleTabs({
   onEditTest,
   onDeleteTest,
 }: SampleTabsProps) {
-  const { language, currentRole } = useAppContext();
+  const { language } = useAppContext();
   const isRtl = language === "ar";
+
+  // Server-resolved permission set (ADR 0011). `scope.own_client` marks a
+  // portal-scoped user who may only see their own client's records, so the
+  // lab-side test actions stay hidden for them.
+  const permissions = usePermissions();
+  const isOwnClientScope = permissions.has("scope.own_client");
   const [isAddTestOpen, setIsAddTestOpen] = useState(false);
   const [isAddFromTeOpen, setIsAddFromTeOpen] = useState(false);
   const [isReplicateOpen, setIsReplicateOpen] = useState(false);
@@ -83,7 +90,7 @@ export function SampleTabs({
                 ({sample.tests?.length ?? 0})
               </span>
             </h3>
-            {currentRole !== "client" && (
+            {!isOwnClientScope && (
               <div className="flex items-center gap-2">
                 <Button
                   size="sm"

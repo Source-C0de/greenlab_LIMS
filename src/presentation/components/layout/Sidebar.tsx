@@ -22,62 +22,51 @@ import { useAppContext, type Role } from "@/presentation/providers/AppContext";
 import { useAuth } from "@/presentation/providers/AuthContext";
 import { useRolePermissions } from "@/presentation/hooks/useRolePermissions";
 import { useEffectiveMenuVisibility } from "@/presentation/hooks/useEffectiveMenuVisibility";
+import { useMenuCatalogue } from "@/presentation/hooks/useMenuCatalogue";
+import { usePermissions } from "@/presentation/hooks/usePermissions";
 import { isApiEnabled } from "@/infrastructure/api/api";
-import { MENU_REGISTRY, type MenuKey } from "@/infrastructure/mock/data/menuPermissions";
 import type { ToggleableRole } from "@/infrastructure/mock/data/rolePermissions";
+import type { NavNode } from "@/presentation/lib/navCatalogue";
+import { buildSidebarRows, type SidebarRowSpec } from "@/presentation/lib/sidebarRows";
 
 /**
- * A sub-menu entry AS AUTHORED in the nav data.
+ * The sidebar.
  *
- * The icon is NOT written here — it is resolved from `MENU_REGISTRY` when
- * the nav tree is built (see `ResolvedNavChild`), so a child row and its
- * registry entry can never disagree about the icon.
+ * ── It is DATA-DRIVEN now ────────────────────────────────────────────────
+ * The `NavItem[]` literal that used to live here is GONE. The structure
+ * comes from the server's menu catalogue (`GET /admin/menu-keys` in API
+ * mode, the local `MENU_REGISTRY` in mock mode), and the labels, hrefs,
+ * order, groups and sub-menu structure all come with it.
+ *
+ * That is what makes "add a menu item without a code change" possible
+ * (ADR 0012): a key inserted into `menu_keys` reaches the sidebar with no
+ * frontend change and no rebuild.
+ *
+ * ── The three filters a node must pass ────────────────────────────────────
+ *
+ *  1. **THE MATRIX** (`useEffectiveMenuVisibility`) — the PRIMARY filter.
+ *     "May this role SEE the item?" The server resolves the role × menu
+ *     matrix (`GET /auth/me/menus`) plus the per-user overrides.
+ *
+ *  2. **THE PERMISSION** (`usePermissions`) — the SECONDARY, ADDITIVE
+ *     filter. "May this role USE what the item links to?" A node whose
+ *     `required_permission` the user does not hold is HIDDEN, even when the
+ *     matrix grants it.
+ *
+ *     The two are deliberately NOT merged. They answer different questions,
+ *     and merging them would either widen the sidebar (showing an item
+ *     whose API the user cannot call) or narrow the API (denying a call the
+ *     matrix permits). Keeping them apart lets an admin grant access
+ *     without granting a link, and vice versa.
+ *
+ *  3. **THE GLOBAL KILL-SWITCH** — inside the matrix hook; a platform-wide
+ *     "hide this menu everywhere" that wins over everything else.
+ *
+ * ── The icon is the one local thing ───────────────────────────────────────
+ * A `LucideIcon` is a React component and cannot cross the wire, so the
+ * server publishes an icon NAME and `resolveIcon` maps it to a component.
+ * That is the SPA's entire remaining "rendering hint" role.
  */
-interface NavChild {
-  href: string;
-  labelEn: string;
-  labelAr: string;
-  key: MenuKey;
-}
-
-/**
- * A sub-menu entry AFTER the icon has been resolved from the registry.
- */
-interface ResolvedNavChild extends NavChild {
-  icon: LucideIcon;
-}
-
-interface NavItem {
-  href: string;
-  labelEn: string;
-  labelAr: string;
-  icon: LucideIcon;
-  /**
-   * The roles this item belongs to by default.
-   *
-   * This is a DEFAULT, not a ceiling. An item is a candidate for a role
-   * when the role is listed here **or** when the role × menu matrix
-   * enables its key — so an admin can grant a menu to a role that did not
-   * have it by default. The matrix is what actually decides; see
-   * `useEffectiveMenuVisibility`.
-   */
-  roles: string[];
-  key: MenuKey;
-  /**
-   * The authored sub-menu entries. `getNavItems()` resolves each child's
-   * icon from the registry and returns `NavItem`s whose children are
-   * `ResolvedNavChild`s.
-   */
-  children?: NavChild[];
-}
-
-/**
- * A `NavItem` after the nav tree has been built — its children (if any)
- * carry a resolved icon.
- */
-interface ResolvedNavItem extends Omit<NavItem, "children"> {
-  children?: ResolvedNavChild[];
-}
 
 interface SidebarProps {
   isOpen: boolean;
@@ -168,6 +157,16 @@ interface SidebarRowProps {
  * One template, not two, because two hand-written templates is exactly how
  * the sub-menu ended up looking nothing like the main menu in the first
  * place.
+ *
+ * ── The heading variant ────────────────────────────────────────────────────
+ *
+ * A row can render as a HEADING: a non-interactive label that groups the
+ * granted children beneath it. It happens when the parent's own capability
+ * was denied but one of its children was granted — the grouping survives,
+ * the link does not.
+ *
+ * A heading must NOT be an `<a href>`. It names a page the user was not
+ * granted, so linking to it would offer a route the router will refuse.
  */
 function SidebarRow({
   href,
@@ -177,31 +176,43 @@ function SidebarRow({
   isActive,
   isRtl,
   depth,
-}: SidebarRowProps) {
+  isHeading = false,
+}: SidebarRowProps & { isHeading?: boolean }) {
   // A child sits inside the indented sub-menu container, which already
   // provides the leading offset (and the guide line). Giving the child
   // `px-3` as well would push its icon off the guide line, so the child
   // keeps its trailing padding only.
   const padding = depth === 0 ? "px-3" : "ps-0 pe-3";
 
+  const className = `
+    flex items-center ${padding} py-2.5 text-[15px] font-normal rounded-md transition-colors
+    ${isActive
+      ? 'bg-sidebar-active text-sidebar-active-foreground'
+      : 'text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground'
+    }
+  `;
+
+  // The icon-to-label gap is a margin on the icon's END side (the icon is
+  // first in the DOM, the label second), so `me-3` mirrors automatically. A
+  // `ml-3`/`mr-3` ternary would be a second source of truth that can
+  // disagree with `dir="rtl"`.
+  const iconClass = `h-5 w-5 me-3 ${isActive ? 'text-sidebar-active-foreground' : 'text-muted-foreground'}`;
+
+  if (isHeading) {
+    return (
+      <div
+        className={`${padding} py-2.5 text-[15px] font-normal text-muted-foreground`}
+        data-testid={`sidebar-heading-${labelEn}`}
+      >
+        <Icon className={`${iconClass} opacity-60`} />
+        {isRtl ? labelAr : labelEn}
+      </div>
+    );
+  }
+
   return (
-    <Link
-      href={href}
-      className={`
-        flex items-center ${padding} py-2.5 text-[15px] font-normal rounded-md transition-colors
-        ${isActive
-          ? 'bg-sidebar-active text-sidebar-active-foreground'
-          : 'text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground'
-        }
-      `}
-    >
-      {/*
-        The gap between the icon and the label is a margin on the icon's
-        END side (the icon is first in the DOM, the label second), so `me-3`
-        mirrors automatically. A `ml-3`/`mr-3` ternary would be a second
-        source of truth that can disagree with `dir="rtl"`.
-      */}
-      <Icon className={`h-5 w-5 me-3 ${isActive ? 'text-sidebar-active-foreground' : 'text-muted-foreground'}`} />
+    <Link href={href} className={className}>
+      <Icon className={iconClass} />
       {isRtl ? labelAr : labelEn}
     </Link>
   );
@@ -263,172 +274,87 @@ export function Sidebar({ isOpen }: SidebarProps) {
   // device would never reach this sidebar.
   const visibility = useEffectiveMenuVisibility(effectiveRole);
 
-  const getNavItems = (): ResolvedNavItem[] => {
-    // Superadmin gets a minimal sidebar: the platform console and its three
-    // sub-screens. The `isEnabled` filter is bypassed for superadmin so they
-    // can preview what the configured sidebar looks like for every other role.
-    //
-    // ALL FOUR routes are platform-guarded (`platformOnly`), so none of them
-    // bounces a superadmin to the tenant login screen. `/admin/settings` is
-    // the platform's OWN settings route — the tenant `/settings` stays
-    // available to the laboratory roles that have it.
-    if (isSuperadmin) {
-      return [
-        { href: "/admin", labelEn: "SaaS Admin", labelAr: "إدارة النظام", icon: ShieldCheck, roles: ["superadmin"], key: "saas_admin" },
-        { href: "/admin/users", labelEn: "Users", labelAr: "المستخدمون", icon: UserCog, roles: ["superadmin"], key: "saas_admin" },
-        { href: "/admin/roles", labelEn: "Role Permissions", labelAr: "صلاحيات الأدوار", icon: ShieldCheck, roles: ["superadmin"], key: "saas_admin" },
-        { href: "/admin/settings", labelEn: "Settings", labelAr: "الإعدادات", icon: Settings, roles: ["superadmin"], key: "settings" },
-      ];
-    }
+  // The server-resolved permission set — the SECONDARY filter.
+  const permissions = usePermissions();
 
-    const items: NavItem[] = [];
+  // The catalogue — the STRUCTURE. Server-owned in API mode, the local
+  // mirror in mock mode.
+  const { nav } = useMenuCatalogue();
 
-    // Dashboard - only for roles that need the general operational dashboard.
-    items.push({
-      href: "/dashboard",
-      labelEn: "Dashboard",
-      labelAr: "لوحة القيادة",
-      icon: LayoutDashboard,
-      roles: ["admin", "lab_manager", "analyst", "receptionist"],
-      key: "dashboard",
-      children: [
-        { href: "/dashboard/marketing", labelEn: "Marketing Reports", labelAr: "تقارير التسويق", key: "marketing_reports" },
-      ],
-    });
-
-    // Client Portal items.
-    items.push(
-      { href: "/client-portal", labelEn: "My Portal", labelAr: "بوابتي", icon: Building2, roles: ["client"], key: "client_portal" },
-      { href: "/samples", labelEn: "My Samples", labelAr: "عيناتي", icon: FlaskConical, roles: ["client"], key: "my_samples" },
-      { href: "/reports", labelEn: "My Reports", labelAr: "تقاريري", icon: FileText, roles: ["client"], key: "my_reports" },
-      { href: "/invoices", labelEn: "My Invoices", labelAr: "فواتيري", icon: Receipt, roles: ["client"], key: "my_invoices" }
-    );
-
-    // Accounting items.
-    items.push(
-      { href: "/accounting/dashboard", labelEn: "Finance Dashboard", labelAr: "اللوحة المالية", icon: LayoutDashboard, roles: ["accountant", "admin"], key: "accounting_dashboard" },
-      { href: "/accounting/journals", labelEn: "General Journal", labelAr: "القيود اليومية", icon: FileText, roles: ["accountant"], key: "accounting_journals" },
-      { href: "/accounting/ledger", labelEn: "General Ledger", labelAr: "الأستاذ العام", icon: GitCommit, roles: ["accountant"], key: "accounting_ledger" },
-      { href: "/accounting/reports", labelEn: "Financial Reports", labelAr: "التقارير المالية", icon: BarChart3, roles: ["accountant"], key: "accounting_reports" },
-      { href: "/accounting/chart-of-accounts", labelEn: "Accounts Tree", labelAr: "شجرة الحسابات", icon: Calculator, roles: ["accountant"], key: "chart_of_accounts" }
-    );
-
-    // Laboratory items.
-    items.push(
-      { href: "/samples", labelEn: "Samples", labelAr: "العينات", icon: FlaskConical, roles: ["admin", "lab_manager", "analyst"], key: "samples",
-        children: [
-          { href: "/samples", labelEn: "Samples List", labelAr: "قائمة العينات", key: "samples" },
-          { href: "/samples/receiving", labelEn: "Sample Receiving", labelAr: "استلام العينات", key: "samples_receiving" },
-        ] },
-      // { href: "/samples/receiving", labelEn: "Sample Receiving", labelAr: "استلام العينات", icon: FlaskConical, roles: ["receptionist"], key: "samples_receiving" },
-      { href: "/workflow", labelEn: "Workflow", labelAr: "سير العمل", icon: FolderKanban, roles: ["admin", "lab_manager", "analyst"], key: "workflow" },
-      { href: "/quotations", labelEn: "Quotations", labelAr: "عروض الأسعار", icon: FileText, roles: ["admin", "lab_manager"], key: "quotations" },
-      { href: "/client-requests", labelEn: "Client Requests", labelAr: "طلبات العملاء", icon: ClipboardList, roles: ["admin", "lab_manager", "receptionist"], key: "client_requests" },
-      { href: "/technical-evaluation", labelEn: "Technical Evaluation", labelAr: "التقييم الفني", icon: ClipboardCheck, roles: ["admin", "lab_manager"], key: "technical_evaluation" },
-      { href: "/clients", labelEn: "Clients", labelAr: "العملاء", icon: Users, roles: ["admin", "lab_manager", "receptionist"], key: "clients" },
-      { href: "/reports", labelEn: "Reports", labelAr: "التقارير", icon: FileText, roles: ["admin", "lab_manager", "analyst", "receptionist"], key: "reports" },
-      { href: "/inventory", labelEn: "Inventory", labelAr: "المخزون", icon: Package, roles: ["admin", "lab_manager", "receptionist"], key: "inventory" },
-      { href: "/analytics", labelEn: "Analytics", labelAr: "التحليلات", icon: BarChart3, roles: ["admin", "lab_manager"], key: "analytics" },
-      { href: "/approvals", labelEn: "Test Approvals", labelAr: "اعتماد الاختبارات", icon: ClipboardCheck, roles: ["admin", "lab_manager"], key: "test_approvals" },
-      { href: "/approvals/my-submissions", labelEn: "My Submissions", labelAr: "طلباتي", icon: ClipboardCheck, roles: ["admin", "lab_manager", "analyst"], key: "my_submissions" }
-    );
-
-    // Billing — shared by admin and accountant. The label comes from
-    // `MENU_REGISTRY` so both the sidebar and the "Assign Menus" modal
-    // show the same name for the same key.
-    items.push(
-      { href: "/invoices", labelEn: "Billing", labelAr: "الفوترة", icon: Receipt, roles: ["admin", "accountant"], key: "billing" }
-    );
-
-    // Administration.
-    //
-    // ONLY "Users" survives for a laboratory admin. `/admin` (the SaaS
-    // console — tenant list, pricing, global feature flags) and
-    // `/admin/roles` (the role matrix, whose every WRITE is
-    // superadmin-only server-side) are PLATFORM-ONLY routes: they are
-    // guarded by `platformOnly`, so a tenant admin would be bounced to
-    // `/superadmin` — a login screen they have no credentials for.
-    //
-    // `/admin/users` is different: the backend guards it with
-    // `require_admin_or_superadmin` / `require_authenticated_or_superadmin`
-    // (in the backend's `app/core/deps.py`), which accept a tenant `admin`
-    // token, and the route is now a dual-family route (`allowPlatform`).
-    //
-    // The `saas_admin` key is deliberately NOT split into a dedicated
-    // `admin_users` key. The backend's menu catalogue is generated from
-    // THIS registry (`backend/scripts/sync_menu_catalogue.py --check` is a
-    // CI gate), the backend's legacy key map collapses `users`/`roles` into
-    // `saas_admin` and "cannot be split again"
-    // (`backend/app/domains/roles/menu_catalogue.py`), and
-    // `useEffectiveMenuVisibility` treats a key the server never mentions
-    // as DENIED — so a new key would hide the link in API mode.
-    items.push(
-      { href: "/admin/users", labelEn: "Users", labelAr: "المستخدمون", icon: UserCog, roles: ["admin"], key: "saas_admin" }
-    );
-
-    // Specifications.
-    items.push({
-      href: "/specifications",
-      labelEn: "Specifications",
-      labelAr: "المواصفات",
-      icon: GitCommit,
-      roles: ["admin", "lab_manager"],
-      key: "specifications",
-      children: [
-        { href: "/specifications", labelEn: "Specification List", labelAr: "قائمة المواصفات", key: "specifications" },
-        // { href: "/specifications/library", labelEn: "Test Parameters", labelAr: "معلمات الاختبار", key: "specifications_library" },
-        { href: "/specifications/test-master", labelEn: "Test List", labelAr: "سجل الاختبارات", key: "specifications_tests" },
-        { href: "/specifications/test-parameters", labelEn: "Test Parameter", labelAr: "كتالوج معلمات الاختبار", key: "specifications_test_parameters" },
-        { href: "/specifications/approval", labelEn: "Approval Queue", labelAr: "قائمة الاعتماد", key: "specifications_approval" },
-        { href: "/specifications/history", labelEn: "Version History", labelAr: "سجل الإصدارات", key: "specifications_history" },
+  // ── The platform console's own nav ─────────────────────────────────────
+  //
+  // The superadmin branch stays HAND-WRITTEN: the platform console is a
+  // different surface with a different token family, and `SuperadminRole`
+  // is out of scope for the permission matrix. It is deliberately NOT
+  // derived from the tenant catalogue.
+  //
+  // It is built in the SAME shape as a `NavNode` so the rendering path
+  // below is shared — one loop, no branching.
+  const platformNavItems: NavNode[] = isSuperadmin
+    ? [
+        { key: "saas_admin", href: "/admin", labelEn: "SaaS Admin", labelAr: "إدارة النظام", icon: ShieldCheck, group: "admin", displayOrder: 10, requiredPermission: null },
+        { key: "saas_admin_users", href: "/admin/users", labelEn: "Users", labelAr: "المستخدمون", icon: UserCog, group: "admin", displayOrder: 20, requiredPermission: null },
+        { key: "saas_admin_roles", href: "/admin/roles", labelEn: "Role Permissions", labelAr: "صلاحيات الأدوار", icon: ShieldCheck, group: "admin", displayOrder: 30, requiredPermission: null },
+        { key: "settings", href: "/admin/settings", labelEn: "Settings", labelAr: "الإعدادات", icon: Settings, group: "admin", displayOrder: 40, requiredPermission: null },
       ]
-    });
+    : [];
 
-    items.push({ href: "/settings", labelEn: "Settings", labelAr: "الإعدادات", icon: Settings, roles: ["admin", "lab_manager", "analyst", "client", "accountant"], key: "settings" });
+  const navItems: NavNode[] = isSuperadmin
+    ? platformNavItems
+    : // ── The tenant's own admin entry ────────────────────────────────────
+      //
+      // The catalogue's `saas_admin` key points at `/admin` — the PLATFORM
+      // console. That route is `platformOnly`, so a laboratory admin who
+      // clicked it was bounced to `/superadmin`, a login screen they have
+      // no credentials for. And the catalogue has no key for `/admin/users`,
+      // which IS dual-family and IS the page a laboratory admin needs.
+      //
+      // So the `saas_admin` node is REPLACED for the tenant with the
+      // dual-family "Users" entry, keyed `saas_admin` — the same key the
+      // old hardcoded nav used, so the role × menu matrix still resolves it
+      // the same way (`useEffectiveMenuVisibility` treats a key the server
+      // never mentions as DENIED, and `saas_admin` is a real key).
+      //
+      // `/admin/roles` stays platform-only: every write on it is
+      // superadmin-only server-side.
+      //
+      // The entry is gated on `users.directory.write`, the permission that
+      // guards the directory's WRITES — so only a role that may manage
+      // users sees the link, and a custom role must be granted it
+      // explicitly.
+      nav.map((item) =>
+        item.key === "saas_admin"
+          ? {
+              ...item,
+              href: "/admin/users",
+              labelEn: "Users",
+              labelAr: "المستخدمون",
+              icon: UserCog,
+              requiredPermission: "users.directory.write",
+            }
+          : item,
+      );
 
-    // Step 1: candidate filter.
-    //
-    // An item is a candidate when the role is in its default `roles` list
-    // OR when the permission layers enable its key. The second clause is
-    // what lets an admin GRANT a menu to a role that did not have it by
-    // default — the old code hard-filtered on `roles` alone, so the
-    // matrix could only ever subtract.
-    //
-    // The user id is passed here too: a per-user "grant" must be able to
-    // pull an item in, or the final filter below would never see it.
-    const candidates = items.filter(
-      (item) =>
-        item.roles.includes(effectiveRole) ||
-        visibility.isEnabled(item.key, effectiveRole, user?.id),
-    );
-
-    // Step 2: composited visibility filter — global kill-switch + role
-    // default + per-user override. `useEffectiveMenuVisibility` already
-    // returns a fresh closure on every change, so this re-runs whenever
-    // any of the three stores mutate.
-    // (superadmin is bypassed above by returning early)
-    return candidates
-      .filter((item) => visibility.isEnabled(item.key, effectiveRole, user?.id))
-      .map((item): ResolvedNavItem => {
-        // No authored children → no resolved children. `children` is
-        // dropped rather than passed through, because the authored
-        // `NavChild[]` carries no icon.
-        if (!item.children) {
-          const { children: _children, ...rest } = item;
-          return rest;
-        }
-        const filteredChildren = item.children
-          .filter((child) => visibility.isEnabled(child.key, effectiveRole, user?.id))
-          // The icon comes from the registry — the SAME source the "Assign
-          // Menus" modal reads — so a child row and its registry entry can
-          // never disagree. `MenuKey` is a closed union, so this lookup is
-          // exhaustive by construction and can never miss.
-          .map((child): ResolvedNavChild => ({ ...child, icon: MENU_REGISTRY[child.key].icon }));
-        return { ...item, children: filteredChildren.length > 0 ? filteredChildren : undefined };
-      });
-  };
-
-  const navItems = getNavItems();
+  // ── The render rows ───────────────────────────────────────────────────
+  //
+  // The nav TREE is the catalogue's structure — what exists and how it
+  // nests. It says nothing about who may see what. The RENDER ROWS are the
+  // tree after each key has been decided on its OWN merits.
+  //
+  // This split matters because the old code dropped the whole subtree when
+  // the parent was denied — so a role granted "Sample Receiving" but not
+  // "Samples" saw neither. The grant existed in the matrix and was simply
+  // not rendered. Nothing in the resolution chain wanted that: both
+  // `resolveVisibility` and the backend's `get_effective_menus()` decide
+  // each key independently.
+  //
+  // `buildSidebarRows` is PURE and lives in `presentation/lib/sidebarRows.ts`
+  // so it can be tested without a DOM.
+  const renderRows = buildSidebarRows(navItems, {
+    isVisible: (key) => visibility.isEnabled(key, effectiveRole, user?.id),
+    isPermitted: (node) =>
+      !node.requiredPermission || permissions.has(node.requiredPermission),
+  });
 
   // Resolve which row owns the current location ONCE, before the JSX.
   //
@@ -437,15 +363,114 @@ export function Sidebar({ isOpen }: SidebarProps) {
   // rows would light up at once. `pickActiveRowKey` picks the single most
   // specific row (longest href; deeper level breaks a tie), so exactly one
   // row in the sidebar is ever highlighted.
-  const navRows: NavRow[] = navItems.flatMap((item) => [
-    { href: item.href, depth: 0 as NavDepth },
-    ...(item.children ?? []).map(
-      (child): NavRow => ({ href: child.href, depth: 1 as NavDepth }),
-    ),
-  ]);
+  //
+  // The rows come from the SAME filtered list that will be rendered. When
+  // they came from the raw tree instead, a promoted child (parent denied,
+  // child granted) could be rendered at a depth the active-key calculation
+  // knew nothing about — and would never light up.
+  const navRows: NavRow[] = renderRows.map((row) => ({
+    href: row.href,
+    depth: row.depth,
+  }));
   const activeKey = pickActiveRowKey(location, navRows);
   const isActiveRow = (href: string, depth: NavDepth) =>
     activeKey === rowKey(href, depth);
+
+  // ── The sub-menu containers ────────────────────────────────────────────
+  //
+  // Both containers indent their rows the same way (`ms-8` + the `border-s`
+  // guide line + `ps-2`), because a child is the same kind of thing in both
+  // cases. Only the GATE differs, and it differs because the two parents
+  // mean different things.
+  //
+  //  - A GRANTED parent owns a real page, so its sub-menu is part of that
+  //    page's subtree: it opens anywhere under the parent's href.
+  //
+  //  - A DENIED parent is only a label — there is no page to open — so its
+  //    granted children open on their OWN href. This is what keeps a
+  //    promoted "Sample Receiving" from appearing on an unrelated page.
+  const subMenuContainer = "ms-8 space-y-1 mt-1 border-s border-sidebar-border ps-2";
+
+  /*
+    The depth-1 rows, grouped by their parent key.
+
+    Built ONCE instead of filtering `renderRows` inside each parent's
+    branch — the sidebar renders one sub-menu per top-level row, so the
+    old shape was O(rows × children) on every render.
+  */
+  const childrenByParent = new Map<string, SidebarRowSpec[]>();
+  for (const row of renderRows) {
+    if (row.depth !== 1 || !row.parentKey) continue;
+    const bucket = childrenByParent.get(row.parentKey);
+    if (bucket) bucket.push(row);
+    else childrenByParent.set(row.parentKey, [row]);
+  }
+
+  /** The sub-menu container for one parent's children. */
+  const subMenu = (parentKey: string) => {
+    const children = childrenByParent.get(parentKey);
+    if (!children || children.length === 0) return null;
+    return (
+      <div className={subMenuContainer}>
+        {children.map((child) => (
+          <SidebarRow
+            key={child.key}
+            href={child.href}
+            labelEn={child.labelEn}
+            labelAr={child.labelAr}
+            icon={child.icon}
+            isActive={isActiveRow(child.href, 1)}
+            isRtl={isRtl}
+            depth={1}
+          />
+        ))}
+      </div>
+    );
+  };
+
+  const childrenOf = (parentKey: string) => {
+    const parent = renderRows.find((row) => row.key === parentKey);
+    if (!parent) return null;
+
+    /*
+      The visibility gate is UNCHANGED in behaviour: the old expression was
+      `isActive || location.startsWith(item.href)`, and because `isActive`
+      already included `location === item.href`, that was logically identical
+      to `location.startsWith(item.href)` alone.
+
+      It can no longer be written in terms of `isActive`, because `isActive`
+      is now the SINGLE owner of the highlight: on `/samples` the child owns
+      it and the parent does not — yet the sub-menu must still render there.
+    */
+    if (!location.startsWith(parent.href)) return null;
+
+    return subMenu(parentKey);
+  };
+
+  const promotedChildren = (parentKey: string) => {
+    /*
+      A promoted child is ALWAYS rendered.
+
+      ── Why there is no location gate here ─────────────────────────────────
+      A promoted child is one whose parent was DENIED but which was
+      granted on its own — "Sample Receiving" for a role that has no
+      "Samples" page. It is a real, granted, clickable page.
+
+      Gating it on the current location made it VANISH the moment the
+      user opened any other menu, and since the parent's caption is a
+      heading rather than a link, there was no way back to it. The grant
+      existed in the matrix but was unreachable in practice.
+
+      So the granted child is always in the sidebar. It is not "inside"
+      a parent subtree — there is no parent page to be inside — and the
+      indent is what carries the grouping, not the routing.
+
+      The GRANTED-parent case (`childrenOf`) keeps its location gate: the
+      sub-menu belongs to the parent's page, and showing it elsewhere
+      would duplicate the parent's own children.
+    */
+    return subMenu(parentKey);
+  };
 
   return (
     <aside className={`
@@ -462,52 +487,47 @@ export function Sidebar({ isOpen }: SidebarProps) {
 
       <div className="flex-1 overflow-y-auto py-4">
         <nav className="space-y-1 px-3">
-          {navItems.map((item) => {
-            const isActive = isActiveRow(item.href, 0);
+          {renderRows.map((row) => {
+            // A heading is a denied parent that still labels a group of
+            // granted children. It is not a link, so it is never "active".
+            if (row.isHeading) {
+              return (
+                <div key={row.key} className="space-y-1">
+                  <SidebarRow
+                    href={row.href}
+                    labelEn={row.labelEn}
+                    labelAr={row.labelAr}
+                    icon={row.icon}
+                    isActive={false}
+                    isRtl={isRtl}
+                    depth={0}
+                    isHeading
+                  />
+                  {promotedChildren(row.key)}
+                </div>
+              );
+            }
 
-            return (
-              <div key={item.href} className="space-y-1">
-                <SidebarRow
-                  href={item.href}
-                  labelEn={item.labelEn}
-                  labelAr={item.labelAr}
-                  icon={item.icon}
-                  isActive={isActive}
-                  isRtl={isRtl}
-                  depth={0}
-                />
+            if (row.depth === 0) {
+              return (
+                <div key={row.key} className="space-y-1">
+                  <SidebarRow
+                    href={row.href}
+                    labelEn={row.labelEn}
+                    labelAr={row.labelAr}
+                    icon={row.icon}
+                    isActive={isActiveRow(row.href, 0)}
+                    isRtl={isRtl}
+                    depth={0}
+                  />
+                  {childrenOf(row.key)}
+                </div>
+              );
+            }
 
-                {/*
-                  The visibility gate is UNCHANGED in behaviour: the old
-                  expression was `isActive || location.startsWith(item.href)`,
-                  and because `isActive` already included
-                  `location === item.href`, that was logically identical to
-                  `location.startsWith(item.href)` alone.
-
-                  It can no longer be written in terms of `isActive`,
-                  because `isActive` is now the SINGLE owner of the
-                  highlight: on `/samples` the child owns it and the parent
-                  does not — yet the sub-menu must still render there.
-                */}
-                {item.children && location.startsWith(item.href) && (
-                  <div className="ms-8 space-y-1 mt-1 border-s border-sidebar-border ps-2">
-                    {item.children
-                      .map((child: ResolvedNavChild) => (
-                        <SidebarRow
-                          key={child.href}
-                          href={child.href}
-                          labelEn={child.labelEn}
-                          labelAr={child.labelAr}
-                          icon={child.icon}
-                          isActive={isActiveRow(child.href, 1)}
-                          isRtl={isRtl}
-                          depth={1}
-                        />
-                      ))}
-                  </div>
-                )}
-              </div>
-            );
+            // A depth-1 row renders inside its parent's sub-menu container,
+            // which is emitted by the parent's own branch above.
+            return null;
           })}
         </nav>
       </div>

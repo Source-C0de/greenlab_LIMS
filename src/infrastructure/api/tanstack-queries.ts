@@ -79,6 +79,10 @@ import {
   type RoleStatusUpdate,
   type RoleMenuPermissions,
   type RoleMenuPermissionsReplace,
+  type RolePermissions,
+  type RolePermissionsReplace,
+  type ResolvedRolePermissions,
+  type PermissionCatalogueEntry,
   listRoles as apiListRoles,
   updateRole as apiUpdateRole,
   setRoleStatus as apiSetRoleStatus,
@@ -86,11 +90,19 @@ import {
   deleteRole as apiDeleteRole,
   getRoleMenuPermissions as apiGetRoleMenuPermissions,
   putRoleMenuPermissions as apiPutRoleMenuPermissions,
+  listPermissionCatalogue as apiListPermissionCatalogue,
+  getRolePermissions as apiGetRolePermissions,
+  getResolvedRolePermissions as apiGetResolvedRolePermissions,
+  putRolePermissions as apiPutRolePermissions,
 } from "@/infrastructure/api/clients/rolesApi";
 import {
   type EffectiveMenus,
   getMyMenus as apiGetMyMenus,
 } from "@/infrastructure/api/clients/myMenusApi";
+import {
+  type MyPermissions,
+  getMyPermissions as apiGetMyPermissions,
+} from "@/infrastructure/api/clients/permissionsApi";
 
 interface HealthResponse {
   status: string;
@@ -156,6 +168,59 @@ export function useMyMenus(options?: {
   return useQuery<EffectiveMenus>({
     queryKey: myMenusKeys.all,
     queryFn: () => apiGetMyMenus(),
+    enabled: isApiEnabled() && options?.enabled !== false,
+    retry: (failureCount, error) => {
+      // 401 means "no session" — not a transient failure.
+      if (error instanceof ApiError && error.status === 401) return false;
+      return failureCount < 1;
+    },
+    refetchOnWindowFocus: true,
+    staleTime: 60_000,
+  });
+}
+
+// ---------------------------------------------------------------------------
+// My permissions — the current user's RESOLVED permission set
+// ---------------------------------------------------------------------------
+
+/**
+ * Query keys for the current user's resolved permission set.
+ *
+ * The family is `["api", "auth", "permissions"]` — a sibling of the menus
+ * family, and invalidated as a group whenever the signed-in user changes
+ * (`AuthContext.tsx`), so the next user never sees the previous user's
+ * permissions.
+ */
+const myPermissionsKeys = {
+  all: ["api", "auth", "permissions"] as const,
+};
+
+/**
+ * GET /auth/me/permissions — the current user's resolved permission set.
+ *
+ * The server resolves the whole chain (the role × permission matrix, and
+ * the canonical defaults for a role that was never configured) and returns a
+ * flat, already-decided list, so the client does not re-implement the rules
+ * and cannot drift from the server.
+ *
+ * `refetchOnWindowFocus` is what makes an admin's permission change reach a
+ * user who is already logged in on another device — same reason the menus
+ * query does it.
+ *
+ * ── `enabled` override ────────────────────────────────────────────────────
+ * The route is guarded by `get_current_user`, which accepts the TENANT
+ * `access` token only. A platform session holds a `superadmin_access`
+ * token, so this request can only ever come back 401. `options.enabled ===
+ * false` turns the query off entirely; the caller (`usePermissions`)
+ * short-circuits a platform session to "everything" without consulting the
+ * server answer.
+ */
+export function useMyPermissions(options?: {
+  enabled?: boolean;
+}): UseQueryResult<MyPermissions> {
+  return useQuery<MyPermissions>({
+    queryKey: myPermissionsKeys.all,
+    queryFn: () => apiGetMyPermissions(),
     enabled: isApiEnabled() && options?.enabled !== false,
     retry: (failureCount, error) => {
       // 401 means "no session" — not a transient failure.
@@ -819,6 +884,29 @@ const roleKeys = {
     [...roleKeys.all, "detail", family, slug] as const,
   matrix: (slug: string, family: TokenFamily = "tenant") =>
     [...roleKeys.all, "matrix", family, slug] as const,
+  /**
+   * The role × PERMISSION matrix — the capability counterpart of
+   * `matrix` above.
+   *
+   * It is a separate key from the menu matrix on purpose: the two
+   * matrices are INDEPENDENT resources with independent endpoints, and
+   * invalidating one must not silently discard the other's cached
+   * draft state.
+   */
+  permissions: (slug: string, family: TokenFamily = "tenant") =>
+    [...roleKeys.all, "permissions", family, slug] as const,
+  /**
+   * The role's RESOLVED permission set.
+   *
+   * A separate key from `permissions` because it is a DIFFERENT resource:
+   * `permissions` is the raw configuration, this is the resolved effect
+   * after the "unconfigured ⇒ canonical defaults" rule.
+   */
+  resolvedPermissions: (slug: string, family: TokenFamily = "tenant") =>
+    [...roleKeys.all, "resolved-permissions", family, slug] as const,
+  /** The permission catalogue — reference data, one entry for the whole app. */
+  catalogue: (family: TokenFamily = "tenant") =>
+    [...roleKeys.all, "permission-catalogue", family] as const,
 };
 
 /**
@@ -945,16 +1033,130 @@ export function usePutRoleMenuPermissions(
     mutationFn: ({ slug, body }) => apiPutRoleMenuPermissions(slug, body, family),
     onSuccess: (data, { slug }) => {
       qc.setQueryData(roleKeys.matrix(slug, family), data);
-      // Drop every other role's matrix too. The PUT is a full replace for
-      // ONE role, but the sidebar reads one role at a time and the
-      // TanStack cache keys each role separately — invalidating the
-      // whole family makes sure no stale matrix survives elsewhere.
-      qc.invalidateQueries({ queryKey: roleKeys.all });
+      /*
+        Drop every OTHER role's matrix too. The PUT is a full replace for
+        ONE role, but the sidebar reads one role at a time and the
+        TanStack cache keys each role separately — invalidating the
+        matrix family makes sure no stale matrix survives elsewhere.
+
+        Scoped to the MATRIX sub-family, not the whole `roleKeys.all`:
+        that family also holds the permission catalogue, the role list and
+        the permission matrices — resources this PUT cannot change.
+        Dropping them forced a refetch while the modal was still open.
+      */
+      qc.invalidateQueries({ queryKey: [...roleKeys.all, "matrix"] });
       // The assignment changed on the server, so the RESOLVED menu set of
       // every user holding this role changed with it. Invalidate it so the
       // admin's own sidebar, and any mounted session of an affected user,
       // refetches.
       qc.invalidateQueries({ queryKey: myMenusKeys.all });
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// The permission catalogue + the role × permission matrix (ADR 0011).
+// ---------------------------------------------------------------------------
+
+/**
+ * GET /admin/permissions — the capability catalogue.
+ *
+ * Reference data: the vocabulary the backend's `require_permission` guards
+ * are written against. It changes only when the backend ships a new
+ * permission, so the stale time is generous — but it is refetched on focus
+ * so a newly-shipped key appears in the admin UI without a manual reload.
+ */
+export function usePermissionCatalogue(
+  family: TokenFamily = "tenant",
+): UseQueryResult<PermissionCatalogueEntry[]> {
+  return useQuery<PermissionCatalogueEntry[]>({
+    queryKey: roleKeys.catalogue(family),
+    queryFn: () => apiListPermissionCatalogue(family),
+    enabled: isApiEnabled(),
+    refetchOnWindowFocus: true,
+    staleTime: 5 * 60_000,
+  });
+}
+
+/**
+ * GET /admin/roles/:role/permissions — the role's raw capability cells.
+ *
+ * Passing `null` for the slug keeps the query disabled, so the closed
+ * modal costs no request.
+ */
+export function useRolePermissionsApi(
+  slug: string | null,
+  family: TokenFamily = "tenant",
+): UseQueryResult<RolePermissions> {
+  return useQuery<RolePermissions>({
+    queryKey: roleKeys.permissions(slug ?? "", family),
+    queryFn: () => apiGetRolePermissions(slug as string, family),
+    enabled: isApiEnabled() && !!slug,
+    // A role's capabilities can be changed by a superadmin on another
+    // device; the affected user's sidebar and route access depend on it.
+    refetchOnWindowFocus: true,
+    staleTime: 30_000,
+  });
+}
+
+/**
+ * GET /admin/roles/:role/resolved-permissions — what the role HOLDS.
+ *
+ * The "Assign Permissions" modal seeds its draft from THIS, not from the
+ * raw cells. The two differ for an UNCONFIGURED role: its raw cells are
+ * empty while it still resolves to the canonical defaults, so a modal
+ * seeded from the raw cells would open with every checkbox unticked on a
+ * role that really holds twenty capabilities — and the modal's Save is a
+ * full replace, so the first innocent Save would strip them all.
+ *
+ * Passing `null` for the slug keeps the query disabled, so the closed
+ * modal costs no request.
+ */
+export function useResolvedRolePermissionsApi(
+  slug: string | null,
+  family: TokenFamily = "tenant",
+): UseQueryResult<ResolvedRolePermissions> {
+  return useQuery<ResolvedRolePermissions>({
+    queryKey: roleKeys.resolvedPermissions(slug ?? "", family),
+    queryFn: () => apiGetResolvedRolePermissions(slug as string, family),
+    enabled: isApiEnabled() && !!slug,
+    refetchOnWindowFocus: true,
+    staleTime: 30_000,
+  });
+}
+
+/**
+ * PUT /admin/roles/:role/permissions — atomic replace.
+ *
+ * On success the RESOLVED permission set of every user holding this role
+ * changed with it, so the per-user permission cache is invalidated — the
+ * same reasoning as the menu matrix PUT above.
+ */
+export function usePutRolePermissions(
+  family: TokenFamily = "tenant",
+): UseMutationResult<
+  RolePermissions,
+  unknown,
+  { slug: string; body: RolePermissionsReplace }
+> {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: ({ slug, body }) => apiPutRolePermissions(slug, body, family),
+    onSuccess: (data, { slug }) => {
+      qc.setQueryData(roleKeys.permissions(slug, family), data);
+      /*
+        Invalidate ONLY the permission resources this PUT changed.
+
+        The whole `roleKeys.all` family would also drop the permission
+        CATALOGUE — reference data that a PUT cannot change — forcing a
+        refetch of it on every save while the modal is still open.
+      */
+      qc.invalidateQueries({ queryKey: roleKeys.resolvedPermissions(slug, family) });
+      // The assignment changed on the server, so the RESOLVED permission
+      // set of every user holding this role changed with it. Invalidate it
+      // so the admin's own sidebar, and any mounted session of an affected
+      // user, refetches.
+      qc.invalidateQueries({ queryKey: myPermissionsKeys.all });
     },
   });
 }

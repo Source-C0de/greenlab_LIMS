@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { TestRowExpandable, type TestTableTest } from "./TestRowExpandable";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { usePermissions } from "@/presentation/hooks/usePermissions";
 
 export type { TestTableTest };
 
@@ -35,14 +36,14 @@ export function TestTable({
   onEditTest,
   onDeleteTest,
 }: TestTableProps) {
-  const { language, currentRole } = useAppContext();
+  const { language } = useAppContext();
   const isRtl = language === "ar";
 
-  // Edit / Delete buttons show only for admins / lab managers / superadmin.
-  const canModifyTest =
-    currentRole === "admin" ||
-    currentRole === "lab_manager" ||
-    currentRole === "superadmin";
+  // The server-resolved permission set (ADR 0011). Writing test results is
+  // `tests.write` — a capability, not a role. Gating on the permission means
+  // a custom tenant role granted `tests.write` gets Edit / Delete too.
+  const permissions = usePermissions();
+  const canModifyTest = permissions.has("tests.write");
 
   return (
     <div className="space-y-4">
