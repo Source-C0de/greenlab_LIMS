@@ -109,12 +109,19 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, readonly string[]> = {
   client: [
     "samples.read",
     "tests.read",
+    "clients.access",
     "portal.access",
     "settings.access",
     // The ONE built-in role that IS row-scoped: it is linked to a client
     // through `ClientUser`, so it sees only that client's records.
     "scope.own_client",
     "signature.hold",
+    // `clients.access` is the READ half of `clients.manage`. It is NOT the
+    // "Clients" sidebar item — that is the MENU matrix, and the `client`
+    // role deliberately has no "Clients" menu (a portal user has its own
+    // portal page, not the laboratory's client directory). The backend's
+    // `GET /clients` is portal-SCOPED to the linked client, so the grant
+    // buys the portal user exactly ONE client: its own.
   ],
   accountant: [
     "accounting.access",
