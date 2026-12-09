@@ -50,14 +50,30 @@ export function SampleTabs({
   const [isAddFromTeOpen, setIsAddFromTeOpen] = useState(false);
   const [isReplicateOpen, setIsReplicateOpen] = useState(false);
 
+  // The workflow stage the sample has reached.
+  //
+  // The status vocabulary differs by source: the mock lab-workflow store
+  // capitalises ("Testing", "Review", "Approved") while the backend's
+  // `SampleStatus` enum is lowercase ("in_progress", "awaiting_review",
+  // "approved"). Both must land on the same timeline, so compare
+  // case-insensitively and accept either spelling of each stage.
+  const status = (sample.status ?? "").toLowerCase();
+  const isTesting = status === "testing" || status === "in_progress";
+  const isReview = status === "review" || status === "awaiting_review";
+  // "reported" is the backend's terminal state after approval.
+  const isApproved = status === "approved" || status === "reported";
+
   const timelineSteps = [
     { label: "Sample Received", status: "completed" as const, date: sample.receivedDate, actor: "Reception" },
     { label: "Logged in LIMS", status: "completed" as const, date: sample.receivedDate, actor: "System" },
     { label: "Assigned to Analyst", status: sample.assignedAnalyst ? "completed" as const : "pending" as const, date: sample.assignedAnalyst ? sample.receivedDate : undefined, actor: sample.assignedAnalyst || undefined },
-    { label: "Testing in Progress", status: sample.status === "Testing" ? "current" as const : (sample.status === "Review" || sample.status === "Approved" ? "completed" as const : "pending" as const) },
-    { label: "Results Review", status: sample.status === "Review" ? "current" as const : (sample.status === "Approved" ? "completed" as const : "pending" as const) },
-    { label: "Final Approval", status: sample.status === "Approved" ? "completed" as const : "pending" as const, date: sample.completedDate || undefined },
+    { label: "Testing in Progress", status: isTesting ? "current" as const : (isReview || isApproved ? "completed" as const : "pending" as const) },
+    { label: "Results Review", status: isReview ? "current" as const : (isApproved ? "completed" as const : "pending" as const) },
+    { label: "Final Approval", status: isApproved ? "completed" as const : "pending" as const, date: sample.completedDate || undefined },
   ];
+
+  /** A missing value renders as an em dash, never as an empty gap. */
+  const orDash = (value?: string) => (value && value.trim() ? value : "—");
 
   return (
     <Tabs defaultValue="tests" className="w-full" dir={isRtl ? "rtl" : "ltr"}>
@@ -152,15 +168,19 @@ export function SampleTabs({
             <CardContent className="space-y-4">
                <div>
                 <p className="text-xs text-muted-foreground font-semibold">{isRtl ? "رقم الدفعة" : "BATCH / LOT NUMBER"}</p>
-                <p className="text-sm font-medium">B-2024-X-99</p>
+                <p className="text-sm font-medium">{orDash(sample.batchNumber)}</p>
               </div>
               <div>
-                <p className="text-xs text-muted-foreground font-semibold">{isRtl ? "المصدر" : "SOURCE"}</p>
-                <p className="text-sm font-medium">Production Line 4</p>
+                <p className="text-xs text-muted-foreground font-semibold">{isRtl ? "المنتج" : "PRODUCT"}</p>
+                <p className="text-sm font-medium">{orDash(sample.sampleName)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground font-semibold">{isRtl ? "رقم المرجع" : "REFERENCE NO."}</p>
+                <p className="text-sm font-medium">{orDash(sample.referenceNo)}</p>
               </div>
                <div>
                 <p className="text-xs text-muted-foreground font-semibold">{isRtl ? "ظروف التخزين" : "STORAGE CONDITIONS"}</p>
-                <p className="text-sm font-medium">Refrigerated (2-8°C)</p>
+                <p className="text-sm font-medium">{orDash(sample.storageCondition)}</p>
               </div>
             </CardContent>
           </Card>
@@ -169,21 +189,25 @@ export function SampleTabs({
             <CardHeader>
               <CardTitle className="text-base flex items-center gap-2">
                 <Activity className="w-4 h-4 text-primary" />
-                {isRtl ? "جمع العينات" : "Collection Details"}
+                {isRtl ? "تفاصيل الاستلام" : "Reception Details"}
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
               <div>
-                <p className="text-xs text-muted-foreground font-semibold">{isRtl ? "تاريخ الجمع" : "COLLECTION DATE"}</p>
-                <p className="text-sm font-medium">2024-01-14 10:30 AM</p>
+                <p className="text-xs text-muted-foreground font-semibold">{isRtl ? "تاريخ الاستلام" : "RECEIVED DATE"}</p>
+                <p className="text-sm font-medium">{orDash(sample.receivedDate)}</p>
               </div>
               <div>
-                <p className="text-xs text-muted-foreground font-semibold">{isRtl ? "جمع بواسطة" : "COLLECTED BY"}</p>
-                <p className="text-sm font-medium">Mohammed Al-Ali</p>
+                <p className="text-xs text-muted-foreground font-semibold">{isRtl ? "الكمية" : "QUANTITY"}</p>
+                <p className="text-sm font-medium">{orDash(sample.productQty)}</p>
+              </div>
+              <div>
+                <p className="text-xs text-muted-foreground font-semibold">{isRtl ? "تاريخ التصنيع" : "MFG DATE"}</p>
+                <p className="text-sm font-medium">{orDash(sample.mfgDate)}</p>
               </div>
                <div>
-                <p className="text-xs text-muted-foreground font-semibold">{isRtl ? "طريقة الجمع" : "COLLECTION METHOD"}</p>
-                <p className="text-sm font-medium">Standard Athermal Sampling</p>
+                <p className="text-xs text-muted-foreground font-semibold">{isRtl ? "تاريخ انتهاء الصلاحية" : "EXPIRY DATE"}</p>
+                <p className="text-sm font-medium">{orDash(sample.expiryDate)}</p>
               </div>
             </CardContent>
           </Card>

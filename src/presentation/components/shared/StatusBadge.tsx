@@ -14,6 +14,14 @@ const STATUS_LABELS: Record<string, string> = {
   awaiting_tech_manager: "Pending Technical Manager",
   awaiting_qa: "Pending QA",
   qa_approved: "QA Approved",
+  // The backend's `SampleStatus` vocabulary. `awaiting_review` is a
+  // DISTINCT value from the `in_review` / `submitted_for_review` pair above,
+  // so it gets its own label rather than being folded into "In Review".
+  received: "Received",
+  awaiting_review: "Awaiting Review",
+  approved: "Approved",
+  reported: "Reported",
+  cancelled: "Cancelled",
 };
 
 const FALLBACK_STATUS = "pending";
@@ -79,6 +87,7 @@ const STATUS_TONES: Record<string, Tone> = {
 
   awaiting_tech_manager: "indigo",
   awaiting_qa: "cyan",
+  awaiting_review: "indigo",
 
   received: "blue",
   draft: "blue",
@@ -96,6 +105,9 @@ const STATUS_TONES: Record<string, Tone> = {
   overdue: "red",
   expired: "red",
   changes_requested: "red",
+  cancelled: "red",
+
+  reported: "cyan",
 };
 
 /** The statuses that also read as a destructive badge, not just a red one. */
@@ -105,6 +117,7 @@ const DESTRUCTIVE_STATUSES = new Set([
   "overdue",
   "expired",
   "changes_requested",
+  "cancelled",
 ]);
 
 export function StatusBadge({ status, className = "" }: StatusBadgeProps) {

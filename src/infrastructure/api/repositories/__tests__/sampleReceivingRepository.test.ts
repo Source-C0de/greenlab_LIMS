@@ -229,6 +229,55 @@ describe("the list route", () => {
     expect(url).toContain("client_id=client-1");
     expect(url).toContain("status=received");
   });
+
+  it("sends the date range as the wire vocabulary", async () => {
+    const fetchMock = stubFetch(() =>
+      jsonResponse({
+        data: [],
+        meta: { pagination: { limit: 20, offset: 0, total: 0 } },
+      }),
+    );
+    await repo.list({ fromDate: "2026-01-01", toDate: "2026-01-31" });
+    const { url } = lastRequest(fetchMock);
+    expect(url).toContain("date_from=2026-01-01");
+    expect(url).toContain("date_to=2026-01-31");
+  });
+
+  it("never sends a free-text search parameter", async () => {
+    // `GET /samples` has no `q` / `search` parameter — FastAPI rejects an
+    // unknown one. The mock adapter honours `search`; this one cannot, so
+    // the page narrows the rows it already holds instead. This is the
+    // tripwire against "fixing" it with a parameter the backend rejects.
+    const fetchMock = stubFetch(() =>
+      jsonResponse({
+        data: [],
+        meta: { pagination: { limit: 20, offset: 0, total: 0 } },
+      }),
+    );
+    await repo.list({ search: "apple" });
+    const { url } = lastRequest(fetchMock);
+    expect(url).not.toContain("search=");
+    expect(url).not.toContain("q=");
+  });
+
+  it("maps the reception fields the list renders", async () => {
+    stubFetch(() =>
+      jsonResponse({
+        data: [WIRE],
+        meta: { pagination: { limit: 20, offset: 0, total: 1 } },
+      }),
+    );
+    const result = await repo.list();
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const row = result.value.items[0];
+    expect(row.batchNo).toBe("B-2026-01");
+    expect(row.productName).toBe("Orange juice");
+    expect(row.referenceNo).toBe("REF-001");
+    expect(row.sampleTypeName).toBe("Food");
+    expect(row.status).toBe("received");
+    expect(row.receivedDate).toBe("2026-01-05T08:00:00Z");
+  });
 });
 
 describe("the error mapping", () => {

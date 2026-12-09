@@ -25,8 +25,8 @@ import {
   type TestParameterRow,
   type TestMaster,
 } from "@/infrastructure/mock/data/specifications";
-import { mockAnalysts } from "@/infrastructure/mock/data";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { useAnalysts, type Analyst } from "@/presentation/hooks/useAnalysts";
 import { useSpecifications } from "@/presentation/hooks/specifications/useSpecifications";
 import {
   Beaker,
@@ -36,7 +36,6 @@ import {
   ChevronRight,
   Search,
   UserCircle,
-  X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/shared/lib/utils";
@@ -126,27 +125,55 @@ export function AddTestToSampleDialog({
 
   // Step 1: spec
   const [specificationId, setSpecificationId] = useState<string>("");
-  // Step 2: analyst
-  const [analyst, setAnalyst] = useState<{ name: string; nameAr: string } | null>(
-    null
-  );
+  // Step 2: analysts — a test may need more than one (a microbiologist
+  // plus a chemist). The list order is the PICK order, so the first entry
+  // is the PRIMARY analyst.
+  const [selectedAnalysts, setSelectedAnalysts] = useState<Analyst[]>([]);
   // Step 3: tests
   const [search, setSearch] = useState("");
   const [selectedTestIds, setSelectedTestIds] = useState<string[]>([]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [isAnalystPickerOpen, setIsAnalystPickerOpen] = useState(false);
+  const [analystSearch, setAnalystSearch] = useState("");
+
+  // The real lab-side staff — analysts, lab managers and reviewers.
+  const { analysts } = useAnalysts();
 
   // Reset state every time the dialog re-opens.
   useEffect(() => {
     if (isOpen) {
       setSpecificationId("");
-      setAnalyst(null);
+      setSelectedAnalysts([]);
       setSearch("");
       setSelectedTestIds([]);
       setExpanded({});
       setIsAnalystPickerOpen(false);
+      setAnalystSearch("");
     }
   }, [isOpen]);
+
+  // The analyst picker filters CLIENT-SIDE, on purpose: the backend's `q`
+  // searches `full_name`, `email` and `username` but NOT `full_name_ar`
+  // (`backend/app/domains/users/service_admin.py:151-155`), so an Arabic
+  // search sent to the server would silently match nothing.
+  const filteredAnalysts = useMemo(() => {
+    const q = analystSearch.trim().toLowerCase();
+    if (!q) return analysts;
+    return analysts.filter(
+      (a) =>
+        a.name.toLowerCase().includes(q) ||
+        a.nameAr.includes(analystSearch.trim()) ||
+        a.email.toLowerCase().includes(q)
+    );
+  }, [analysts, analystSearch]);
+
+  const toggleAnalyst = (analyst: Analyst) => {
+    setSelectedAnalysts((prev) =>
+      prev.some((a) => a.id === analyst.id)
+        ? prev.filter((a) => a.id !== analyst.id)
+        : [...prev, analyst]
+    );
+  };
 
   // Filtered test list based on the chosen spec.
   // - If a spec is chosen, show all tests but with their spec badge so the
@@ -188,10 +215,25 @@ export function AddTestToSampleDialog({
       toast.error(isRtl ? "يرجى اختيار اختبار واحد على الأقل" : "Please select at least one test");
       return;
     }
-    if (!analyst) {
-      toast.error(isRtl ? "يرجى تعيين محلل" : "Please assign an analyst");
+    if (selectedAnalysts.length === 0) {
+      toast.error(
+        isRtl
+          ? "يرجى تعيين محلل واحد على الأقل"
+          : "Please select at least one analyst"
+      );
       return;
     }
+
+    // The FIRST pick is the primary analyst. `assignedTo` is a user-ID
+    // (it is compared against a user id by `useMySubmittedTests` and
+    // `useApprovalQueue`), so the id goes there — never the display name.
+    const primary = selectedAnalysts[0];
+    const assignedAnalysts = selectedAnalysts.map((a) => ({
+      id: a.id,
+      name: a.name,
+      nameAr: a.nameAr,
+      email: a.email,
+    }));
 
     const now = new Date().toISOString();
     const newTests: NewSampleTest[] = selectedTestIds.map((id) => {
@@ -211,8 +253,8 @@ export function AddTestToSampleDialog({
           ? "Chemical"
           : "Physical",
         method: master.methodReference || master.methodType,
-        assignedTo: analyst.name,
-        assignedAnalyst: analyst.name,
+        assignedTo: primary.id,
+        assignedAnalysts,
         // A freshly-added test sits at the "changes_requested" terminal so
         // `currentStage(test)` returns null — analyst is still collecting
         // results. The approval chain becomes active once the analyst
@@ -250,8 +292,8 @@ export function AddTestToSampleDialog({
             </DialogTitle>
             <DialogDescription>
               {isRtl
-                ? "اختر المواصفة والمحلل، ثم اختر الاختبارات التي تريد إضافتها إلى هذه العينة."
-                : "Choose a specification and an analyst, then pick the tests to add to this sample."}
+                ? "اختر المواصفة والمحللين، ثم اختر الاختبارات التي تريد إضافتها إلى هذه العينة."
+                : "Choose a specification and the analysts, then pick the tests to add to this sample."}
             </DialogDescription>
           </DialogHeader>
 
@@ -290,42 +332,45 @@ export function AddTestToSampleDialog({
               </Select>
             </div>
 
-            {/* Step 2: Analyst */}
+            {/* Step 2: Analysts */}
             <div className="grid gap-2">
               <Label className="flex items-center gap-2">
                 <UserCircle className="h-4 w-4 text-muted-foreground" />
-                {isRtl ? "المحلل" : "Analyst"}
+                {isRtl ? "المحللون" : "Analysts"}
                 <span className="text-destructive">*</span>
+                {selectedAnalysts.length > 0 && (
+                  <span className="text-[10px] text-muted-foreground">
+                    ({selectedAnalysts.length} {isRtl ? "محدد" : "selected"})
+                  </span>
+                )}
               </Label>
               <Button
                 type="button"
                 variant="outline"
-                className="justify-start font-normal"
+                className="justify-start font-normal h-auto min-h-9 py-1.5"
                 onClick={() => setIsAnalystPickerOpen(true)}
               >
-                {analyst ? (
-                  <div className="flex items-center gap-2">
-                    <div className="h-6 w-6 rounded-full bg-primary/10 flex items-center justify-center text-primary text-[10px] font-bold">
-                      {analyst.name.charAt(0).toUpperCase()}
-                    </div>
-                    <span className="font-medium">
-                      {isRtl ? analyst.nameAr : analyst.name}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setAnalyst(null);
-                      }}
-                      className="ms-2 text-muted-foreground hover:text-destructive rounded"
-                      title={isRtl ? "إزالة" : "Remove"}
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
+                {selectedAnalysts.length > 0 ? (
+                  <div className="flex flex-wrap items-center gap-2">
+                    {selectedAnalysts.map((a, index) => (
+                      <div key={a.id} className="flex items-center gap-1.5">
+                        <div className="h-6 w-6 rounded-full bg-primary/10 flex items-center justify-center text-primary text-[10px] font-bold">
+                          {a.name.charAt(0).toUpperCase()}
+                        </div>
+                        <span className="font-medium text-sm">
+                          {isRtl ? a.nameAr || a.name : a.name}
+                        </span>
+                        {index === 0 && (
+                          <Badge variant="secondary" className="text-[9px] h-4">
+                            {isRtl ? "رئيسي" : "Primary"}
+                          </Badge>
+                        )}
+                      </div>
+                    ))}
                   </div>
                 ) : (
                   <span className="text-muted-foreground">
-                    {isRtl ? "اختر المحلل..." : "Pick an analyst..."}
+                    {isRtl ? "اختر المحللين..." : "Pick analysts..."}
                   </span>
                 )}
               </Button>
@@ -511,7 +556,11 @@ export function AddTestToSampleDialog({
             </Button>
             <Button
               onClick={handleConfirm}
-              disabled={!specificationId || !analyst || selectedTestIds.length === 0}
+              disabled={
+                !specificationId ||
+                selectedAnalysts.length === 0 ||
+                selectedTestIds.length === 0
+              }
             >
               <Check className="mr-2 h-4 w-4" />
               {isRtl
@@ -522,7 +571,7 @@ export function AddTestToSampleDialog({
         </DialogContent>
       </Dialog>
 
-      {/* Reuse the existing analyst picker */}
+      {/* The multi-select analyst picker */}
       <Dialog
         open={isAnalystPickerOpen}
         onOpenChange={(o) => !o && setIsAnalystPickerOpen(false)}
@@ -530,45 +579,95 @@ export function AddTestToSampleDialog({
         <DialogContent className="sm:max-w-[425px]">
           <DialogHeader>
             <DialogTitle>
-              {isRtl ? "اختر المحلل" : "Pick Analyst"}
+              {isRtl ? "اختر المحللين" : "Select Analysts"}
             </DialogTitle>
+            <DialogDescription>
+              {isRtl
+                ? "يمكن تعيين أكثر من محلل. أول محلل تم اختياره هو المحلل الرئيسي."
+                : "A test may need more than one analyst. The first one you pick is the primary."}
+            </DialogDescription>
           </DialogHeader>
+
+          <div className="relative">
+            <Search
+              className={`absolute h-3.5 w-3.5 text-muted-foreground top-1/2 -translate-y-1/2 ${
+                isRtl ? "right-3" : "left-3"
+              }`}
+            />
+            <Input
+              placeholder={
+                isRtl ? "البحث عن محلل..." : "Search analysts..."
+              }
+              className={`h-9 ${isRtl ? "pr-9" : "pl-9"}`}
+              value={analystSearch}
+              onChange={(e) => setAnalystSearch(e.target.value)}
+            />
+          </div>
+
           <ScrollArea className="h-[300px] border rounded-md p-2">
             <div className="space-y-1">
-              {mockAnalysts.map((a) => {
-                const selected = analyst?.name === a.name;
-                return (
-                  <div
-                    key={a.id}
-                    className={cn(
-                      "flex items-center justify-between p-3 rounded-md cursor-pointer hover:bg-muted transition-colors",
-                      selected && "bg-primary/5 border border-primary/20"
-                    )}
-                    onClick={() => {
-                      setAnalyst({ name: a.name, nameAr: a.nameAr });
-                      setIsAnalystPickerOpen(false);
-                    }}
-                  >
-                    <div className="flex items-center gap-3">
-                      <div className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center text-primary">
-                        <UserCircle className="h-6 w-6" />
+              {filteredAnalysts.length === 0 ? (
+                <div className="py-8 text-center text-muted-foreground text-sm">
+                  {isRtl ? "لا يوجد نتائج" : "No results found"}
+                </div>
+              ) : (
+                filteredAnalysts.map((a) => {
+                  const selectedIndex = selectedAnalysts.findIndex(
+                    (s) => s.id === a.id
+                  );
+                  const selected = selectedIndex !== -1;
+                  return (
+                    <div
+                      key={a.id}
+                      data-testid={`analyst-option-${a.id}`}
+                      aria-selected={selected}
+                      className={cn(
+                        "flex items-center justify-between gap-3 p-3 rounded-md cursor-pointer hover:bg-muted transition-colors",
+                        selected && "bg-primary/5 border border-primary/20"
+                      )}
+                      onClick={() => toggleAnalyst(a)}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <Checkbox
+                          checked={selected}
+                          onCheckedChange={() => toggleAnalyst(a)}
+                          onClick={(e) => e.stopPropagation()}
+                        />
+                        <div className="min-w-0">
+                          <p className="text-sm font-medium truncate">
+                            {isRtl ? a.nameAr || a.name : a.name}
+                          </p>
+                          <p className="text-xs text-muted-foreground truncate">
+                            {a.positionTitle ?? a.role}
+                          </p>
+                        </div>
                       </div>
-                      <div>
-                        <p className="text-sm font-medium">
-                          {isRtl ? a.nameAr : a.name}
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          {a.specialization}
-                        </p>
-                      </div>
+                      {selected && (
+                        <Badge variant="secondary" className="text-[9px] h-4 shrink-0">
+                          {selectedIndex === 0
+                            ? isRtl
+                              ? "رئيسي"
+                              : "Primary"
+                            : isRtl
+                            ? "مساعد"
+                            : "Support"}
+                        </Badge>
+                      )}
                     </div>
-                    {selected && <Check className="h-4 w-4 text-primary" />}
-                  </div>
-                );
-              })}
+                  );
+                })
+              )}
             </div>
           </ScrollArea>
-          <DialogFooter>
+          <DialogFooter className="gap-2">
+            {selectedAnalysts.length > 0 && (
+              <Button
+                variant="ghost"
+                onClick={() => setSelectedAnalysts([])}
+              >
+                {isRtl ? "مسح الكل" : "Clear all"}
+              </Button>
+            )}
             <Button
               variant="outline"
               onClick={() => setIsAnalystPickerOpen(false)}

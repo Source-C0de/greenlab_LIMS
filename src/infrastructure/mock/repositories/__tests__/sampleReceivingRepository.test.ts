@@ -20,6 +20,7 @@ import {
   mockSampleReceivingRepository,
   __resetSampleReceivingStore,
 } from "@/infrastructure/mock/repositories/sampleReceivingRepository";
+import { SAMPLE_STATUSES } from "@/domain/sample/model";
 
 const repo = mockSampleReceivingRepository;
 
@@ -95,16 +96,71 @@ describe("the mock receiving desk", () => {
   });
 
   it("lists only what the search matches", async () => {
+    // The store is SEEDED (the samples list reads this adapter, so an empty
+    // mock would be a blank demo), so the search is scoped to a term that
+    // only these two rows carry.
+    const before = await repo.list();
+    expect(before.ok).toBe(true);
+    if (!before.ok) return;
+    const seeded = before.value.total;
+
     await repo.create(INPUT);
     await repo.create({ ...INPUT, productName: "Apple juice" });
 
     const all = await repo.list();
     expect(all.ok).toBe(true);
     if (!all.ok) return;
-    expect(all.value.total).toBe(2);
+    expect(all.value.total).toBe(seeded + 2);
 
-    const filtered = await repo.list({ search: "apple" });
+    const filtered = await repo.list({ search: "apple juice" });
     if (!filtered.ok) return;
     expect(filtered.value.total).toBe(1);
+  });
+
+  it("seeds the store with the lab corpus", async () => {
+    const result = await repo.list();
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.value.total).toBeGreaterThan(0);
+  });
+
+  it("seeds the rows with the BACKEND's status vocabulary", async () => {
+    // The lab corpus speaks "Received" | "Testing" | "Review" | "Approved",
+    // but `GET /samples` parses the status filter against the backend's
+    // lowercase enum — a capitalised value would be a 422.
+    const result = await repo.list();
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    const statuses = result.value.items.map((s) => s.status);
+    for (const status of statuses) {
+      expect(SAMPLE_STATUSES).toContain(status);
+    }
+    expect(statuses).toContain("received");
+  });
+
+  it("filters by the received-date range", async () => {
+    const all = await repo.list();
+    expect(all.ok).toBe(true);
+    if (!all.ok) return;
+
+    const dates = all.value.items.map((s) => s.receivedDate).sort();
+    const earliest = dates[0];
+    const latest = dates[dates.length - 1];
+
+    const inRange = await repo.list({
+      fromDate: earliest,
+      toDate: latest,
+    });
+    expect(inRange.ok).toBe(true);
+    if (!inRange.ok) return;
+    expect(inRange.value.total).toBe(all.value.total);
+
+    const outOfRange = await repo.list({
+      fromDate: "2999-01-01",
+    });
+    expect(outOfRange.ok).toBe(true);
+    if (!outOfRange.ok) return;
+    expect(outOfRange.value.total).toBe(0);
   });
 });

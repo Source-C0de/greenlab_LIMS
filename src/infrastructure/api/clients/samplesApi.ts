@@ -29,7 +29,7 @@ import { unwrapPage, type Pagination, type SuccessEnvelope } from "@/infrastruct
 // ---------------------------------------------------------------------------
 
 /** The wire status vocabulary — mirrors the backend's `SampleStatus`. */
-type SampleStatusWire =
+export type SampleStatusWire =
   | "received"
   | "in_progress"
   | "awaiting_review"

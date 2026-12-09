@@ -88,6 +88,14 @@ export const mockSamples: MockSample[] = [
         category: "Chemical",
         method: "AOAC 989.05",
         assignedTo: "A001",
+        assignedAnalysts: [
+          {
+            id: "A001",
+            name: "Shahjahan",
+            nameAr: "شاهجهان",
+            email: "shahjahan@greenlablims.sa",
+          },
+        ],
         reviewStatus: "qa_approved",
         submittedAt: "2024-01-17T14:00:00Z",
         qaApprovedAt: NOW,
@@ -176,6 +184,14 @@ export const mockSamples: MockSample[] = [
         category: "Microbiology",
         method: "ISO 4833-1",
         assignedTo: "A002",
+        assignedAnalysts: [
+          {
+            id: "A002",
+            name: "Tariq masum",
+            nameAr: "طارق معصوم",
+            email: "tariq.masum@greenlablims.sa",
+          },
+        ],
         reviewStatus: "qa_approved",
         submittedAt: "2024-01-17T15:30:00Z",
         qaApprovedAt: NOW,
@@ -241,6 +257,14 @@ export const mockSamples: MockSample[] = [
         category: "Chemical",
         method: "APHA 2320 B",
         assignedTo: "A002",
+        assignedAnalysts: [
+          {
+            id: "A002",
+            name: "Tariq masum",
+            nameAr: "طارق معصوم",
+            email: "tariq.masum@greenlablims.sa",
+          },
+        ],
         reviewStatus: "in_progress",
         parameters: [
           { id: "P-06", name: "Turbidity", value: "0.2", unit: "NTU", min: 0, max: 1.0, mu: "±0.05", reference: "APHA 2130 B", status: "pass" },
@@ -280,6 +304,14 @@ export const mockSamples: MockSample[] = [
         category: "Instrumentation",
         method: "GC-MS Internal",
         assignedTo: "A003",
+        assignedAnalysts: [
+          {
+            id: "A003",
+            name: "Khaled",
+            nameAr: "خالد",
+            email: "khaled@greenlablims.sa",
+          },
+        ],
         reviewStatus: "awaiting_lab_supervisor",
         submittedAt: "2024-01-18T08:30:00Z",
         parameters: [
@@ -319,6 +351,14 @@ export const mockSamples: MockSample[] = [
         category: "Drugs",
         method: "USP 42",
         assignedTo: "A004",
+        assignedAnalysts: [
+          {
+            id: "A004",
+            name: "Nazmul Alam",
+            nameAr: "ناظم العلم",
+            email: "nazmul.alam@greenlablims.sa",
+          },
+        ],
         reviewStatus: "awaiting_tech_manager",
         submittedAt: "2024-01-18T09:15:00Z",
         parameters: [
@@ -369,6 +409,14 @@ export const mockSamples: MockSample[] = [
         category: "Drugs",
         method: "USP 42",
         assignedTo: "A004",
+        assignedAnalysts: [
+          {
+            id: "A004",
+            name: "Nazmul Alam",
+            nameAr: "ناظم العلم",
+            email: "nazmul.alam@greenlablims.sa",
+          },
+        ],
         reviewStatus: "qa_approved",
         submittedAt: "2026-09-17T08:00:00Z",
         qaApprovedAt: "2026-09-17T18:00:00Z",
@@ -436,6 +484,14 @@ export const mockSamples: MockSample[] = [
         category: "Chemical",
         method: "EPA 410.4",
         assignedTo: "A004",
+        assignedAnalysts: [
+          {
+            id: "A004",
+            name: "Nazmul Alam",
+            nameAr: "ناظم العلم",
+            email: "nazmul.alam@greenlablims.sa",
+          },
+        ],
         reviewStatus: "awaiting_lab_supervisor",
         submittedAt: "2024-01-18T07:45:00Z",
         parameters: [
@@ -474,6 +530,14 @@ export const mockSamples: MockSample[] = [
         category: "Chemical",
         method: "ASTM D1238",
         assignedTo: "A001",
+        assignedAnalysts: [
+          {
+            id: "A001",
+            name: "Shahjahan",
+            nameAr: "شاهجهان",
+            email: "shahjahan@greenlablims.sa",
+          },
+        ],
         reviewStatus: "changes_requested",
         submittedAt: "2024-01-17T11:00:00Z",
         parameters: [

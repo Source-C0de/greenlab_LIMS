@@ -23,6 +23,20 @@
  * The same condition must produce the same `RepositoryErrorCode` in both
  * modes: an unknown number → `not_found`, a missing required field →
  * `validation_failed`.
+ *
+ * ## The store is SEEDED, not empty
+ *
+ * The reception desk used to start empty, which was fine while it was the
+ * only consumer — but the samples LIST reads this same adapter, and an empty
+ * list is a broken demo. So the store is seeded from the lab-workflow mock
+ * corpus (`mockSamples`), projected onto the narrower reception shape.
+ *
+ * THE SEED USES THE BACKEND'S STATUS VOCABULARY. The lab-workflow corpus
+ * speaks `"Received" | "Testing" | "Review" | "Approved"`, but the backend's
+ * `SampleStatus` enum is the six lowercase values — and the samples list
+ * sends the chosen status straight to `GET /samples`, which parses it against
+ * that enum. A capitalised `"Approved"` would be a 422. So the seed maps the
+ * lab vocabulary onto the wire one, and the two modes agree.
  */
 
 import type {
@@ -30,19 +44,65 @@ import type {
   SampleReceivingQuery,
   SampleReceivingRepository,
 } from "@/domain/sample/ports";
-import type { SamplePriority } from "@/domain/sample/model";
+import type { SamplePriority, SampleStatus } from "@/domain/sample/model";
 import { Err, Ok, notFound, validationFailed } from "@/domain/shared/result";
 import type { Result } from "@/domain/shared/result";
 import { paginate } from "@/domain/shared/pagination";
 import type { Page } from "@/domain/shared/pagination";
 
+import { mockSamples } from "@/infrastructure/mock/data/samples";
 import { SAMPLE_TYPE_PREFIXES } from "@/shared/lib/sample-id";
 
 /** The prefix used when the sample type is not one of the known eight. */
 const UNKNOWN_PREFIX = "MISC";
 
+/**
+ * The lab-workflow status vocabulary → the backend's.
+ *
+ * Anything unmapped falls through to `received`, which is where a sample
+ * starts and the only status every sample can legitimately have.
+ */
+const STATUS_TO_WIRE: Record<string, SampleStatus> = {
+  Received: "received",
+  Testing: "in_progress",
+  Review: "awaiting_review",
+  Approved: "approved",
+};
+
+/**
+ * Project a lab-workflow mock sample onto the reception shape.
+ *
+ * The reception shape has no `tests[]` and no `assignedAnalyst`, so the
+ * reception-only fields are synthesised. They are plausible, deterministic
+ * values derived from the sample — not invented data detached from it.
+ */
+function toReceivingSample(
+  sample: (typeof mockSamples)[number],
+): ReceivingSample {
+  return {
+    id: sample.id,
+    clientId: sample.clientId,
+    clientName: sample.clientName,
+    // The mock corpus has no type UUID, so the name serves as the id. The
+    // field is a plain string on the port for exactly this reason.
+    sampleTypeId: sample.sampleType,
+    sampleTypeName: sample.sampleType,
+    referenceNo: `REF-${sample.id}`,
+    productName: sample.sampleName ?? sample.description,
+    productQty: "1",
+    storageCondition: "Ambient",
+    batchNo: sample.batchNumber ?? "",
+    mfgDate: sample.mfgDate ?? "",
+    expiryDate: sample.expiryDate ?? "",
+    priority: sample.priority,
+    description: sample.description,
+    receivedDate: sample.receivedDate,
+    status: STATUS_TO_WIRE[sample.status] ?? "received",
+  };
+}
+
 /** The receiving desk's rows. */
-const store: ReceivingSample[] = [];
+const store: ReceivingSample[] = mockSamples.map(toReceivingSample);
 
 /**
  * The high-water mark of each number sequence, keyed by `prefix-year`.
@@ -95,6 +155,10 @@ function filterSamples(
     if (query.clientId && s.clientId !== query.clientId) return false;
     if (query.status && s.status !== query.status) return false;
     if (query.sampleTypeId && s.sampleTypeId !== query.sampleTypeId) return false;
+    // The date bounds are inclusive on both ends, matching the HTTP adapter's
+    // `date_from` / `date_to`.
+    if (query.fromDate && s.receivedDate < query.fromDate) return false;
+    if (query.toDate && s.receivedDate > query.toDate) return false;
     return true;
   });
 }
@@ -163,9 +227,15 @@ export const mockSampleReceivingRepository: SampleReceivingRepository = {
   },
 };
 
-/** Reset the store — used by the mock-mode tests. */
+/**
+ * Reset the store — used by the mock-mode tests.
+ *
+ * It RE-SEEDS rather than clearing: the seeded corpus is the mock mode's
+ * "real" data, and emptying it would leave the samples list blank.
+ */
 export function __resetSampleReceivingStore(): void {
   store.length = 0;
+  store.push(...mockSamples.map(toReceivingSample));
   sequenceMarks.clear();
 }
 

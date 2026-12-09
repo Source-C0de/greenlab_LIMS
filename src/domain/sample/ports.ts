@@ -74,6 +74,10 @@ export interface SampleReceivingQuery extends PageRequest {
   readonly clientId?: string;
   readonly status?: string;
   readonly sampleTypeId?: string;
+  /** Inclusive lower bound for `receivedDate` (YYYY-MM-DD). */
+  readonly fromDate?: string;
+  /** Inclusive upper bound for `receivedDate` (YYYY-MM-DD). */
+  readonly toDate?: string;
 }
 
 export interface SampleReceivingRepository {

@@ -140,6 +140,21 @@ interface Container {
  * scattered checks. When the lab-workflow sample adapter lands (and when the
  * test-parameter repository is ported in Phase 5), `samples` joins them too.
  *
+ * THE SAMPLES LIST READS `sampleReceiving`, NOT `samples`. The list renders
+ * reception fields — code, client, type, product, batch, status, priority —
+ * and the backend's `samples` table carries all of them but none of the
+ * lab-workflow extras (`tests[]`, `assignedAnalyst`) that the wide port
+ * demands. So the list uses the port the backend actually serves, and `samples`
+ * stays mock-only for the surfaces that genuinely need the approval chain:
+ * the sample detail page, the COA report, and the test-approval hooks.
+ *
+ * THE SAMPLE DETAIL PAGE READS BOTH. `/samples/{id}` loads the real reception
+ * fields from `sampleReceiving` and the mock-only test list from `samples`,
+ * then merges them — the reception fields win, the mock port contributes only
+ * `tests[]` and the assigned analyst. Neither port alone renders the page: the
+ * wide port has no row for a real sample number, and the narrow port has no
+ * test surface (the backend's `samples` table carries none).
+ *
  * Reading the flag at module scope is deliberate: a Vite dev-server reload of
  * `.env.local` should be a full page reload, not a mid-session adapter swap
  * that would strand the user in a half-HTTP session.

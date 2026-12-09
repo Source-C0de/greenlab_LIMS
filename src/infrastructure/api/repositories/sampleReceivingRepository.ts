@@ -19,6 +19,19 @@
  *     still normalises it to "" (see `dateToDomain`).
  *   - `clientName` is NOT resolved here — the adapter has no clients
  *     dependency, and the page already has the client list loaded.
+ *
+ * ## THE FREE-TEXT SEARCH IS NOT SUPPORTED
+ *
+ * `GET /samples` has no `q` / `search` parameter — the backend filters by
+ * `client_id`, `status`, `sample_type_id` and the date range, and nothing
+ * else. So `query.search` is deliberately NOT forwarded here: the mock
+ * adapter honours it, this one cannot, and forwarding an unknown parameter
+ * would be rejected by FastAPI.
+ *
+ * A page that needs a text filter must narrow the rows it already holds.
+ * (The reception desk's search box is the trap: it passes `search` to the
+ * mock adapter, so the box looks live in API mode and silently matches
+ * everything. Do not "fix" that by adding a parameter the backend rejects.)
  */
 
 import type {
@@ -161,6 +174,8 @@ export const httpSampleReceivingRepository: SampleReceivingRepository = {
         ...(query.clientId ? { client_id: query.clientId } : {}),
         ...(query.status ? { status: query.status as never } : {}),
         ...(query.sampleTypeId ? { sample_type_id: query.sampleTypeId } : {}),
+        ...(query.fromDate ? { date_from: query.fromDate } : {}),
+        ...(query.toDate ? { date_to: query.toDate } : {}),
         ...(query.limit !== undefined ? { limit: query.limit } : {}),
         ...(query.offset !== undefined ? { offset: query.offset } : {}),
       });

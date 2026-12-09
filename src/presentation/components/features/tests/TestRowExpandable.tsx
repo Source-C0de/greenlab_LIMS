@@ -25,6 +25,7 @@ import {
   type ParameterValue,
 } from "@/infrastructure/mock/data/samples";
 import { approvalLabels } from "@/presentation/hooks/test-approvals/labels";
+import { useTestAnalysts } from "@/presentation/hooks/useTestAnalysts";
 import {
   ChevronRight,
   Eye,
@@ -80,6 +81,9 @@ export function TestRowExpandable({
   const labels = approvalLabels(isRtl ? "ar" : "en");
 
   const [expanded, setExpanded] = useState(false);
+
+  // `assignedTo` is a user-ID — resolve it to the analyst's name.
+  const { summary: analystSummary } = useTestAnalysts(test);
 
   const stage = currentStage(test);
   const canActOnStage =
@@ -137,9 +141,9 @@ export function TestRowExpandable({
                   {test.method}
                 </Badge>
                 <span className="truncate">
-                  {/* `Test.assignedTo` is a user-ID; a name lookup will arrive
-                      with the Phase 5 user service refactor (todo). */}
-                  {test.assignedTo ?? "—"}
+                  {/* `Test.assignedTo` is a user-ID, so it is resolved to a
+                      name rather than shown raw. */}
+                  {analystSummary || "—"}
                 </span>
               </div>
             </div>

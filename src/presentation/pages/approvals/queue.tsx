@@ -22,7 +22,7 @@ import { useBulkApprove } from "@/presentation/hooks/test-approvals/useBulkAppro
 import { approvalLabels } from "@/presentation/hooks/test-approvals/labels";
 import { TestReviewDrawer } from "@/presentation/components/features/approvals/TestReviewDrawer";
 import { ApprovalsEmptyState } from "@/presentation/components/features/approvals/ApprovalsEmptyState";
-import { mockAnalysts } from "@/infrastructure/mock/data";
+import { useAnalysts } from "@/presentation/hooks/useAnalysts";
 import type { TestQueueItem } from "@/infrastructure/mock/data/testQueue";
 import { formatMachineDateTime } from "@/shared/lib/date-format";
 
@@ -34,6 +34,10 @@ export default function ApprovalsQueue() {
   const [priorityFilter, setPriorityFilter] = useState<string>("__all__");
   const [analystFilter, setAnalystFilter] = useState<string>("__all__");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
+
+  // The real lab-side staff — the filter's value is an analyst ID, which
+  // is what `Test.assignedTo` holds.
+  const { analysts } = useAnalysts();
 
   const queue = useApprovalQueue({
     priority: priorityFilter === "__all__" ? undefined : (priorityFilter as "Normal" | "High" | "Urgent"),
@@ -213,7 +217,7 @@ export default function ApprovalsQueue() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="__all__">{labels.allAnalysts}</SelectItem>
-                  {mockAnalysts.map((a) => (
+                  {analysts.map((a) => (
                     <SelectItem key={a.id} value={a.id}>
                       {a.name}
                     </SelectItem>

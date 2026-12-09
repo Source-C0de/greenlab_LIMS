@@ -38,6 +38,53 @@ export type ParameterStatus = "pending" | "pass" | "fail";
 /** How urgently a sample must be processed. */
 export type SamplePriority = "Normal" | "High" | "Urgent";
 
+/**
+ * The sample status vocabulary the BACKEND owns.
+ *
+ * THIS IS A DIFFERENT VOCABULARY FROM `Sample.status` (which stays `string`).
+ * The backend's `SampleStatus` enum is closed — `GET /samples` parses the
+ * `status` query parameter against it, so an unrecognised value is a 422.
+ * The lab-workflow statuses ("Reissue", "Supplementary") have no wire
+ * equivalent and exist only in the mock approval store.
+ *
+ * It lives here, beside `SamplePriority`, because both are server-owned closed
+ * sets that the SPA must mirror exactly. The status dropdown on the samples
+ * list reads this list rather than the rows it happens to be looking at —
+ * deriving the options from the visible rows would make the dropdown useless
+ * for broadening a search.
+ */
+const SAMPLE_STATUS_VALUES = [
+  "received",
+  "in_progress",
+  "awaiting_review",
+  "approved",
+  "reported",
+  "cancelled",
+] as const;
+
+export type SampleStatus = (typeof SAMPLE_STATUS_VALUES)[number];
+
+/** The six backend statuses, in workflow order. */
+export const SAMPLE_STATUSES: readonly SampleStatus[] = SAMPLE_STATUS_VALUES;
+
+/**
+ * The bilingual label for each backend status.
+ *
+ * The AR labels are the ones a Saudi laboratory user reads on the list and on
+ * the sample badges.
+ */
+export const SAMPLE_STATUS_LABELS: Record<
+  SampleStatus,
+  { en: string; ar: string }
+> = {
+  received: { en: "Received", ar: "مستلمة" },
+  in_progress: { en: "In Progress", ar: "قيد الفحص" },
+  awaiting_review: { en: "Awaiting Review", ar: "بانتظار المراجعة" },
+  approved: { en: "Approved", ar: "معتمدة" },
+  reported: { en: "Reported", ar: "مُصدرة" },
+  cancelled: { en: "Cancelled", ar: "ملغاة" },
+};
+
 /** Which of the three approval stages a review entry belongs to. */
 const APPROVAL_STAGES = [
   "lab_supervisor",
@@ -124,15 +171,46 @@ export interface ParameterValue {
   note?: string;
 }
 
+/**
+ * A snapshot of an analyst assigned to a test.
+ *
+ * The picker needs to render a name without a second round-trip, and the
+ * mock store must survive a page reload — so the display fields are copied
+ * onto the test rather than looked up on demand.
+ */
+export interface TestAnalyst {
+  /** `users.id` — a UUID in API mode, an `A0xx` id in the mock corpus. */
+  id: string;
+  /** `users.full_name`. */
+  name: string;
+  /** `users.full_name_ar` — empty when the user has no Arabic name. */
+  nameAr: string;
+  /** `users.email`. */
+  email: string;
+}
+
 export interface Test {
   id: string;
   sampleId: string;
   name: string;
   category: string;
   method: string;
-  /** User-ID of the assigned analyst. NOT a display name — see
+  /** User-ID of the PRIMARY assigned analyst. NOT a display name — see
    *  `presentation/components/features/tests/TestRowExpandable.tsx`. */
   assignedTo: string | null;
+  /**
+   * EVERY analyst assigned to this test, primary first.
+   *
+   * THE BACKEND CANNOT HOLD THIS. `tests.analyst_user_id` is a single
+   * nullable FK — there is no join table and no migration that ever added
+   * one — so `assignedTo` is the only part with a server-side home and this
+   * list is the SPA's own record.
+   *
+   * Optional, so tests created before this field existed (and those built
+   * by `useCloneSample` / `ReplicateTestsDialog`) still type-check and
+   * render — the UI falls back to `assignedTo` alone.
+   */
+  assignedAnalysts?: TestAnalyst[];
   reviewStatus: TestReviewStatus;
   parameters: ParameterValue[];
   reviewHistory: TestReviewEntry[];
@@ -168,4 +246,15 @@ export interface Sample {
   testStartDate?: string;
   testCompletionDate?: string;
   environmentalConditions?: string;
+
+  // The reception desk's fields. The backend's `samples` table carries these
+  // but the lab-workflow store does not, so a sample loaded from the backend
+  // is merged onto this shape by the sample detail page. Optional because the
+  // mock corpus has no such values.
+  /** The receptionist's reference number (the wire's `reference_no`). */
+  referenceNo?: string;
+  /** The product's storage condition, e.g. "Ambient" / "Chilled". */
+  storageCondition?: string;
+  /** The product quantity, as the receptionist recorded it. */
+  productQty?: string;
 }

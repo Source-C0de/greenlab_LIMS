@@ -6,30 +6,53 @@ import {
   DialogFooter,
 } from "@/shared/ui/dialog";
 import { Button } from "@/shared/ui/button";
-import { Badge } from "@/shared/ui/badge";
 import { ScrollArea } from "@/shared/ui/scroll-area";
-import { mockAnalysts } from "@/infrastructure/mock/data";
 import { useAppContext } from "@/presentation/providers/AppContext";
+import { useAnalysts, type Analyst } from "@/presentation/hooks/useAnalysts";
 import { Search, UserCircle, Check } from "lucide-react";
 import { Input } from "@/shared/ui/input";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 
 interface AssignAnalystDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  onAssign: (analyst: any) => void;
+  onAssign: (analyst: Analyst) => void;
   currentAnalyst?: string | null;
 }
 
-export function AssignAnalystDialog({ isOpen, onClose, onAssign, currentAnalyst }: AssignAnalystDialogProps) {
+/**
+ * Assign a single technician to a SAMPLE.
+ *
+ * This is the sample-level action, and `Sample.assignedAnalyst` holds a
+ * single DISPLAY NAME — so this dialog stays single-select even though the
+ * test-level picker supports several. It reads the same real staff
+ * directory (`useAnalysts`) instead of the hardcoded `mockAnalysts`
+ * fixture, so the people listed are the ones this tenant actually has.
+ */
+export function AssignAnalystDialog({
+  isOpen,
+  onClose,
+  onAssign,
+  currentAnalyst,
+}: AssignAnalystDialogProps) {
   const { language } = useAppContext();
   const isRtl = language === "ar";
   const [search, setSearch] = useState("");
+  const { analysts } = useAnalysts();
 
-  const filteredAnalysts = mockAnalysts.filter(a => 
-    a.name.toLowerCase().includes(search.toLowerCase()) || 
-    a.nameAr.includes(search)
-  );
+  // Filtered CLIENT-SIDE: the backend's `q` does not match `full_name_ar`,
+  // so an Arabic search sent to the server would match nothing.
+  const filteredAnalysts = useMemo(() => {
+    const q = search.trim();
+    if (!q) return analysts;
+    const lower = q.toLowerCase();
+    return analysts.filter(
+      (a) =>
+        a.name.toLowerCase().includes(lower) ||
+        a.nameAr.includes(q) ||
+        a.email.toLowerCase().includes(lower)
+    );
+  }, [analysts, search]);
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
@@ -37,12 +60,12 @@ export function AssignAnalystDialog({ isOpen, onClose, onAssign, currentAnalyst 
         <DialogHeader>
           <DialogTitle>{isRtl ? "تعيين محلل" : "Assign Analyst"}</DialogTitle>
         </DialogHeader>
-        
+
         <div className="py-4 space-y-4">
           <div className="relative">
             <Search className={`absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground ${isRtl ? 'right-3 left-auto' : ''}`} />
-            <Input 
-              placeholder={isRtl ? "البحث عن محلل..." : "Search analysts..."} 
+            <Input
+              placeholder={isRtl ? "البحث عن محلل..." : "Search analysts..."}
               className={isRtl ? "pr-9" : "pl-9"}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -52,21 +75,29 @@ export function AssignAnalystDialog({ isOpen, onClose, onAssign, currentAnalyst 
           <ScrollArea className="h-[300px] border rounded-md p-2">
             <div className="space-y-1">
               {filteredAnalysts.map((analyst) => (
-                <div 
+                <div
                   key={analyst.id}
                   className={`flex items-center justify-between p-3 rounded-md cursor-pointer hover:bg-muted transition-colors ${currentAnalyst === analyst.name ? 'bg-primary/5 border border-primary/20' : ''}`}
                   onClick={() => onAssign(analyst)}
                 >
-                  <div className="flex items-center gap-3">
-                    <div className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center text-primary">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="h-10 w-10 rounded-full bg-primary/10 flex items-center justify-center text-primary shrink-0">
                       <UserCircle className="h-6 w-6" />
                     </div>
-                    <div>
-                      <p className="text-sm font-medium">{isRtl ? analyst.nameAr : analyst.name}</p>
-                      <p className="text-xs text-muted-foreground">{analyst.specialization}</p>
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium truncate">
+                        {isRtl ? analyst.nameAr || analyst.name : analyst.name}
+                      </p>
+                      <p className="text-xs text-muted-foreground truncate">
+                        {analyst.positionTitle ?? analyst.role}
+                      </p>
+                      {/* Two people can share a name — the email tells them apart. */}
+                      <p className="text-[10px] text-muted-foreground truncate">
+                        {analyst.email}
+                      </p>
                     </div>
                   </div>
-                  {currentAnalyst === analyst.name && <Check className="h-4 w-4 text-primary" />}
+                  {currentAnalyst === analyst.name && <Check className="h-4 w-4 text-primary shrink-0" />}
                 </div>
               ))}
               {filteredAnalysts.length === 0 && (

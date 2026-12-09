@@ -15,6 +15,8 @@ import { useAppContext } from "@/presentation/providers/AppContext";
 import { Beaker, Calendar, User, Save, CheckCircle, Send } from "lucide-react";
 import { useSubmitTest } from "@/presentation/hooks/test-approvals/useSubmitTest";
 import { approvalLabels } from "@/presentation/hooks/test-approvals/labels";
+import { useTestAnalysts } from "@/presentation/hooks/useTestAnalysts";
+import type { Test } from "@/domain/sample/model";
 
 interface TestDrawerProps {
   test: any;
@@ -28,6 +30,12 @@ export function TestDrawer({ test, isOpen, onClose }: TestDrawerProps) {
   const labels = approvalLabels(isRtl ? "ar" : "en");
   const submit = useSubmitTest();
   const [submitting, setSubmitting] = useState(false);
+
+  // `assignedTo` is a user-ID — resolve it to the analyst's name. The hook
+  // must run before the `!test` guard, so it tolerates a null test.
+  const { analysts: assignedAnalysts } = useTestAnalysts(
+    (test ?? null) as Test | null
+  );
 
   if (!test) return null;
 
@@ -84,7 +92,24 @@ export function TestDrawer({ test, isOpen, onClose }: TestDrawerProps) {
               <span className="text-[10px] uppercase text-muted-foreground font-semibold flex items-center gap-1">
                 <User className="w-3 h-3" /> {isRtl ? "المحلل" : "Assigned To"}
               </span>
-              <p className="text-sm font-medium">{test.assignedTo || "Unassigned"}</p>
+              {assignedAnalysts.length > 0 ? (
+                <div className="space-y-0.5">
+                  {assignedAnalysts.map((a) => (
+                    <p key={a.id} className="text-sm font-medium">
+                      {a.name}
+                      {a.isPrimary && (
+                        <span className="ms-2 text-[10px] text-muted-foreground font-normal">
+                          {isRtl ? "(رئيسي)" : "(primary)"}
+                        </span>
+                      )}
+                    </p>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-sm font-medium">
+                  {isRtl ? "غير معين" : "Unassigned"}
+                </p>
+              )}
             </div>
           </div>
 
