@@ -40,6 +40,10 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/shared/lib/utils";
 import type { Test, ParameterValue } from "@/infrastructure/mock/data/samples";
+// `parseLimit` lives in `quotation-test-rows.ts`, next to the other limit
+// handling — it is shared with the quotation-derived rows, so it must have ONE
+// implementation.
+import { parseLimit } from "@/presentation/components/features/samples/quotation-test-rows";
 
 // Shape of a test once added to a sample. Mirrors the canonical `Test`
 // type from `mock-data/samples` so the row fits straight into TestTable
@@ -97,16 +101,6 @@ function loadParametersFromMaster(test: TestMaster): ParameterValue[] {
   } catch {
     return [];
   }
-}
-
-function parseLimit(range: string, side: "min" | "max"): number | null {
-  if (!range) return null;
-  const m = range.match(/^(-?\d*\.?\d+)\s*[-–to]+\s*(-?\d*\.?\d+)$/i);
-  if (m) {
-    return side === "min" ? parseFloat(m[1]) : parseFloat(m[2]);
-  }
-  const single = parseFloat(range);
-  return isNaN(single) ? null : single;
 }
 
 export function AddTestToSampleDialog({

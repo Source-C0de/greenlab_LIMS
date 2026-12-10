@@ -13,7 +13,7 @@ import {
 import { Button } from "@/shared/ui/button";
 import { TestTable, type TestTableTest } from "@/presentation/components/features/tests/TestTable";
 import { AddTestToSampleDialog, type NewSampleTest } from "@/presentation/components/features/samples/AddTestToSampleDialog";
-import { AddTestFromTeDialog } from "@/presentation/components/features/samples/AddTestFromTeDialog";
+import { AddTestFromQuotationDialog } from "@/presentation/components/features/samples/AddTestFromQuotationDialog";
 import { ReplicateTestsDialog } from "@/presentation/components/features/samples/ReplicateTestsDialog";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { useAppContext } from "@/presentation/providers/AppContext";
@@ -47,7 +47,7 @@ export function SampleTabs({
   const permissions = usePermissions();
   const isOwnClientScope = permissions.has("scope.own_client");
   const [isAddTestOpen, setIsAddTestOpen] = useState(false);
-  const [isAddFromTeOpen, setIsAddFromTeOpen] = useState(false);
+  const [isAddFromQuotationOpen, setIsAddFromQuotationOpen] = useState(false);
   const [isReplicateOpen, setIsReplicateOpen] = useState(false);
 
   // The workflow stage the sample has reached.
@@ -129,15 +129,15 @@ export function SampleTabs({
                 <Button
                   size="sm"
                   variant="outline"
-                  onClick={() => setIsAddFromTeOpen(true)}
+                  onClick={() => setIsAddFromQuotationOpen(true)}
                   title={
                     isRtl
-                      ? "إضافة اختبار من تقييم فني"
-                      : "Add test from Technical Evaluation"
+                      ? "إضافة اختبار من عرض السعر"
+                      : "Add test from Quotation"
                   }
                 >
                   <ClipboardList className="mr-2 h-4 w-4" />
-                  {isRtl ? "إضافة من تقييم فني" : "Add from TE"}
+                  {isRtl ? "إضافة من عرض سعر" : "Add from Quotation"}
                 </Button>
                 <Button size="sm" onClick={() => setIsAddTestOpen(true)}>
                   <Plus className="mr-2 h-4 w-4" />
@@ -244,14 +244,15 @@ export function SampleTabs({
         sampleId={sample.id}
       />
 
-      <AddTestFromTeDialog
-        isOpen={isAddFromTeOpen}
-        onClose={() => setIsAddFromTeOpen(false)}
+      <AddTestFromQuotationDialog
+        isOpen={isAddFromQuotationOpen}
+        onClose={() => setIsAddFromQuotationOpen(false)}
         onAdd={(newTests) => {
           onAddTest(newTests);
-          setIsAddFromTeOpen(false);
+          setIsAddFromQuotationOpen(false);
         }}
         sampleId={sample.id}
+        clientId={sample.clientId}
       />
 
       <ReplicateTestsDialog

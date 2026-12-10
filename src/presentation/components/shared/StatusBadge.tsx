@@ -22,6 +22,12 @@ const STATUS_LABELS: Record<string, string> = {
   approved: "Approved",
   reported: "Reported",
   cancelled: "Cancelled",
+  // The quotation vocabulary. `issued` and `reissued` are the two states a
+  // quotation can be COPIED FROM — the sample detail page's "Add from
+  // Quotation" dialog offers exactly those.
+  issued: "Issued",
+  reissued: "Reissued",
+  superseded: "Superseded",
 };
 
 const FALLBACK_STATUS = "pending";
@@ -71,6 +77,8 @@ const STATUS_TONES: Record<string, Tone> = {
   te_approved: "green",
   sales_order_confirmed: "green",
   ready_for_receiving: "green",
+  issued: "green",
+  reissued: "violet",
 
   testing: "amber",
   pending: "amber",
