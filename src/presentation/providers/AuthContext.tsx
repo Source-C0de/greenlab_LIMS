@@ -411,6 +411,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           password: payload.password,
         });
 
+        // ── ONE IDENTITY AT A TIME ────────────────────────────────────────
+        //
+        // A platform sign-in ends any lab (tenant) session in the same
+        // browser. The two identities are separate token families in
+        // separate storage slots (`tokenStorage.ts:53-57`), so nothing
+        // prevents them from coexisting — and when they do, the app shows
+        // BOTH identities in the account menu and renders the TENANT
+        // profile (the stale lab user's name) on a platform screen.
+        //
+        // The tenant bootstrap restores the lab session on EVERY page load,
+        // and the platform access token lives 24 h against the tenant's
+        // 15 min, so a stale lab session survives indefinitely. It is the
+        // reason the platform console showed the wrong user's name.
+        //
+        // `container.auth.signOut()` clears `glims_auth_token` /
+        // `glims_auth_refresh` and publishes `null`, which the tenant
+        // subscription above mirrors into React state. It swallows network
+        // failures, so a backend hiccup cannot fail the platform sign-in.
+        await container.auth.signOut();
+
         // The adapter's `publish()` already updated `superadminState` via the
         // subscription; this explicit set keeps the state correct even if the
         // subscription has not flushed yet in the same tick.

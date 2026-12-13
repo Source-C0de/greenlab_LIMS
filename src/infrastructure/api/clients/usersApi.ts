@@ -133,6 +133,42 @@ export interface Page<T> {
 }
 
 /**
+ * A lab technician, as the ASSIGNMENT picker needs to see them.
+ *
+ * ── WHY THIS IS NOT A `User` ─────────────────────────────────────────────
+ *
+ * `GET /admin/users` is the full DIRECTORY: it carries `email`,
+ * `username`, `lastLoginAt`, `status`, `clientId`, `createdAt` — personal
+ * data. The backend guards it with `users.directory.write`, which only
+ * `admin` holds.
+ *
+ * The "Assign technician" picker used to read that directory, so a
+ * `lab_manager` got 403 and the picker rendered EMPTY — for exactly the
+ * role that assigns the work.
+ *
+ * `/lab-staff` is the narrow replacement: the same people, a THIN
+ * projection, guarded by `tests.write`. There is deliberately NO email
+ * here; the picker disambiguates same-named staff by position title and
+ * role instead.
+ */
+export interface LabStaff {
+  id: string;
+  fullName: string;
+  fullNameAr: string | null;
+  /** Free-text job designation. Null when the admin has not set one. */
+  positionTitle: string | null;
+  /** The role slug — a plain string, since a tenant may define its own. */
+  role: string;
+}
+
+/** Snake-case shape that FastAPI emits for `LabStaff`. */
+interface RawLabStaff extends Partial<LabStaff> {
+  full_name?: string;
+  full_name_ar?: string | null;
+  position_title?: string | null;
+}
+
+/**
  * Response for `POST /admin/users/:id/reset-password`.
  *
  * The backend returns exactly `{ ok: true, message: "Password updated" }`
@@ -318,6 +354,43 @@ export async function listUsers(
   );
   const { items, pagination } = unwrapPage(env);
   return { items: items.map(normalizeUser), pagination };
+}
+
+/** GET /lab-staff — the technicians a test may be assigned to.
+ *
+ * ── WHY NOT `/admin/users` ──────────────────────────────────────────────
+ *
+ * `GET /admin/users` is guarded by `users.directory.write` — admin-only,
+ * because it exposes personal data (emails, usernames, last logins). A
+ * `lab_manager` got 403 there, so the "Assign technician" picker was
+ * EMPTY for exactly the role that assigns the work.
+ *
+ * `/lab-staff` returns the same people with a THIN projection — id, name,
+ * Arabic name, position title, role. No email, no username.
+ *
+ * The list is NOT paginated (a laboratory's assignable staff is a small,
+ * bounded set), so it is unwrapped with `unwrapData`, not `unwrapPage`.
+ */
+export async function listLabStaff(
+  family: TokenFamily = "tenant",
+): Promise<LabStaff[]> {
+  const env = await apiFetch<SuccessEnvelope<RawLabStaff[]>>("/lab-staff", {
+    token: authToken(family),
+  });
+  return unwrapData(env).map(normalizeLabStaff);
+}
+
+/** Snake-case → camelCase adapter for `LabStaff`.
+ *
+ *  Same job as `normalizeUser`, but for the thin projection. */
+export function normalizeLabStaff(raw: RawLabStaff): LabStaff {
+  return {
+    id: raw.id ?? "",
+    fullName: raw.fullName ?? raw.full_name ?? "",
+    fullNameAr: raw.fullNameAr ?? raw.full_name_ar ?? null,
+    positionTitle: raw.positionTitle ?? raw.position_title ?? null,
+    role: raw.role ?? "analyst",
+  };
 }
 
 /** GET /admin/users/:id — fetch one. */

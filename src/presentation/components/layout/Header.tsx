@@ -168,6 +168,9 @@ export function Header({ toggleSidebar }: HeaderProps) {
    * It calls `superadminLogout()`, NOT `logout()` — the two token families
    * are separate, and signing out of the tenant session would leave the
    * platform session intact (and vice versa).
+   *
+   * It deliberately does NOT clear the sandbox permission mirrors: those
+   * belong to the laboratory identity, and `handleTenantLogout` owns them.
    */
   const handlePlatformLogout = async () => {
     await superadminLogout();
@@ -244,57 +247,40 @@ export function Header({ toggleSidebar }: HeaderProps) {
                 <RoleAvatar user={accountUser} showRole />
               </DropdownMenuLabel>
 
-              {/* A dual-session visitor also sees the platform identity. */}
-              {user && superadminUser && (
-                <>
-                  <DropdownMenuSeparator />
-                  <DropdownMenuLabel className="font-normal">
-                    <RoleAvatar user={superadminUser} showRole />
-                  </DropdownMenuLabel>
-                </>
-              )}
-
               <DropdownMenuSeparator />
 
-              {/* The platform sign-out. Offered whenever a platform session
-                  exists — for a platform-only session it is the ONLY item,
-                  and for a dual session its label says which session it
-                  ends. */}
-              {superadminUser && (
-                <DropdownMenuItem
-                  onSelect={(e) => {
-                    // Radix closes the menu on select; prevent that so the
-                    // menu doesn't snap shut mid-redirect. The sign-out and
-                    // navigation unmount this header anyway.
-                    e.preventDefault();
-                    void handlePlatformLogout();
-                  }}
-                  className="text-destructive focus:text-destructive"
-                >
-                  <LogOut className="h-4 w-4" />
-                  {user
-                    ? isRtl
-                      ? "تسجيل الخروج من المنصة"
-                      : "Sign out of platform"
-                    : isRtl
-                      ? "تسجيل الخروج"
-                      : "Logout"}
-                </DropdownMenuItem>
-              )}
+              {/*
+                ONE sign-out item, for whichever identity is active.
 
-              {/* The tenant sign-out. */}
-              {user && (
-                <DropdownMenuItem
-                  onSelect={(e) => {
-                    e.preventDefault();
+                It used to render TWO — "Sign out of platform" and "Logout" —
+                one per identity, which only appeared when BOTH sessions were
+                live. That state was reachable and persistent: the tenant
+                bootstrap restores the lab session on every page load, and the
+                platform token lives 24 h against the tenant's 15 min, so a
+                stale lab session outlived the platform one.
+
+                Two identical-looking entries ("تسجيل الخروج" in Arabic) that
+                end DIFFERENT sessions is a trap: the user cannot tell which
+                one signs them out of what. The account menu now offers a
+                single item that ends the session that is actually active.
+              */}
+              <DropdownMenuItem
+                onSelect={(e) => {
+                  // Radix closes the menu on select; prevent that so the
+                  // menu doesn't snap shut mid-redirect. The sign-out and
+                  // navigation unmount this header anyway.
+                  e.preventDefault();
+                  if (superadminUser) {
+                    void handlePlatformLogout();
+                  } else {
                     void handleTenantLogout();
-                  }}
-                  className="text-destructive focus:text-destructive"
-                >
-                  <LogOut className="h-4 w-4" />
-                  {isRtl ? "تسجيل الخروج" : "Logout"}
-                </DropdownMenuItem>
-              )}
+                  }
+                }}
+                className="text-destructive focus:text-destructive"
+              >
+                <LogOut className="h-4 w-4" />
+                {isRtl ? "تسجيل الخروج" : "Logout"}
+              </DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
         ) : (

@@ -36,6 +36,7 @@ import type {
   ReceivingSample,
   SampleReceivingRepository,
   SampleRepository,
+  SampleTestRepository,
 } from "@/domain/sample/ports";
 import type { Sample } from "@/domain/sample/model";
 import type { AuthSession, Session } from "@/domain/identity/ports";
@@ -188,15 +189,18 @@ describe("the sample detail page", () => {
   let originalAuth: AuthSession;
   let originalSamples: SampleRepository;
   let originalReceiving: SampleReceivingRepository;
+  let originalSampleTests: SampleTestRepository;
 
   const wideGet = vi.fn();
   const narrowGet = vi.fn();
+  const testList = vi.fn();
 
   beforeEach(() => {
     vi.stubEnv("VITE_USE_API", "false");
     originalAuth = container.auth;
     originalSamples = container.samples;
     originalReceiving = container.sampleReceiving;
+    originalSampleTests = container.sampleTests;
 
     (container as { auth: AuthSession }).auth = session();
     (container as { samples: SampleRepository }).samples = {
@@ -206,9 +210,18 @@ describe("the sample detail page", () => {
       {
         get: narrowGet,
       } as unknown as SampleReceivingRepository;
+    // The test list has its OWN port. It is stubbed to an empty list, so
+    // these tests keep asserting what they asserted before the port existed:
+    // a real sample has no server-side test rows, and a mock sample's rows
+    // come from the wide port.
+    (container as { sampleTests: SampleTestRepository }).sampleTests = {
+      list: testList,
+    } as unknown as SampleTestRepository;
 
     wideGet.mockReset();
     narrowGet.mockReset();
+    testList.mockReset();
+    testList.mockResolvedValue(Ok([]));
 
     // Radix's `Tabs`/`Select` need `ResizeObserver`, which jsdom lacks.
     if (!globalThis.ResizeObserver) {
@@ -228,6 +241,8 @@ describe("the sample detail page", () => {
     (container as { samples: SampleRepository }).samples = originalSamples;
     (container as { sampleReceiving: SampleReceivingRepository }).sampleReceiving =
       originalReceiving;
+    (container as { sampleTests: SampleTestRepository }).sampleTests =
+      originalSampleTests;
     cleanup();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();

@@ -8,7 +8,7 @@ import {
   requestRegister,
   resendOtp,
 } from "@/infrastructure/api/auth";
-import { listUsers } from "@/infrastructure/api/clients/usersApi";
+import { listUsers, listLabStaff } from "@/infrastructure/api/clients/usersApi";
 import { listRoles } from "@/infrastructure/api/clients/rolesApi";
 import {
   listTestParameters,
@@ -126,6 +126,19 @@ const ADMIN_USER_ROUTES = [
   "GET /api/v1/admin/users/{user_id}/menu-overrides",
   "PUT /api/v1/admin/users/{user_id}/menu-overrides",
   "DELETE /api/v1/admin/users/{user_id}/menu-overrides",
+] as const;
+
+/**
+ * `app/domains/users/router_lab_staff.py` — prefix `/lab-staff`.
+ *
+ * The ASSIGNMENT picker's staff list. It is deliberately NOT under
+ * `/admin/users`: that path is the admin-only DIRECTORY (it exposes
+ * personal data), whereas this one is guarded by `tests.write` — "you may
+ * list the people you may assign work to" — and carries a thin projection
+ * with no email.
+ */
+const LAB_STAFF_ROUTES = [
+  "GET /api/v1/lab-staff",
 ] as const;
 
 /** `app/domains/roles/router.py` — prefix `/admin`. */
@@ -251,6 +264,7 @@ const BACKEND_ROUTES: readonly string[] = [
   ...TENANT_AUTH_ROUTES,
   ...SUPERADMIN_AUTH_ROUTES,
   ...ADMIN_USER_ROUTES,
+  ...LAB_STAFF_ROUTES,
   ...ADMIN_ROLE_ROUTES,
   ...TEST_CATALOGUE_ROUTES,
   ...CLIENT_REQUEST_ROUTES,
@@ -454,6 +468,15 @@ describe("the auth client targets real backend routes", () => {
   it("listUsers hits GET /api/v1/admin/users", async () => {
     const url = await requestedUrl(() => listUsers());
     expect(url.split("?")[0]).toBe("/api/v1/admin/users");
+  });
+
+  it("listLabStaff hits GET /api/v1/lab-staff", async () => {
+    // The assignment picker's read path. It must NOT go through
+    // `/admin/users`: that directory is admin-only, and reading it is what
+    // left the "Assign technician" list empty for a `lab_manager`.
+    const url = await requestedUrl(() => listLabStaff());
+    expect(url.split("?")[0]).toBe("/api/v1/lab-staff");
+    expect(BACKEND_ROUTES).toContain("GET /api/v1/lab-staff");
   });
 
   it("listRoles hits GET /api/v1/admin/roles", async () => {

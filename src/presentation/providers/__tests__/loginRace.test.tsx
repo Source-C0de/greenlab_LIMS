@@ -404,3 +404,86 @@ describe("login → navigate race", () => {
     expect(window.location.pathname).toBe("/login");
   });
 });
+
+/**
+ * A platform sign-in ends any lab (tenant) session in the same browser.
+ *
+ * ── Why ────────────────────────────────────────────────────────────────────
+ * The two identities live in SEPARATE token families and separate storage
+ * slots (`tokenStorage.ts:53-57`), so nothing stopped them from coexisting.
+ * When they did, the account menu showed both identities and rendered the
+ * TENANT profile — the stale lab user's name — on a platform screen. The
+ * tenant bootstrap restores the lab session on every page load and the
+ * platform token lives 24 h against the tenant's 15 min, so a stale lab
+ * session survived indefinitely.
+ *
+ * The fix: `superadminLogin` signs the tenant session out, so a platform
+ * sign-in establishes the platform identity as the ONLY identity.
+ */
+describe("superadmin sign-in ends the tenant session", () => {
+  let originalAuth: AuthSession;
+  let originalSuperadminAuth: AuthSession;
+
+  beforeEach(() => {
+    observed.length = 0;
+    originalAuth = container.auth;
+    originalSuperadminAuth = container.superadminAuth;
+  });
+
+  afterEach(() => {
+    (container as { auth: AuthSession }).auth = originalAuth;
+    (container as { superadminAuth: AuthSession }).superadminAuth =
+      originalSuperadminAuth;
+    cleanup();
+  });
+
+  it("signs the tenant session out and leaves only the platform session", async () => {
+    const tenant = fakeSession(TENANT_USER);
+    const superadmin = fakeSession(SUPERADMIN_USER);
+    (container as { auth: AuthSession }).auth = tenant.adapter;
+    (container as { superadminAuth: AuthSession }).superadminAuth =
+      superadmin.adapter;
+
+    renderApp(
+      <>
+        <SuperadminLoginButton target="/admin" />
+        <Switch>
+          <Route path="/superadmin">
+            <div data-testid="sa-login-page">sa login</div>
+          </Route>
+          <Route path="/admin">
+            <PlatformGuardedPage label="admin console" />
+          </Route>
+        </Switch>
+      </>,
+    );
+
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // The tenant session was live before the platform sign-in.
+    expect(observed[observed.length - 1].isAuthenticated).toBe(false);
+
+    await act(async () => {
+      screen.getByTestId("sa-login").click();
+    });
+
+    await act(async () => {
+      superadmin.release();
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    // ── THE INVARIANT ──────────────────────────────────────────────────
+    // Exactly ONE identity is live after a platform sign-in.
+    const after = observed[observed.length - 1];
+    expect(after.isSuperadminAuthenticated).toBe(true);
+    expect(after.isAuthenticated).toBe(false);
+
+    // And the platform console is reachable.
+    expect(screen.getByTestId("guarded")).toBeTruthy();
+    expect(window.location.pathname).toBe("/admin");
+  });
+});

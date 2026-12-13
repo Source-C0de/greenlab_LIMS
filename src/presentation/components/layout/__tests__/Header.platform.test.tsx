@@ -17,10 +17,16 @@
  * superadmin got a DEAD CIRCLE: no menu, and — the reported symptom — NO
  * LOGOUT BUTTON AT ALL.
  *
- * The fix: the dropdown renders for EITHER identity, and each session gets its
- * own sign-out item:
- *   - platform sign-out → `superadminLogout()` → `/superadmin`
- *   - tenant sign-out   → `logout()`       → `/login`
+ * The fix: the dropdown renders for EITHER identity, and the single sign-out
+ * item ends whichever session is active:
+ *   - platform session → `superadminLogout()` → `/superadmin`
+ *   - tenant session   → `logout()`          → `/login`
+ *
+ * It used to render TWO items — one per identity — which only showed up when
+ * both sessions were live. That state was reachable and persistent (the tenant
+ * bootstrap restores the lab session on every page load, and the platform
+ * token lives 24 h against the tenant's 15 min), and the two items read
+ * identically in Arabic ("تسجيل الخروج") despite ending different sessions.
  *
  * ── Why the dropdown menu is mocked ───────────────────────────────────────
  *
@@ -337,7 +343,14 @@ describe("Header account menu — platform session", () => {
     expect(landed()).toBe("/login");
   });
 
-  it("offers BOTH sign-out items for a dual session", async () => {
+  it("offers ONE sign-out item for a dual session", async () => {
+    // A dual session used to render TWO items — "Sign out of platform" and
+    // "Logout" — which in Arabic are the SAME string ("تسجيل الخروج") even
+    // though they end different sessions. That is a trap: the operator
+    // cannot tell which one signs them out of what.
+    //
+    // The account menu now offers a single item that ends whichever
+    // identity is active.
     const tenant = stubSession(TENANT_ADMIN);
     const superadmin = stubSession(PLATFORM_ADMIN);
     (container as { auth: AuthSession }).auth = tenant;
@@ -345,14 +358,19 @@ describe("Header account menu — platform session", () => {
 
     await renderHeader();
 
-    const labels = signOutLabels();
-    expect(labels).toHaveLength(2);
-    // The platform item is labelled distinctly so the operator knows which
-    // session it ends.
-    expect(labels.some((l) => /sign out of platform/i.test(l))).toBe(true);
+    expect(signOutLabels()).toHaveLength(1);
   });
 
-  it("signs out only the PLATFORM session for a dual session", async () => {
+  it("signs the PLATFORM session out for a dual session", async () => {
+    // The single item ends the PLATFORM session — the platform identity is
+    // the one the account menu describes (`accountUser = user ?? superadminUser`
+    // … the platform session is what a superadmin signed in at `/superadmin`
+    // came for).
+    //
+    // NOTE: a real dual session is now unreachable by signing in at
+    // `/superadmin` — that sign-in ends the lab session (see
+    // `AuthContext.superadminLogin`). It is still reachable by a tenant user
+    // who signs into the console, so the path stays covered.
     const tenant = stubSession(TENANT_ADMIN);
     const superadmin = stubSession(PLATFORM_ADMIN);
     (container as { auth: AuthSession }).auth = tenant;
@@ -360,13 +378,13 @@ describe("Header account menu — platform session", () => {
 
     const { landed } = await renderHeader();
 
-    const platformItem = Array.from(
-      accountMenu().querySelectorAll("button"),
-    ).find((b) => /sign out of platform/i.test(b.textContent ?? ""));
-    expect(platformItem).toBeTruthy();
+    const item = Array.from(accountMenu().querySelectorAll("button")).find((b) =>
+      /logout|sign out/i.test(b.textContent ?? ""),
+    );
+    expect(item).toBeTruthy();
 
     await act(async () => {
-      fireEvent.click(platformItem!);
+      fireEvent.click(item!);
     });
 
     expect(superadmin.signOutCalls()).toBe(1);

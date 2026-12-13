@@ -24,7 +24,21 @@ import type { MockSample } from "@/infrastructure/mock/data/samples";
 interface SampleTabsProps {
   sample: MockSample;
   onViewTest: (id: string) => void;
-  onAddTest: (tests: NewSampleTest[]) => void;
+  /**
+   * Receives the new tests to add.
+   *
+   * It may be ASYNCHRONOUS: the write goes to the server, so the caller has
+   * to be able to await it — the dialog keeps its "Confirm Add" button
+   * disabled until the write settles, and the page owns the success or
+   * failure message.
+   *
+   * The second argument is the SOURCE QUOTATION'S NUMBER, when the rows
+   * came from a quotation.
+   */
+  onAddTest: (
+    tests: NewSampleTest[],
+    sourceQuotationNumber?: string,
+  ) => void | Promise<void>;
   onUpdateTest: (testId: string, patch: Partial<TestTableTest>) => void;
   onEditTest?: (testId: string) => void;
   onDeleteTest?: (testId: string) => void;
@@ -247,8 +261,8 @@ export function SampleTabs({
       <AddTestFromQuotationDialog
         isOpen={isAddFromQuotationOpen}
         onClose={() => setIsAddFromQuotationOpen(false)}
-        onAdd={(newTests) => {
-          onAddTest(newTests);
+        onAdd={async (newTests, sourceQuotationNumber) => {
+          await onAddTest(newTests, sourceQuotationNumber);
           setIsAddFromQuotationOpen(false);
         }}
         sampleId={sample.id}

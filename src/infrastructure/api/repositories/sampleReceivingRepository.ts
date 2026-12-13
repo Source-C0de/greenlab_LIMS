@@ -65,7 +65,7 @@ import {
  * deliberately lossy because the domain only needs to know whether the
  * caller should retry, ask the user to fix something, or give up.
  */
-function toRepositoryError(err: unknown): RepositoryError {
+export function toRepositoryError(err: unknown): RepositoryError {
   if (err instanceof ApiError) {
     const code = getApiErrorCode(err);
     switch (err.status) {

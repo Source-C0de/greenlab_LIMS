@@ -10,7 +10,7 @@
  */
 import type { PageRequest, Page } from "@/domain/shared/pagination";
 import type { Result } from "@/domain/shared/result";
-import type { Sample, SamplePriority } from "./model";
+import type { Sample, SamplePriority, Test } from "./model";
 
 export interface SampleQuery extends PageRequest {
   readonly search?: string;
@@ -91,4 +91,40 @@ export interface SampleReceivingRepository {
     id: string,
     patch: Partial<ReceivingSample>,
   ): Promise<Result<ReceivingSample>>;
+}
+
+// ---------------------------------------------------------------------------
+// The sample's TEST LIST
+// ---------------------------------------------------------------------------
+
+/**
+ * A sample's tests — a first-class concern, not a field of the sample.
+ *
+ * WHY A SEPARATE PORT: the test list has its own endpoints, its own
+ * permission (`tests.read` / `tests.write`) and its own lifecycle. The
+ * backend owns it in the `tests` table, addressed by the sample's
+ * organised number.
+ *
+ * WHY IT MATTERS: the lab workflow's `SampleRepository` is MOCK-ONLY —
+ * the backend's `samples` table carries no test list. So a REAL sample
+ * (one the samples list page shows, which reads the reception port) has
+ * no `Sample` row and therefore no `tests[]`. Modelling the list as a
+ * field of `Sample` made "add a test to a real sample" silently
+ * impossible: there was nothing to write to.
+ *
+ * With this port the test list is read and written on its own, so the
+ * same code path serves a mock sample and a real one.
+ */
+export interface SampleTestRepository {
+  /**
+   * The sample's tests, oldest first.
+   *
+   * `sampleId` is the organised number (`FD-2026-0001`) — the identity the
+   * SPA displays — or the UUID.
+   */
+  list(sampleId: string): Promise<Result<Test[]>>;
+  /** Add one test to the sample. */
+  create(sampleId: string, test: Test): Promise<Result<Test>>;
+  /** Patch a test's content (result value, method, parameters…). */
+  update(testId: string, patch: Partial<Test>): Promise<Result<Test>>;
 }

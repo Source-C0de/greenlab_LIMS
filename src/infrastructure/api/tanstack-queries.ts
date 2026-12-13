@@ -48,7 +48,9 @@ import {
   type ResetPasswordResponse,
   type UserOverridesResponse,
   type UserOverridesReplace,
+  type LabStaff,
   listUsers,
+  listLabStaff,
   createUser as apiCreateUser,
   getUser as apiGetUser,
   updateUser as apiUpdateUser,
@@ -561,12 +563,22 @@ export function useTestList(
  * an UNFILTERED `GET /test-list` currently 500s — one catalogue row has a
  * `code` too short for the backend's numeric sort. Every per-spec request is
  * filtered, so the malformed row is never sorted.
+ *
+ * THE RETRY: a 401 means "no session", not a transient failure — retrying it
+ * three times with backoff only delays the error the caller has to show by
+ * ~7 seconds. The same rule `useMyPermissions` uses. Without it, a consumer
+ * that disables a control while the catalogue loads stays disabled for the
+ * whole retry window, with nothing on screen to explain why.
  */
 export function useTestListCatalogue(): UseQueryResult<TestListItem[]> {
   return useQuery<TestListItem[]>({
     queryKey: [...testListKeys.all, "catalogue"],
     queryFn: () => apiListAllTestListBySpec(),
     enabled: isApiEnabled(),
+    retry: (failureCount, error) => {
+      if (error instanceof ApiError && error.status === 401) return false;
+      return failureCount < 1;
+    },
     refetchOnWindowFocus: false,
     staleTime: 5 * 60_000,
   });
@@ -669,6 +681,8 @@ const userKeys = {
     [...userKeys.all, "detail", family, id] as const,
   overrides: (id: string, family: TokenFamily = "tenant") =>
     [...userKeys.all, "overrides", family, id] as const,
+  labStaff: (family: TokenFamily = "tenant") =>
+    [...userKeys.all, "lab-staff", family] as const,
 };
 
 /**
@@ -686,6 +700,28 @@ export function useUsers(
   return useQuery<Page<User>>({
     queryKey: userKeys.list(filters, family),
     queryFn: () => listUsers(filters, family),
+    enabled: isApiEnabled(),
+    refetchOnWindowFocus: false,
+    staleTime: 30_000,
+  });
+}
+
+/** GET /lab-staff — the technicians a test may be assigned to.
+ *
+ * The assignment picker's read path. It is deliberately NOT
+ * `useUsers`: the directory route is admin-only (it exposes personal
+ * data), so a `lab_manager` reading it got 403 and the picker rendered
+ * empty. This route is guarded by `tests.write` — the capability the
+ * picker actually needs.
+ *
+ * The list is not paginated, so the result is a plain array.
+ */
+export function useLabStaff(
+  family: TokenFamily = "tenant",
+): UseQueryResult<LabStaff[]> {
+  return useQuery<LabStaff[]>({
+    queryKey: userKeys.labStaff(family),
+    queryFn: () => listLabStaff(family),
     enabled: isApiEnabled(),
     refetchOnWindowFocus: false,
     staleTime: 30_000,

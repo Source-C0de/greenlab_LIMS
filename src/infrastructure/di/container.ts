@@ -38,6 +38,7 @@
 import type {
   SampleReceivingRepository,
   SampleRepository,
+  SampleTestRepository,
 } from "@/domain/sample/ports";
 import type { ClientRepository } from "@/domain/client/ports";
 import type { AuthSession } from "@/domain/identity/ports";
@@ -62,6 +63,10 @@ import { httpSpecificationRepository } from "@/infrastructure/api/repositories/s
 import { httpQuotationRepository } from "@/infrastructure/api/repositories/quotationRepository";
 import { httpClientRepository } from "@/infrastructure/api/repositories/clientRepository";
 import { httpSampleReceivingRepository } from "@/infrastructure/api/repositories/sampleReceivingRepository";
+import {
+  httpSampleTestRepository,
+  mockSampleTestRepository,
+} from "@/infrastructure/api/repositories/sampleTestRepository";
 
 interface Container {
   readonly samples: SampleRepository;
@@ -78,6 +83,19 @@ interface Container {
    * approval workflow is ported.
    */
   readonly sampleReceiving: SampleReceivingRepository;
+  /**
+   * The sample's TEST LIST — read and written on its own.
+   *
+   * WHY A SEPARATE PORT: the test list has its own endpoints
+   * (`/samples/{id}/tests`), its own permission (`tests.read` /
+   * `tests.write`) and its own lifecycle. The lab workflow's `samples`
+   * port is MOCK-ONLY — the backend's `samples` table carries no test
+   * list — so a REAL sample has no `Sample` row and therefore no
+   * `tests[]`. Modelling the list as a field of `Sample` made "add a
+   * test to a real sample" silently impossible: there was nothing to
+   * write to.
+   */
+  readonly sampleTests: SampleTestRepository;
   readonly clients: ClientRepository;
   readonly auth: AuthSession;
   /**
@@ -166,6 +184,7 @@ export const container: Container = {
   sampleReceiving: API_ENABLED
     ? httpSampleReceivingRepository
     : mockSampleReceivingRepository,
+  sampleTests: API_ENABLED ? httpSampleTestRepository : mockSampleTestRepository,
   clients: API_ENABLED ? httpClientRepository : mockClientRepository,
   auth: API_ENABLED ? httpAuthSession : mockAuthSession,
   superadminAuth: API_ENABLED ? httpSuperadminSession : mockSuperadminSession,

@@ -91,10 +91,11 @@ export function AssignAnalystDialog({
                       <p className="text-xs text-muted-foreground truncate">
                         {analyst.positionTitle ?? analyst.role}
                       </p>
-                      {/* Two people can share a name — the email tells them apart. */}
-                      <p className="text-[10px] text-muted-foreground truncate">
-                        {analyst.email}
-                      </p>
+                      {/* Two people can share a name. The position title and
+                          the role above tell them apart — the email is NOT
+                          shown, because `/lab-staff` deliberately omits it
+                          (it is personal data, and the directory route that
+                          exposes it is admin-only). */}
                     </div>
                   </div>
                   {currentAnalyst === analyst.name && <Check className="h-4 w-4 text-primary shrink-0" />}

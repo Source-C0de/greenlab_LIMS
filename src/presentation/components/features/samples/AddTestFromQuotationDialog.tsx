@@ -59,8 +59,19 @@ import {
 interface AddTestFromQuotationDialogProps {
   isOpen: boolean;
   onClose: () => void;
-  /** Receives the newly-built tests to be appended to the sample. */
-  onAdd: (tests: Test[]) => void;
+  /**
+   * Receives the newly-built tests to be appended to the sample.
+   *
+   * It may be ASYNCHRONOUS: the parent writes them to the server and owns
+   * the success or failure message. The dialog therefore does NOT announce
+   * the outcome itself — it used to, and it fired the message BEFORE the
+   * write was even attempted, so the screen claimed success while the list
+   * stayed empty.
+   *
+   * The second argument is the SOURCE QUOTATION'S NUMBER (`QUO-2026-0001`),
+   * so the parent's message can name where the rows came from.
+   */
+  onAdd: (tests: Test[], sourceQuotationNumber?: string) => void | Promise<void>;
   /** Used to mint unique test/parameter ids for the new rows. */
   sampleId: string;
   /**
@@ -96,6 +107,16 @@ export function AddTestFromQuotationDialog({
   // onto a sample, while a built-in role that was NOT granted it may not.
   const permissions = usePermissions();
 
+  /**
+   * Whether the server has ACTUALLY denied the permission.
+   *
+   * `isResolved` is false while the permission read is still pending (and in
+   * mock mode, where the local seed decides instead). A pending read is not a
+   * denial — treating it as one left the Confirm button disabled with no
+   * stated reason. The notice is shown only once the server has answered.
+   */
+  const permissionDenied = permissions.isResolved && !permissions.has("tests.write");
+
   const apiMode = isApiEnabled();
   const testListQuery = useTestListCatalogue();
 
@@ -104,6 +125,14 @@ export function AddTestFromQuotationDialog({
   const [selectedQuotation, setSelectedQuotation] = useState<Quotation | null>(
     null,
   );
+
+  /**
+   * Whether the write is in flight.
+   *
+   * The Confirm button is disabled while it is, so a second click cannot
+   * post the same tests twice.
+   */
+  const [isSaving, setIsSaving] = useState(false);
 
   // Keep the list live (e.g. after a quotation is issued elsewhere).
   // The list comes through the `QuotationRepository` port, so this dialog
@@ -191,6 +220,16 @@ export function AddTestFromQuotationDialog({
   const catalogueLoading = apiMode && testListQuery.isLoading;
 
   /**
+   * Whether the catalogue failed to load.
+   *
+   * A failed catalogue does NOT block the copy — the rows are still worth
+   * adding with their names, and the `unresolved` flag marks them as having
+   * no limits. It only has to be VISIBLE, because a row with a silently
+   * missing limit reads as a complete row.
+   */
+  const catalogueError = apiMode ? testListQuery.error : null;
+
+  /**
    * The rows that will be added, resolved against the catalogue.
    *
    * Computed once per selected quotation, and used by BOTH the preview and
@@ -206,9 +245,7 @@ export function AddTestFromQuotationDialog({
     );
   }, [selectedQuotation, catalogue, sampleId]);
 
-  const roleAllowed = permissions.has("tests.write");
-
-  const handleConfirm = () => {
+  const handleConfirm = async () => {
     if (!selectedQuotation) return;
     if (resolved.length === 0) {
       toast.error(
@@ -218,26 +255,26 @@ export function AddTestFromQuotationDialog({
       );
       return;
     }
-    if (!roleAllowed) {
+    // Defence in depth: the button is already disabled for a denied role,
+    // but the action is refused here too if it is somehow invoked.
+    if (!permissions.has("tests.write")) {
       toast.error(isRtl ? "غير مصرح" : "Not authorized");
       return;
     }
-    onAdd(resolved.map((r) => r.test));
-    const unresolvedCount = resolved.filter((r) => r.unresolved).length;
-    toast.success(
-      isRtl
-        ? `تم إضافة ${resolved.length} اختبار من ${quotationNumber(selectedQuotation)}`
-        : `Added ${resolved.length} test${resolved.length === 1 ? "" : "s"} from ${quotationNumber(selectedQuotation)}`,
-      {
-        description:
-          unresolvedCount > 0
-            ? isRtl
-              ? `${unresolvedCount} اختبار بدون حدود في قائمة الاختبارات`
-              : `${unresolvedCount} test${unresolvedCount === 1 ? "" : "s"} had no matching limits in the test list`
-            : undefined,
-      },
-    );
-    onClose();
+    // The WRITE is the parent's job, and the parent owns the outcome
+    // message — so the dialog waits for the write and stays disabled while
+    // it is in flight. It used to announce "Added N tests from QUO-…"
+    // BEFORE the write was attempted, which is how a silent failure read as
+    // a success.
+    setIsSaving(true);
+    try {
+      await onAdd(
+        resolved.map((r) => r.test),
+        quotationNumber(selectedQuotation),
+      );
+    } finally {
+      setIsSaving(false);
+    }
   };
 
   const selectedNumber = selectedQuotation
@@ -372,6 +409,42 @@ export function AddTestFromQuotationDialog({
                   ? `الاختبارات للإضافة (${resolved.length})`
                   : `Tests to add (${resolved.length})`}
               </div>
+
+              {/* A denied permission, stated plainly. The Confirm button is
+                  disabled below for exactly this reason, so the reason has to
+                  be on screen — a disabled button with no explanation is a
+                  dead end. */}
+              {permissionDenied && (
+                <div
+                  className="mb-2 flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-400"
+                  role="status"
+                >
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {isRtl
+                      ? "ليس لديك إذن لإضافة الاختبارات. يرجى الاتصال بالمسؤول."
+                      : "You do not have permission to add tests. Please contact an administrator."}
+                  </span>
+                </div>
+              )}
+
+              {/* A failed catalogue does not block the copy — the rows are
+                  still added with their names — but the missing limits must
+                  be explained, or a limit-less row reads as a complete one. */}
+              {catalogueError && (
+                <div
+                  className="mb-2 flex items-start gap-2 rounded-md border border-amber-500/40 bg-amber-500/10 p-2 text-xs text-amber-700 dark:text-amber-400"
+                  role="status"
+                >
+                  <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {isRtl
+                      ? "تعذر تحميل قائمة الاختبارات، لذا لا تحتوي هذه الاختبارات على حدود."
+                      : "The test list could not be loaded, so these rows have no limits."}
+                  </span>
+                </div>
+              )}
+
               <ScrollArea className="h-[260px] border rounded-md">
                 <div className="p-2 space-y-1">
                   {catalogueLoading ? (
@@ -453,10 +526,11 @@ export function AddTestFromQuotationDialog({
                 {isRtl ? "إلغاء" : "Cancel"}
               </Button>
               <Button
-                onClick={handleConfirm}
+                onClick={() => void handleConfirm()}
                 disabled={
-                  !roleAllowed ||
+                  permissionDenied ||
                   catalogueLoading ||
+                  isSaving ||
                   resolved.length === 0
                 }
               >

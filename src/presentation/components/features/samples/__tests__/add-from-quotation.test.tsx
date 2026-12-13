@@ -50,23 +50,34 @@ import type { TestListItem } from "@/infrastructure/api/clients/testListApi";
 import { setTenantSession, userForRole } from "@/presentation/testing/sessionStub";
 
 /**
- * The catalogue is stubbed at the HOOK boundary.
+ * The catalogue and the permission read are stubbed at the HOOK boundary.
  *
  * `.env.local` sets `VITE_USE_API=true`, so the dialog takes its API branch
  * and reads the catalogue through `useTestListCatalogue()` — a TanStack query
  * that would hit the real backend from a test. The hook is stubbed with the
  * API-shaped rows built from the mock seed, so the resolution runs against
  * the SAME data in both modes.
+ *
+ * `useMyPermissions` is stubbed for the same reason, and it carries the
+ * PERMISSION tests: `usePermissions` treats the server's answer as final,
+ * so a test can only see a denial when the server genuinely answers with a
+ * set that omits `tests.write`. An unset stub models "the server has not
+ * answered" — which is a different state and must not read as a denial.
  */
-const { mockUseTestListCatalogue } = vi.hoisted(() => ({
+const { mockUseTestListCatalogue, mockUseMyPermissions } = vi.hoisted(() => ({
   mockUseTestListCatalogue: vi.fn(),
+  mockUseMyPermissions: vi.fn(),
 }));
 
 vi.mock("@/infrastructure/api/tanstack-queries", async () => {
   const actual = await vi.importActual<
     typeof import("@/infrastructure/api/tanstack-queries")
   >("@/infrastructure/api/tanstack-queries");
-  return { ...actual, useTestListCatalogue: mockUseTestListCatalogue };
+  return {
+    ...actual,
+    useTestListCatalogue: mockUseTestListCatalogue,
+    useMyPermissions: mockUseMyPermissions,
+  };
 });
 
 /**
@@ -149,6 +160,16 @@ describe("AddTestFromQuotationDialog", () => {
     mockUseTestListCatalogue.mockReturnValue({
       data: CATALOGUE,
       isLoading: false,
+      error: null,
+    });
+
+    // The DEFAULT: the server answered, and the answer GRANTS `tests.write`
+    // — so the permission gate is open and the button works.
+    mockUseMyPermissions.mockReset();
+    mockUseMyPermissions.mockReturnValue({
+      data: { role: "admin", permissions: ["tests.read", "tests.write"] },
+      isLoading: false,
+      isError: false,
       error: null,
     });
   });
@@ -334,6 +355,179 @@ describe("AddTestFromQuotationDialog", () => {
     expect(tests).toHaveLength(1);
     expect(tests[0].name).toBe("Some Unlisted Test");
     expect(tests[0].parameters).toHaveLength(0);
+  });
+
+  it("EXPLAINS a failed catalogue and still allows the copy", async () => {
+    // A catalogue that fails to load must not block the copy — the rows are
+    // still worth adding with their names — but the missing limits have to be
+    // stated, or a limit-less row reads as a complete one.
+    mockUseTestListCatalogue.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      error: new Error("401 Not authenticated"),
+    });
+    stubQuotations([
+      quotation("QUO-2026-0001", "issued", "C001", ["Total Coliforms"]),
+    ]);
+
+    const onAdd = vi.fn();
+    renderDialog(onAdd);
+
+    fireEvent.click(await screen.findByText("QUO-2026-0001"));
+
+    await waitFor(() => {
+      expect(screen.getByText("Tests to add (1)")).toBeTruthy();
+    });
+    expect(
+      screen.getByText(
+        "The test list could not be loaded, so these rows have no limits.",
+      ),
+    ).toBeTruthy();
+
+    // The button is NOT blocked by the catalogue failure.
+    const confirm = screen.getByRole("button", { name: /Confirm Add/i });
+    expect((confirm as HTMLButtonElement).disabled).toBe(false);
+
+    fireEvent.click(confirm);
+
+    await waitFor(() => {
+      expect(onAdd).toHaveBeenCalledTimes(1);
+    });
+    const tests = onAdd.mock.calls[0][0] as Test[];
+    expect(tests).toHaveLength(1);
+    expect(tests[0].name).toBe("Total Coliforms");
+    // No limits — which is exactly what the notice says.
+    expect(tests[0].parameters).toHaveLength(0);
+  });
+
+  it("shows the catalogue notice in ARABIC", async () => {
+    mockUseTestListCatalogue.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      error: new Error("401 Not authenticated"),
+    });
+    stubQuotations([
+      quotation("QUO-2026-0001", "issued", "C001", ["Total Coliforms"]),
+    ]);
+
+    render(
+      <QueryClientProvider
+        client={
+          new QueryClient({ defaultOptions: { queries: { retry: false } } })
+        }
+      >
+        <AppProvider>
+          <AuthProvider>
+            <ArabicToggle>
+              <AddTestFromQuotationDialog
+                isOpen
+                onClose={() => {}}
+                onAdd={() => {}}
+                sampleId="DR-2024-0001"
+                clientId="C001"
+              />
+            </ArabicToggle>
+          </AuthProvider>
+        </AppProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(await screen.findByText("QUO-2026-0001"));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText(
+          "تعذر تحميل قائمة الاختبارات، لذا لا تحتوي هذه الاختبارات على حدود.",
+        ),
+      ).toBeTruthy();
+    });
+  });
+
+  it("EXPLAINS a denied permission instead of leaving a dead button", async () => {
+    // The server ANSWERS, and its answer omits `tests.write` — a role that
+    // may read the catalogue but not write onto a sample.
+    mockUseMyPermissions.mockReturnValue({
+      data: { role: "reviewer", permissions: ["tests.read"] },
+      isLoading: false,
+      isError: false,
+      error: null,
+    });
+    stubQuotations([
+      quotation("QUO-2026-0001", "issued", "C001", ["Total Coliforms"]),
+    ]);
+
+    const onAdd = vi.fn();
+    renderDialog(onAdd);
+
+    fireEvent.click(await screen.findByText("QUO-2026-0001"));
+
+    await waitFor(() => {
+      expect(screen.getByText("Tests to add (1)")).toBeTruthy();
+    });
+
+    // The reason is on screen, not just a greyed-out button.
+    expect(
+      screen.getByText(
+        "You do not have permission to add tests. Please contact an administrator.",
+      ),
+    ).toBeTruthy();
+
+    const confirm = screen.getByRole("button", { name: /Confirm Add/i });
+    expect((confirm as HTMLButtonElement).disabled).toBe(true);
+
+    // And the action is refused even if it is invoked.
+    fireEvent.click(confirm);
+    expect(onAdd).not.toHaveBeenCalled();
+  });
+
+  it("does NOT treat a PENDING permission read as a denial", async () => {
+    // The read is in flight: no data, no error. "Not yet known" must not be
+    // shown as "denied" — and the gate must not close on a guess.
+    mockUseMyPermissions.mockReturnValue({
+      data: undefined,
+      isLoading: true,
+      isError: false,
+      error: null,
+    });
+    stubQuotations([
+      quotation("QUO-2026-0001", "issued", "C001", ["Total Coliforms"]),
+    ]);
+
+    renderDialog(vi.fn());
+
+    fireEvent.click(await screen.findByText("QUO-2026-0001"));
+
+    await waitFor(() => {
+      expect(screen.getByText("Tests to add (1)")).toBeTruthy();
+    });
+    expect(
+      screen.queryByText(/do not have permission to add tests/i),
+    ).toBeNull();
+  });
+
+  it("does NOT treat a FAILED permission read as a denial", async () => {
+    // The server could not be asked. The fallback seed decides, and an
+    // unanswered question is not a refusal.
+    mockUseMyPermissions.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: true,
+      error: new Error("401 Not authenticated"),
+    });
+    stubQuotations([
+      quotation("QUO-2026-0001", "issued", "C001", ["Total Coliforms"]),
+    ]);
+
+    renderDialog(vi.fn());
+
+    fireEvent.click(await screen.findByText("QUO-2026-0001"));
+
+    await waitFor(() => {
+      expect(screen.getByText("Tests to add (1)")).toBeTruthy();
+    });
+    expect(
+      screen.queryByText(/do not have permission to add tests/i),
+    ).toBeNull();
   });
 
   it("renders the ARABIC strings when the app language is Arabic", async () => {

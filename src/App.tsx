@@ -88,6 +88,133 @@ function LayoutWrapper({ component: Component }: { component: any }) {
   );
 }
 
+/**
+ * The auth state the root route's decision depends on.
+ *
+ * Named fields (not an inline type) so the decision function below can be
+ * tested with a plain object — see `rootRedirect.test.tsx`.
+ */
+export interface RootRedirectState {
+  /** The TENANT bootstrap is still in flight. */
+  isLoading: boolean;
+  /** The PLATFORM bootstrap is still in flight. */
+  isSuperadminLoading: boolean;
+  /** A TENANT session exists. */
+  isAuthenticated: boolean;
+  /** A PLATFORM session exists. */
+  isSuperadminAuthenticated: boolean;
+}
+
+/**
+ * Where `/` sends the visitor.
+ *
+ * ── WHY THIS IS A SEPARATE FUNCTION ───────────────────────────────────────
+ *
+ * It was an inline IIFE inside the `Router` component, which made it
+ * untestable: rendering `<App />` in jsdom would import EVERY page module in
+ * the app (60+ files, each with its own network surface). Extracting the
+ * decision makes it a pure function over four booleans — testable in a node
+ * environment, with no DOM and no `localStorage`.
+ *
+ * ── THE PRECEDENCE: THE TENANT SESSION GOVERNS ─────────────────────────────
+ *
+ * A tenant session, when one exists, is the identity that lands here. The
+ * platform session does NOT take precedence — it used to, and that was the bug
+ * this fixes.
+ *
+ * WHY: the root route is the ENTRY point for a browser that may hold EITHER
+ * token family, and it must land the visitor on a screen their session can
+ * actually SERVE:
+ *
+ *   - `/dashboard` is guarded by the TENANT permission set
+ *     (`permissions={["dashboard.access"]}`), so a platform-only session
+ *     cannot open it.
+ *   - `/admin`      is guarded by `platformOnly` (`ProtectedRoute.tsx:289`),
+ *     so a tenant session cannot open it.
+ *
+ * So the choice is not "which credential is stronger" — it is "which session
+ * can serve the destination". When BOTH exist, the TENANT one can serve
+ * `/dashboard` and the platform one can serve `/admin`; a laboratory page
+ * needs the tenant session, so it wins.
+ *
+ * THIS MATCHES THE REST OF THE CODEBASE, which already states this rule in
+ * three places:
+ *
+ *   - `ProtectedRoute.tsx:253-259` — the dual branch tries the TENANT session
+ *     FIRST and renders `children` for it.
+ *   - `ProtectedRoute.tsx:342`     — the plain tenant branch only sends a
+ *     platform session to `/admin` when `!isAuthenticated`.
+ *   - `useTokenFamily.ts:60-65`   — "if (isAuthenticated) return 'tenant'".
+ *
+ * AND IT IS PINNED BY TESTS:
+ *
+ *   - `ProtectedRoute.dual.test.tsx:316`    — "renders the page when BOTH
+ *     sessions exist — the tenant one governs".
+ *   - `ProtectedRoute.platform.test.tsx:291` — "renders the tenant page when
+ *     BOTH sessions exist".
+ *   - `useTokenFamily.test.tsx:176`          — "returns 'tenant' when BOTH
+ *     sessions exist — the tenant session governs".
+ *
+ * ── THE BUG THIS FIXES ─────────────────────────────────────────────────────
+ *
+ * A laboratory user whose browser ALSO held a stale platform token was
+ * redirected into the PLATFORM console on `/`.
+ *
+ * The stale token is a real thing, not a hypothetical: the tenant `signIn`
+ * (`infrastructure/api/repositories/authSession.ts:285-316`) writes only the
+ * tenant token and never clears the platform slot, and the platform bootstrap
+ * (`presentation/providers/AuthContext.tsx:273-288`) restores the platform
+ * session on EVERY page load. The platform access token lives for 24 hours
+ * (`backend/app/core/security.py:168`
+ * `SUPERADMIN_ACCESS_EXPIRE_MINUTES = 24 * 60`) against the tenant's 15
+ * minutes, and `SECRET_KEY` is static across deployments — so the stale token
+ * stays valid across a deploy. That is the "after a deployment or any DB
+ * change" trigger.
+ *
+ * With the old order, that stale platform session WON the root redirect, so
+ * the tenant user was dropped into a console for an identity that is not
+ * theirs, and the account dropdown showed two identities at once.
+ *
+ * ── WHAT IS DELIBERATELY NOT CHANGED ──────────────────────────────────────
+ *
+ * The platform session is NOT destroyed here. A superadmin who is ALSO signed
+ * into the lab app is a SUPPORTED dual-session persona — the account dropdown
+ * offers a dedicated "Sign out of platform" item for exactly that case
+ * (`components/layout/Header.tsx:263-283`), and
+ * `ProtectedRoute.dual.test.tsx:316` pins it. Clearing the platform token on a
+ * tenant sign-in would sign that person out of the console and turn the
+ * "Sign out of platform" item into dead code.
+ *
+ * Changing WHERE the visitor lands fixes the reported bug without touching
+ * WHAT the browser holds. The dropdown legitimately keeps showing both
+ * identities — that is the symptom display, not the defect.
+ *
+ * ── THE PLATFORM-ONLY CASE IS UNCHANGED ───────────────────────────────────
+ *
+ * A platform-only operator has no tenant credentials, so `/dashboard` would
+ * bounce them straight back to `/login` — a dead end. The console is the only
+ * surface their credentials can open, so they still go to `/admin`.
+ *
+ * ── THE LOADING GUARD IS UNCHANGED ─────────────────────────────────────────
+ *
+ * BOTH bootstraps must resolve before the answer is decidable: the tenant
+ * session may still be restored, and the platform session may turn out to be
+ * the ONLY session (in which case the answer is `/admin`, not `/login`).
+ * Removing either flag reintroduces the wrong-redirect flash the guard exists
+ * to prevent.
+ */
+export function rootRedirectTarget(
+  state: RootRedirectState,
+): "/dashboard" | "/admin" | "/login" | null {
+  if (state.isLoading || state.isSuperadminLoading) return null;
+  // THE TENANT SESSION GOVERNS. See the note above.
+  if (state.isAuthenticated) return "/dashboard";
+  // Platform-only: no tenant session, so the console is the only surface
+  // their credentials can open. `/dashboard` would bounce them to `/login`.
+  if (state.isSuperadminAuthenticated) return "/admin";
+  return "/login";
+}
+
 function Router() {
   const {
     isAuthenticated,
@@ -102,16 +229,17 @@ function Router() {
   // the Switch as a sibling, which used to cause a duplicate navigate on
   // every auth-state change.
   //
-  // A superadmin lands on the PLATFORM console (`/admin`), not the
-  // laboratory dashboard: their session is the platform one, and `/dashboard`
-  // is guarded by the tenant session they do not have — so sending them
-  // there would bounce them straight back out.
-  const rootRedirect = (() => {
-    if (isLoading || isSuperadminLoading) return null;
-    if (isSuperadminAuthenticated) return <Redirect to="/admin" />;
-    if (isAuthenticated) return <Redirect to="/dashboard" />;
-    return <Redirect to="/login" />;
-  })();
+  // The precedence rule lives in `rootRedirectTarget` above, with the full
+  // reasoning: THE TENANT SESSION GOVERNS when both exist. It used to be the
+  // other way round, which sent a laboratory user with a stale platform token
+  // into the platform console.
+  const target = rootRedirectTarget({
+    isLoading,
+    isSuperadminLoading,
+    isAuthenticated,
+    isSuperadminAuthenticated,
+  });
+  const rootRedirect = target ? <Redirect to={target} /> : null;
 
   return (
     <Switch>

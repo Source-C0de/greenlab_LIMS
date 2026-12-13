@@ -16,20 +16,45 @@
  * as `pages/admin/users.tsx` does. When a port lands, this is the single
  * call site to move.
  *
- * API mode — `GET /api/v1/admin/users`, THREE separate requests:
+ * API mode — `GET /api/v1/lab-staff`, ONE request:
  *
- *   - The endpoint takes a SINGLE `role` slug (`role: str | None`), and the
- *     service does an exact `User.role == slug` match
- *     (`backend/app/domains/users/service_admin.py:158-164`). Repeating the
- *     parameter silently filters on the LAST value, so one request per role
- *     is the only way to ask for three roles at once.
- *   - `page_size` is capped at 100 (`le=100`), so 100 is requested rather
- *     than the default 25 — a lab is not truncated.
- *   - The READ guard is `get_current_user_or_superadmin`, so any signed-in
- *     tenant user may populate the picker. No admin role is needed, which
- *     matters: an analyst is the one assigning the work.
- *   - The response is the legacy flat `Paginated` shape, which the existing
- *     `unwrapPage` in `usersApi.ts` already handles.
+ *   - ── WHY NOT `GET /admin/users` ──────────────────────────────────────
+ *     This hook used to read the USER DIRECTORY, three times — once per
+ *     role (`analyst`, `lab_manager`, `reviewer`), because the directory
+ *     endpoint takes a SINGLE `role` slug and does an exact match.
+ *
+ *     The directory is guarded by `users.directory.write`, which only
+ *     `admin` holds — deliberately, because it exposes PERSONAL DATA
+ *     (emails, usernames, names, position titles, last logins). So a
+ *     `lab_manager` — the person who actually assigns the work — got
+ *     **403 on all three queries**, and the "Assign technician" picker
+ *     rendered EMPTY.
+ *
+ *     The old docstring here claimed the READ guard was
+ *     `get_current_user_or_superadmin` ("any signed-in tenant user may
+ *     populate the picker"). That was TRUE when written and is FALSE
+ *     now: the backend tightened the guard and this hook was never
+ *     updated to match. The stale comment is why the drift went
+ *     unnoticed for so long.
+ *
+ *     `/lab-staff` is the narrow replacement: the same people, a THIN
+ *     projection (id, name, Arabic name, position title, role), guarded
+ *     by `tests.write` — "you may list the people you may assign work
+ *     to". The full directory stays exactly as strict as it was.
+ *
+ *   - One request instead of three, because `/lab-staff` filters on a SET
+ *     of lab roles rather than one exact slug.
+ *   - The response is the enveloped `{data, meta}` shape; the list is NOT
+ *     paginated, so it is unwrapped with `unwrapData`.
+ *
+ * ── THE EMAIL IS GONE ───────────────────────────────────────────────────
+ *
+ * The projection carries no `email` — it is personal data, and the
+ * directory route that exposes it is admin-only. The picker disambiguates
+ * two same-named people by their POSITION TITLE and role, which it
+ * already rendered on the line above the email. `Analyst.email` stays in
+ * the type (the search filter reads it, harmlessly matching nothing) but
+ * it is `""` in API mode.
  *
  * Mock mode — `mockAnalysts`. It is kept as the mock source rather than
  * `mockUsers`, because `mockUsers` holds only ONE analyst and using it
@@ -45,12 +70,9 @@
 import { useMemo } from "react";
 
 import { isApiEnabled } from "@/infrastructure/api/api";
-import { useUsers } from "@/infrastructure/api/tanstack-queries";
+import { useLabStaff } from "@/infrastructure/api/tanstack-queries";
 import { mockAnalysts } from "@/infrastructure/mock/data";
 import { useTokenFamily } from "@/presentation/hooks/useTokenFamily";
-
-/** The roles that may be assigned lab work. */
-const LAB_ROLES = ["analyst", "lab_manager", "reviewer"] as const;
 
 export interface Analyst {
   /** `users.id` — a UUID in API mode, an `A0xx` id in the mock corpus. */
@@ -59,7 +81,13 @@ export interface Analyst {
   name: string;
   /** `users.full_name_ar` — empty when the user has no Arabic name. */
   nameAr: string;
-  /** `users.email` — two people can share a name; the email disambiguates. */
+  /**
+   * `users.email` — EMPTY in API mode.
+   *
+   * The `/lab-staff` projection deliberately omits the email (personal
+   * data), so two people who share a name are told apart by their
+   * position title and role instead.
+   */
   email: string;
   /** The role slug (`analyst` | `lab_manager` | `reviewer`). */
   role: string;
@@ -82,26 +110,13 @@ export function useAnalysts(): UseAnalystsResult {
   const api = isApiEnabled();
   const family = useTokenFamily();
 
-  const analystQuery = useUsers(
-    { role: LAB_ROLES[0], pageSize: 100 },
-    family
-  );
-  const managerQuery = useUsers(
-    { role: LAB_ROLES[1], pageSize: 100 },
-    family
-  );
-  const reviewerQuery = useUsers(
-    { role: LAB_ROLES[2], pageSize: 100 },
-    family
-  );
+  const staffQuery = useLabStaff(family);
 
-  const queries = [analystQuery, managerQuery, reviewerQuery];
-
-  const isLoading = api ? queries.some((q) => q.isLoading) : false;
+  const isLoading = api ? staffQuery.isLoading : false;
 
   // A failed directory request leaves the list EMPTY rather than throwing —
   // the picker still renders and shows its empty state.
-  const failed = api ? queries.find((q) => q.isError) : undefined;
+  const failed = api && staffQuery.isError ? staffQuery : undefined;
   const error = failed
     ? failed.error instanceof Error
       ? failed.error.message
@@ -123,36 +138,30 @@ export function useAnalysts(): UseAnalystsResult {
       }));
     }
 
-    const merged = queries.flatMap((q) => q.data?.items ?? []);
+    const merged = staffQuery.data ?? [];
     const byId = new Map<string, Analyst>();
-    for (const user of merged) {
-      if (byId.has(user.id)) continue;
-      byId.set(user.id, {
-        id: user.id,
-        name: user.fullName,
-        nameAr: user.fullNameAr ?? "",
-        email: user.email,
-        role: user.role,
-        positionTitle: user.positionTitle ?? null,
+    for (const staff of merged) {
+      if (byId.has(staff.id)) continue;
+      byId.set(staff.id, {
+        id: staff.id,
+        name: staff.fullName,
+        nameAr: staff.fullNameAr ?? "",
+        // The projection carries NO email — it is personal data, and the
+        // directory route that exposes it is admin-only. The picker
+        // disambiguates same-named staff by position title + role.
+        email: "",
+        role: staff.role,
+        positionTitle: staff.positionTitle ?? null,
       });
     }
     return [...byId.values()].sort((a, b) => a.name.localeCompare(b.name));
-    // `queries` is a fresh array each render, so depend on the three
-    // payloads instead — they are the only things that can change the list.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    api,
-    analystQuery.data,
-    managerQuery.data,
-    reviewerQuery.data,
-  ]);
+  }, [api, staffQuery.data]);
 
   const refresh = useMemo(
     () => () => {
-      queries.forEach((q) => void q.refetch());
+      void staffQuery.refetch();
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [analystQuery.refetch, managerQuery.refetch, reviewerQuery.refetch]
+    [staffQuery.refetch]
   );
 
   return { analysts, isLoading, error, refresh };

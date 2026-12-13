@@ -7,16 +7,27 @@
  * WHAT THIS PINS
  * --------------
  *
- * 1. **Three requests, not one.** `GET /admin/users` takes a SINGLE `role`
- *    slug (`role: str | None`) and the service does an exact
- *    `User.role == slug` match
- *    (`backend/app/domains/users/service_admin.py:158-164`). Repeating the
- *    parameter silently filters on the LAST value — so asking for all three
- *    lab roles in one request would return only the reviewers. The hook
- *    therefore issues one request per role and merges them.
+ * 1. **ONE request, to `/lab-staff`.** The hook used to read the user
+ *    DIRECTORY three times — once per role — because `GET /admin/users`
+ *    takes a SINGLE `role` slug and the service does an exact
+ *    `User.role == slug` match, so repeating the parameter silently
+ *    filtered on the LAST value.
  *
- * 2. **`page_size` is capped at 100** (`le=100`), so the hook asks for 100
- *    rather than the default 25 — a lab is not truncated.
+ *    That directory is guarded by `users.directory.write`, which only
+ *    `admin` holds — deliberately, because it exposes PERSONAL DATA
+ *    (emails, usernames, names, position titles, last logins). So a
+ *    `lab_manager` got **403 on all three queries**, and the "Assign
+ *    technician" picker rendered EMPTY — for exactly the role that
+ *    assigns the work.
+ *
+ *    `/lab-staff` is the narrow replacement: the same people, a THIN
+ *    projection, guarded by `tests.write`. One request, because it
+ *    filters on a SET of lab roles rather than one exact slug.
+ *
+ * 2. **THE EMAIL IS EMPTY.** The projection omits the email (personal
+ *    data), so the picker disambiguates same-named staff by position
+ *    title and role instead. A test that let a real email through would
+ *    re-open the disclosure the directory guard exists to prevent.
  *
  * 3. **A failure yields an empty list, not a throw.** The picker must still
  *    render so the user can see that nobody is available.
@@ -24,6 +35,8 @@
  * 4. **Mock mode falls back to `mockAnalysts`**, NOT `mockUsers` — the
  *    latter holds only ONE analyst and would shrink the picker from six
  *    rows to one.
+ *
+ * NOTE ON `localStorage`: these tests do NOT touch it.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -159,7 +172,25 @@ describe("useAnalysts", () => {
     expect(analysts[0].email).toBe(mockAnalysts[0].email);
   });
 
-  it("issues ONE request per lab role, each with pageSize 100", async () => {
+  it("issues ONE request, to the lab-staff route", async () => {
+    vi.stubEnv("VITE_USE_API", "true");
+
+    const listLabStaff = vi
+      .spyOn(
+        await import("@/infrastructure/api/clients/usersApi"),
+        "listLabStaff",
+      )
+      .mockResolvedValue([]);
+
+    await resolveAnalysts();
+
+    // ONE request — not three. The lab-staff route filters on a SET of
+    // roles, so the per-role fan-out that the directory endpoint forced
+    // is gone.
+    expect(listLabStaff).toHaveBeenCalledTimes(1);
+  });
+
+  it("does NOT read the admin user directory", async () => {
     vi.stubEnv("VITE_USE_API", "true");
 
     const listUsers = vi
@@ -172,66 +203,47 @@ describe("useAnalysts", () => {
         pagination: { limit: 100, offset: 0, total: 0 },
       });
 
+    vi.spyOn(
+      await import("@/infrastructure/api/clients/usersApi"),
+      "listLabStaff",
+    ).mockResolvedValue([]);
+
     await resolveAnalysts();
 
-    expect(listUsers).toHaveBeenCalledTimes(3);
-
-    const roles = listUsers.mock.calls.map((c) => c[0]?.role);
-    expect(roles).toEqual(["analyst", "lab_manager", "reviewer"]);
-
-    // `page_size` is capped at 100 on the backend (`le=100`), and the
-    // default is 25 — asking for 25 would truncate a real lab.
-    for (const call of listUsers.mock.calls) {
-      expect(call[0]?.pageSize).toBe(100);
-    }
+    // The directory is admin-only (it exposes personal data), so reading it
+    // from the picker is exactly the bug that left the list empty.
+    expect(listUsers).not.toHaveBeenCalled();
   });
 
-  it("merges the three role responses into one sorted list", async () => {
+  it("maps the lab-staff rows into sorted Analyst entries", async () => {
     vi.stubEnv("VITE_USE_API", "true");
-
-    const user = (
-      id: string,
-      fullName: string,
-      role: string,
-      fullNameAr: string | null = null,
-      positionTitle: string | null = null,
-    ) => ({
-      id,
-      email: `${id}@greenlab.com`,
-      username: id,
-      fullName,
-      fullNameAr,
-      positionTitle,
-      role,
-      isActive: true,
-      status: "active" as const,
-      clientId: null,
-      lastLoginAt: null,
-      createdAt: "2026-01-01T00:00:00.000Z",
-      updatedAt: "2026-01-01T00:00:00.000Z",
-    });
 
     vi.spyOn(
       await import("@/infrastructure/api/clients/usersApi"),
-      "listUsers",
-    ).mockImplementation(async (filters) => {
-      if (filters?.role === "analyst") {
-        return {
-          items: [user("u2", "Zainab", "analyst", "زينب", "Senior Analyst")],
-          pagination: { limit: 100, offset: 0, total: 1 },
-        };
-      }
-      if (filters?.role === "lab_manager") {
-        return {
-          items: [user("u1", "Ahmed", "lab_manager")],
-          pagination: { limit: 100, offset: 0, total: 1 },
-        };
-      }
-      return {
-        items: [user("u3", "Maryam", "reviewer", null, "QA Reviewer")],
-        pagination: { limit: 100, offset: 0, total: 1 },
-      };
-    });
+      "listLabStaff",
+    ).mockResolvedValue([
+      {
+        id: "u2",
+        fullName: "Zainab",
+        fullNameAr: "زينب",
+        positionTitle: "Senior Analyst",
+        role: "analyst",
+      },
+      {
+        id: "u1",
+        fullName: "Ahmed",
+        fullNameAr: null,
+        positionTitle: null,
+        role: "lab_manager",
+      },
+      {
+        id: "u3",
+        fullName: "Maryam",
+        fullNameAr: null,
+        positionTitle: "QA Reviewer",
+        role: "reviewer",
+      },
+    ]);
 
     const { analysts } = await resolveAnalysts();
 
@@ -252,12 +264,64 @@ describe("useAnalysts", () => {
     expect(analysts[0].positionTitle).toBeNull();
   });
 
+  it("carries NO email — the projection omits it", async () => {
+    vi.stubEnv("VITE_USE_API", "true");
+
+    vi.spyOn(
+      await import("@/infrastructure/api/clients/usersApi"),
+      "listLabStaff",
+    ).mockResolvedValue([
+      {
+        id: "u1",
+        fullName: "Ahmed",
+        fullNameAr: null,
+        positionTitle: "Lab Manager",
+        role: "lab_manager",
+      },
+    ]);
+
+    const { analysts } = await resolveAnalysts();
+
+    // The email is personal data; the lab-staff route does not carry it,
+    // and the picker disambiguates same-named staff by position title and
+    // role instead.
+    expect(analysts[0].email).toBe("");
+  });
+
+  it("de-duplicates rows that share an id", async () => {
+    vi.stubEnv("VITE_USE_API", "true");
+
+    vi.spyOn(
+      await import("@/infrastructure/api/clients/usersApi"),
+      "listLabStaff",
+    ).mockResolvedValue([
+      {
+        id: "u1",
+        fullName: "Ahmed",
+        fullNameAr: null,
+        positionTitle: "Lab Manager",
+        role: "lab_manager",
+      },
+      {
+        id: "u1",
+        fullName: "Ahmed",
+        fullNameAr: null,
+        positionTitle: "Lab Manager",
+        role: "lab_manager",
+      },
+    ]);
+
+    const { analysts } = await resolveAnalysts();
+
+    expect(analysts).toHaveLength(1);
+  });
+
   it("returns an EMPTY list when the directory request fails", async () => {
     vi.stubEnv("VITE_USE_API", "true");
 
     vi.spyOn(
       await import("@/infrastructure/api/clients/usersApi"),
-      "listUsers",
+      "listLabStaff",
     ).mockRejectedValue(new Error("boom"));
 
     const { analysts, error } = await resolveAnalysts();

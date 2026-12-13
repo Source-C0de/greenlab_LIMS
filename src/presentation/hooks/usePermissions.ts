@@ -44,7 +44,17 @@ export function usePermissions(): {
   has: (key: string) => boolean;
   /** Whether the user holds at least ONE of these permissions. */
   hasAny: (...keys: string[]) => boolean;
-  /** Whether the server has actually answered. */
+  /**
+   * Whether the effective permission set is a SETTLED answer.
+   *
+   * `true` when the server answered, or when there is no server to ask and
+   * the local seed IS the answer (mock mode). `false` while an API-mode
+   * read is pending or has failed — there the seed is a fallback guess.
+   *
+   * A consumer that gates a control on a permission uses this to tell
+   * "denied" apart from "not known yet" — without it, an unanswered question
+   * reads as a refusal.
+   */
   isResolved: boolean;
   /** Whether this is a platform (superadmin) session. */
   isSuperadmin: boolean;
@@ -69,20 +79,46 @@ export function usePermissions(): {
 
   const apiEnabled = isApiEnabled();
 
-  // `undefined` means "the server has not decided yet" (pending, failed, or
-  // API mode off). `null` means "the server has decided" — and then the
-  // local seed is not consulted for any key.
+  // A SET means "the server answered with this permission list".
+  // `null` means "the server has not answered yet" (the read is pending).
+  // `undefined` means "no answer is coming" (the read failed, or there is
+  // no server to ask).
   //
   // MEMOISED: the set is rebuilt from the query data on every render
   // otherwise, and the sidebar asks about every catalogue key.
+  //
+  // ── Why the FAILED read is `undefined` and not `null` ────────────────────
+  // A failed read leaves `myPermissions.data` undefined, which used to land
+  // in the same branch as a PENDING one — and `isResolved` (below) then
+  // claimed the server had answered when it had not. A consumer that gates a
+  // control on the permission would treat "we could not ask" as "the answer
+  // is no" and disable the control with no stated reason. So the three
+  // states are told apart here: only an actual answer is a SET, and both a
+  // pending and a failed read fall back to the mock seed.
   const serverResolved = useMemo(
     () =>
       apiEnabled
         ? myPermissions.data
           ? new Set(myPermissions.data.permissions)
-          : null
+          : myPermissions.isError
+            ? undefined
+            : null
         : undefined,
-    [apiEnabled, myPermissions.data],
+    [apiEnabled, myPermissions.data, myPermissions.isError],
+  );
+
+  /**
+   * Whether the effective permission set is a SETTLED answer.
+   *
+   * It is settled when the SERVER answered (API mode, the read landed), or
+   * when there is no server to ask and the local seed IS the answer (mock
+   * mode). It is NOT settled while an API-mode read is pending or failed:
+   * there the seed is a fallback guess, and telling the user "you do not
+   * have permission" on a guess would be wrong.
+   */
+  const isSettled = useMemo(
+    () => !apiEnabled || serverResolved !== undefined,
+    [apiEnabled, serverResolved],
   );
 
   // The role the set was resolved FOR.
@@ -141,10 +177,16 @@ export function usePermissions(): {
         permissions,
         has,
         hasAny,
-        isResolved: isSuperadmin || serverResolved !== undefined,
+        // "The effective set is a SETTLED answer" — the server answered, or
+        // there is no server and the local seed IS the answer.
+        //
+        // A consumer that gates a control on a permission uses this to tell
+        // "denied" apart from "not known yet" — without it, an unanswered
+        // question reads as a refusal.
+        isResolved: isSuperadmin || isSettled,
         isSuperadmin,
       };
     },
-    [permissions, isSuperadmin, serverResolved],
+    [permissions, isSuperadmin, isSettled],
   );
 }

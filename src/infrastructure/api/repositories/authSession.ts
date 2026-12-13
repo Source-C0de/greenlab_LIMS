@@ -274,9 +274,16 @@ export const httpAuthSession: AuthSession = {
       // user is not logged out by a hiccup. Report the existing session
       // (or anonymous if we never had one) WITHOUT publishing, so a network
       // blip cannot itself become a state change.
+      //
+      // One line, no stack trace: the common cause is the backend still
+      // booting (a refused connection), which happens on every restart
+      // during development. The error object is not logged because the
+      // Vite proxy already reports it, and logging it here duplicated the
+      // same stack trace on every page load.
       console.warn(
-        "[auth] Session restore failed transiently; keeping the stored token.",
-        err,
+        `[auth] Session restore failed transiently; keeping the stored token. (${
+          (err as Error)?.message ?? "unknown error"
+        })`,
       );
       return currentSession;
     }
@@ -561,8 +568,9 @@ export const httpSuperadminSession: AuthSession = {
       }
 
       console.warn(
-        "[auth] Superadmin session restore failed transiently; keeping the stored token.",
-        err,
+        `[auth] Superadmin session restore failed transiently; keeping the stored token. (${
+          (err as Error)?.message ?? "unknown error"
+        })`,
       );
       return superadminSession;
     }

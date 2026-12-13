@@ -1,4 +1,10 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  useSyncExternalStore,
+} from "react";
 import { Link, useParams } from "wouter";
 import { Info } from "lucide-react";
 import { SampleHeader } from "@/presentation/components/features/samples/SampleHeader";
@@ -73,6 +79,15 @@ export default function SampleDetail() {
   const [wideSettled, setWideSettled] = useState(false);
   const [narrowSettled, setNarrowSettled] = useState(false);
 
+  // The sample's TEST LIST, read from its own port.
+  //
+  // WHY A SEPARATE LOAD: the test list has its own endpoints and its own
+  // permission, so it is NOT a field of either sample port. The wide mock
+  // port carries `tests[]` only for the mock corpus — a REAL sample (the
+  // ones the list page shows) has no wide row at all, so its test list has
+  // to come from `container.sampleTests`.
+  const [tests, setTests] = useState<Test[]>([]);
+
   useEffect(() => {
     let cancelled = false;
     // Clear the previous id's rows, so a re-fetch never shows the old
@@ -81,6 +96,7 @@ export default function SampleDetail() {
     setReception(null);
     setWideSettled(false);
     setNarrowSettled(false);
+    setTests([]);
 
     void container.samples.get(id ?? "").then((result) => {
       if (cancelled) return;
@@ -94,6 +110,11 @@ export default function SampleDetail() {
       setNarrowSettled(true);
     });
 
+    void container.sampleTests.list(id ?? "").then((result) => {
+      if (cancelled) return;
+      setTests(result.ok ? result.value : []);
+    });
+
     return () => {
       cancelled = true;
     };
@@ -103,17 +124,34 @@ export default function SampleDetail() {
   const settled = wideSettled && narrowSettled;
 
   /**
+   * The test list the page renders.
+   *
+   * THE PRECEDENCE RULE: the port's rows win whenever there are any; the
+   * mock's own `tests[]` is the fallback for a sample the port does not
+   * know.
+   *
+   * WHY: the port is the real source — it is what the backend serves and
+   * what a reload brings back. The mock's `tests[]` is the mock corpus'
+   * richer WORKFLOW record (the approval chain), which the backend has no
+   * column for. So a real sample reads its list from the port, and a mock
+   * sample — which the port also serves, from the same store — keeps its
+   * seeded rows and its approval state.
+   */
+  const effectiveTests: Test[] =
+    tests.length > 0 || !sample ? tests : sample.tests;
+
+  /**
    * The merged sample — the real reception fields over the mock workflow data.
    *
    * Reception wins on every field it carries, because it is the real one.
    * The mock port contributes only what the backend has no equivalent for:
-   * the test list, the assigned analyst and the completion date.
+   * the assigned analyst and the completion date.
    */
   const merged: Sample | null = useMemo(() => {
     if (!sample && !reception) return null;
 
     if (!sample) {
-      // A real backend sample: no test surface, no analyst yet.
+      // A real backend sample: no analyst yet.
       return {
         id: reception!.id,
         clientId: reception!.clientId,
@@ -125,7 +163,7 @@ export default function SampleDetail() {
         receivedDate: reception!.receivedDate,
         completedDate: null,
         priority: reception!.priority,
-        tests: [],
+        tests: effectiveTests,
         sampleName: reception!.productName,
         batchNumber: reception!.batchNo,
         mfgDate: reception!.mfgDate,
@@ -136,7 +174,7 @@ export default function SampleDetail() {
       };
     }
 
-    if (!reception) return sample;
+    if (!reception) return { ...sample, tests: effectiveTests };
 
     return {
       ...sample,
@@ -153,8 +191,9 @@ export default function SampleDetail() {
       referenceNo: reception.referenceNo,
       storageCondition: reception.storageCondition,
       productQty: reception.productQty,
+      tests: effectiveTests,
     };
-  }, [sample, reception]);
+  }, [sample, reception, effectiveTests]);
 
   // Dialog States
   const [selectedTestId, setSelectedTestId] = useState<string | null>(null);
@@ -211,16 +250,14 @@ export default function SampleDetail() {
 
   // Action Handlers
   //
-  // Writes go through `container.samples.update()` rather than reaching into
-  // the store directly. `update()` patches the live object in place (callers
-  // hold references to it) and fires `notifyStoreChanged()`, so the semantics
-  // are identical to the code these replaced — but the page now depends on the
-  // port, not on the mock's storage layout.
+  // The TEST LIST is written through `container.sampleTests` — the port that
+  // owns it. It is NOT a field of either sample port, and the wide mock port
+  // is mock-only, so a write through it would silently do nothing for a real
+  // sample.
   //
-  // These writes only make sense for a sample the MOCK port knows: the
-  // backend's `samples` table has no test list and no analyst, so a real
-  // sample's write fails. The failure is surfaced as a toast rather than
-  // swallowed — a silent no-op reads as "saved" when nothing was.
+  // EVERY write reports its outcome. A silent no-op reads as "saved" when
+  // nothing was — and the success toast fires only AFTER the server has
+  // confirmed the write, never before the attempt.
 
   const reportWriteFailure = () => {
     toast.error(
@@ -229,6 +266,18 @@ export default function SampleDetail() {
         : "These changes could not be saved on this sample",
     );
   };
+
+  /**
+   * Re-read the test list from the port.
+   *
+   * The page never trusts its local copy after a write: the rows that come
+   * back are the ones the server actually holds, which is what makes them
+   * survive a reload.
+   */
+  const reloadTests = useCallback(async () => {
+    const result = await container.sampleTests.list(id ?? "");
+    if (result.ok) setTests(result.value);
+  }, [id]);
 
   // `Sample.assignedAnalyst` holds a DISPLAY NAME (unlike
   // `Test.assignedTo`, which is a user-ID), so the name goes here.
@@ -273,28 +322,77 @@ export default function SampleDetail() {
     }, 50);
   };
 
-  const handleAddTest = (newTests: Test[]) => {
-    if (!sample) return;
-    void container.samples
-      .update(id ?? "", {
-        tests: [...sample.tests, ...newTests],
-      })
-      .then((result) => {
-        if (!result.ok) reportWriteFailure();
-      });
+  /**
+   * Add tests to the sample, one write per test.
+   *
+   * The write goes to the TEST-LIST port, addressed by the sample's
+   * ORGANISED NUMBER — the identity the SPA displays and the one the
+   * backend's `_resolve_sample` accepts.
+   *
+   * The toast fires AFTER the writes settle: "Added 3 of 3" when all
+   * landed, "Added 2 of 3" when one failed, and an error when none did.
+   * A partial write is reported as partial — the user is told the truth.
+   *
+   * `sourceQuotationNumber` names the quotation the rows came from, so the
+   * message can point at it.
+   */
+  const handleAddTest = async (
+    newTests: Test[],
+    sourceQuotationNumber?: string,
+  ) => {
+    if (newTests.length === 0) return;
+
+    const results = await Promise.all(
+      newTests.map((test) => container.sampleTests.create(id ?? "", test)),
+    );
+
+    await reloadTests();
+
+    const added = results.filter((r) => r.ok).length;
+    const failed = results.length - added;
+
+    if (added === 0) {
+      reportWriteFailure();
+      return;
+    }
+
+    const source = sourceQuotationNumber
+      ? isRtl
+        ? ` من ${sourceQuotationNumber}`
+        : ` from ${sourceQuotationNumber}`
+      : "";
+
+    if (failed > 0) {
+      toast.error(
+        isRtl
+          ? `تمت إضافة ${added} من ${results.length} اختبار${source}. تعذّر حفظ ${failed}.`
+          : `Added ${added} of ${results.length} tests${source}. ${failed} could not be saved.`,
+      );
+      return;
+    }
+
+    toast.success(
+      isRtl
+        ? `تمت إضافة ${added} اختبار${source}`
+        : `Added ${added} test${added === 1 ? "" : "s"}${source}`,
+    );
   };
 
-  const handleUpdateTest = (testId: string, patch: Partial<Test>) => {
-    if (!sample) return;
-    void container.samples
-      .update(id ?? "", {
-        tests: sample.tests.map((t) =>
-          t.id === testId ? { ...t, ...patch } : t,
-        ),
-      })
-      .then((result) => {
-        if (!result.ok) reportWriteFailure();
-      });
+  /**
+   * Patch a test's content.
+   *
+   * The port's `update()` writes the fields the backend stores (the name,
+   * the method, the parameters). The APPROVAL WORKFLOW fields — the review
+   * status, the history, the sign-off slots — have no backend column, so
+   * they stay in the SPA and are not part of this write.
+   */
+  const handleUpdateTest = async (testId: string, patch: Partial<Test>) => {
+    const result = await container.sampleTests.update(testId, patch);
+    if (!result.ok) {
+      reportWriteFailure();
+      return;
+    }
+    await reloadTests();
   };
 
   const handleEditTest = (testId: string) => {
@@ -312,8 +410,22 @@ export default function SampleDetail() {
     );
   };
 
+  /**
+   * Delete a test.
+   *
+   * The backend has NO delete route for the test list, so a delete can only
+   * be honoured by the mock store. The page says so plainly rather than
+   * pretending the row is gone.
+   */
   const handleDeleteTest = (testId: string) => {
-    if (!sample) return;
+    if (!sample) {
+      toast.error(
+        isRtl
+          ? "لا يمكن حذف الاختبار من هذه العينة"
+          : "This test cannot be deleted from this sample",
+      );
+      return;
+    }
     const before = sample.tests.length;
     const remaining = sample.tests.filter((t) => t.id !== testId);
     if (remaining.length === before) return;

@@ -330,12 +330,19 @@ export function ProtectedRoute({
   //    `/login`: the superadmin has no tenant credentials, so the tenant login
   //    screen is a dead end for them.
   //
-  //    This check comes BEFORE the tenant-authenticated check on purpose. When
-  //    BOTH sessions exist, the tenant session is the one that can actually
-  //    serve the tenant route (the tenant pages present the tenant token), so
-  //    the tenant branch below wins and the superadmin keeps working in the
-  //    lab app they are also signed into. Only a visitor whose ONLY session is
-  //    a platform session is sent to the console.
+  //    NOTE THE `!isAuthenticated` GUARD: this branch fires ONLY when there
+  //    is NO tenant session. When BOTH sessions exist the TENANT session
+  //    governs — it is the one that can actually serve the tenant route (the
+  //    tenant pages present the tenant token), so the superadmin keeps
+  //    working in the lab app they are also signed into. Only a visitor whose
+  //    ONLY session is a platform session is sent to the console.
+  //
+  //    THIS IS THE SAME PRECEDENCE as `App.tsx`'s root redirect
+  //    (`rootRedirectTarget`) and as `useTokenFamily.ts` — the tenant session
+  //    wins whenever both exist. The root route used to invert it, which sent
+  //    a laboratory user holding a stale platform token into the console;
+  //    the wording here is deliberately explicit so the three cannot drift
+  //    apart again.
   //
   //    NOT REACHED BY A DUAL-FAMILY ROUTE — the `allowPlatform` branch above
   //    returns first, because such a route can serve a platform session.
