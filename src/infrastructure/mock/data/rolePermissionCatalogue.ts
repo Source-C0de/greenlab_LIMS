@@ -76,6 +76,16 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, readonly string[]> = {
     "samples.read",
     "samples.write",
     "tests.read",
+    // `tests.write` lets the lab manager record a parameter's result on the
+    // sample's test list (the Edit action on a parameter row).
+    //
+    // NOTE: the BACKEND enforces test writes by ROLE, not by this
+    // permission string — `PATCH /tests/{id}` requires `admin` or
+    // `analyst` (`app/domains/tests/service_result.py`). So in API mode a
+    // lab manager sees the Edit button and the save comes back 403. That is
+    // deliberate: the frontend gate matches the operator's intent, and the
+    // backend's refusal is surfaced honestly rather than hidden.
+    "tests.write",
     "test_parameter.manage",
     "quotations.write",
     "client_requests.write",

@@ -35,16 +35,38 @@ import {
 } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
 import { formatMachineDateTime } from "@/shared/lib/date-format";
+import { testRowLabels } from "@/shared/lib/doubled-name";
 
 // Re-export the Test type so consumers (TestTable) can keep using
 // TestTableTest as an alias for the domain Test.
 export type TestTableTest = import("@/infrastructure/mock/data/samples").Test;
 
+/**
+ * The review statuses in which a parameter result may still be recorded.
+ *
+ * A test that has reached an approval stage is read-only — the sign-offs
+ * are about the result it carries. `changes_requested` stays editable
+ * because the approver explicitly asked for the result to be changed.
+ */
+const EDITABLE_REVIEW_STATUSES = new Set<string>([
+  "draft",
+  "pending",
+  "in_progress",
+  "changes_requested",
+]);
+
 interface TestRowExpandableProps {
   test: TestTableTest;
   parameter: ParameterValue;
   onView: (id: string) => void;
-  onEdit?: (testId: string) => void;
+  /**
+   * Edit ONE PARAMETER ROW.
+   *
+   * The parameter's id travels with the test's id because the edit targets
+   * a single row of the test's parameter list — the value and the pass/fail
+   * status of that one parameter, not the whole test.
+   */
+  onEdit?: (testId: string, parameterId: string) => void;
   onDelete?: (testId: string) => void;
   /** Show Edit + Delete buttons only when true. Caller (TestTable) gates
    *  by the current user's role. */
@@ -82,6 +104,17 @@ export function TestRowExpandable({
 
   const [expanded, setExpanded] = useState(false);
 
+  /**
+   * The two labels this row shows.
+   *
+   * The API's per-parameter row carries ONE name field, which the SPA uses
+   * as both the test name and the parameter name — so a row whose catalogue
+   * entry was seeded with the name doubled printed the same text twice.
+   * `testRowLabels()` collapses that and returns a `null` parameter when
+   * there is genuinely nothing to separate.
+   */
+  const rowLabels = testRowLabels(test.name, parameter.name);
+
   // `assignedTo` is a user-ID — resolve it to the analyst's name.
   const { summary: analystSummary } = useTestAnalysts(test);
 
@@ -89,6 +122,34 @@ export function TestRowExpandable({
   const canActOnStage =
     !!stage &&
     (currentRole === roleForStage(stage) || currentRole === "superadmin");
+
+  /**
+   * Whether this parameter row may still be edited.
+   *
+   * A test that has ENTERED the approval chain is read-only: once it is
+   * waiting for a lab supervisor, a technical manager or QA, the result it
+   * carries is what those sign-offs are about. Editing it afterwards would
+   * silently change the subject of a decision that has already been taken.
+   *
+   * `changes_requested` is the exception that proves the rule — the
+   * approver asked for a change, so the analyst must be able to make it.
+   */
+  const isEditable =
+    canModifyTest &&
+    EDITABLE_REVIEW_STATUSES.has(test.reviewStatus);
+
+  /**
+   * Why the Edit button is disabled — shown in its tooltip.
+   *
+   * A disabled button with no stated reason is a dead end: the user cannot
+   * tell whether the button is broken, whether they lack the permission, or
+   * whether the record is simply locked. Only the LOCK is explained here;
+   * a missing permission is not explained, because in that case the button
+   * is not rendered at all.
+   */
+  const lockedReason = isRtl
+    ? "هذا الاختبار دخل في سلسلة الاعتماد ولم يعد قابلاً للتعديل."
+    : "This test has entered the approval chain and is now read-only.";
 
   // Row highlight is driven by the *parameter* status (pass / warn / fail),
   // not the test-level review status, so lab staff can spot bad readings fast.
@@ -109,24 +170,34 @@ export function TestRowExpandable({
         )}
         onClick={() => setExpanded((v) => !v)}
       >
-        <TableCell onClick={(e) => e.stopPropagation()} className="w-10">
+        <TableCell onClick={(e) => e.stopPropagation()}>
           <Checkbox />
         </TableCell>
-        <TableCell className="w-[260px]">
-          <div className="flex items-center gap-2">
+        <TableCell>
+          <div className="flex items-start gap-2">
             <ChevronRight
               className={cn(
-                "h-4 w-4 text-muted-foreground transition-transform shrink-0",
+                "h-4 w-4 text-muted-foreground transition-transform shrink-0 mt-0.5",
                 expanded && (isRtl ? "-rotate-90" : "rotate-90"),
               )}
             />
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5">
-                <span className="font-medium truncate">{test.name}</span>
-                <span className="text-muted-foreground text-xs">/</span>
-                <span className="font-medium truncate text-primary">
-                  {parameter.name}
+              {/* The name WRAPS rather than truncating: `truncate` sets
+                  `white-space:nowrap`, which `break-words` does not undo,
+                  so keeping both would keep the truncation. A long test name
+                  must stay fully readable — it is the row's identity. */}
+              <div className="flex items-start gap-1.5 flex-wrap">
+                <span className="font-medium break-words min-w-0">
+                  {rowLabels.test}
                 </span>
+                {rowLabels.parameter && (
+                  <>
+                    <span className="text-muted-foreground text-xs">/</span>
+                    <span className="font-medium break-words text-primary min-w-0">
+                      {rowLabels.parameter}
+                    </span>
+                  </>
+                )}
               </div>
               {/* Compact 3-stage chain lives right under the test name */}
               <div className="mt-1">
@@ -149,25 +220,23 @@ export function TestRowExpandable({
             </div>
           </div>
         </TableCell>
-        <TableCell className="text-xs font-mono whitespace-nowrap">
+        {/* The limit WRAPS rather than carrying `whitespace-nowrap`: a
+            fixed-layout cell can never be wider than its column's share, so
+            a nowrap value that is too long spills into the neighbouring
+            column instead of wrapping. */}
+        <TableCell className="text-xs font-mono break-words text-end">
           {formatLimit(parameter)}
         </TableCell>
         <TableCell
           className={cn(
-            "text-sm font-mono whitespace-nowrap",
+            "text-sm font-mono break-words text-end",
             parameter.status === "fail" && "text-red-600",
           )}
         >
           {formatResult(parameter)}
         </TableCell>
-        <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
-          {parameter.unit || "—"}
-        </TableCell>
-        <TableCell className="text-xs font-mono text-muted-foreground whitespace-nowrap">
-          {parameter.mu || "—"}
-        </TableCell>
         <TableCell
-          className="text-xs font-mono text-muted-foreground max-w-[180px] truncate"
+          className="text-xs font-mono text-muted-foreground break-words text-start"
           title={parameter.reference}
         >
           {parameter.reference || "—"}
@@ -175,11 +244,15 @@ export function TestRowExpandable({
         <TableCell>
           <StatusBadge status={parameter.status} />
         </TableCell>
-        <TableCell className="text-right w-16">
-          <div className="flex items-center justify-end gap-1">
+        <TableCell className="text-end">
+          {/* The buttons are 32px, not the shared `size="icon"` 36px: three
+              of them plus gaps did not fit in the action column without
+              forcing the table wider than the viewport. */}
+          <div className="flex items-center justify-end gap-0.5 p-1">
             <Button
               variant="ghost"
               size="icon"
+              className="h-8 w-8"
               onClick={(e) => {
                 e.stopPropagation();
                 // The single TestDrawer lives in the parent (SampleDetail); we
@@ -195,11 +268,16 @@ export function TestRowExpandable({
               <Button
                 variant="ghost"
                 size="icon"
+                className="h-8 w-8"
                 onClick={(e) => {
                   e.stopPropagation();
-                  onEdit(test.id);
+                  onEdit(test.id, parameter.id);
                 }}
-                title={isRtl ? "تعديل" : "Edit"}
+                // The tooltip states WHY the button is disabled when the
+                // test is locked. A disabled button with no reason is a
+                // dead end.
+                title={isEditable ? (isRtl ? "تعديل" : "Edit") : lockedReason}
+                disabled={!isEditable}
               >
                 <EditIcon className="h-4 w-4" />
               </Button>
@@ -208,7 +286,7 @@ export function TestRowExpandable({
               <Button
                 variant="ghost"
                 size="icon"
-                className="text-rose-600 hover:text-rose-700 hover:bg-rose-50"
+                className="h-8 w-8 text-rose-600 hover:text-rose-700 hover:bg-rose-50"
                 onClick={(e) => {
                   e.stopPropagation();
                   onDelete(test.id);
@@ -225,12 +303,12 @@ export function TestRowExpandable({
       {/* Expanded panel */}
       {expanded && (
         <TableRow className="bg-muted/10 hover:bg-muted/10">
-          <TableCell colSpan={9} className="p-0">
+          <TableCell colSpan={7} className="p-0">
             <div className="px-6 py-4 space-y-4">
               {/* Parameter detail */}
               <div>
                 <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">
-                  {parameter.name} — {labels.parametersTitle}
+                  {rowLabels.parameter ?? rowLabels.test} — {labels.parametersTitle}
                 </h4>
                 <div className="rounded-md border overflow-hidden bg-background">
                   <table className="w-full text-sm">

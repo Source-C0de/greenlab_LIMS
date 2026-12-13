@@ -5,6 +5,7 @@ import { Badge } from "@/shared/ui/badge";
 import { Check, X, AlertCircle } from "lucide-react";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import { usePermissions } from "@/presentation/hooks/usePermissions";
+import { collapseDoubledName } from "@/shared/lib/doubled-name";
 import type { TestLimitType } from "@/infrastructure/mock/data/specifications";
 
 export interface Parameter {
@@ -129,7 +130,11 @@ export function ParameterTable({ parameters, onUpdate }: ParameterTableProps) {
         <TableBody>
           {localParams.map((param) => (
             <TableRow key={param.id} className="hover:bg-transparent">
-              <TableCell className="font-medium">{param.name}</TableCell>
+              {/* Normalised: a few catalogue rows were seeded with the name
+                  stored twice in one cell. */}
+              <TableCell className="font-medium break-words">
+                {collapseDoubledName(param.name)}
+              </TableCell>
               <TableCell>
                 <Input
                   value={param.value}

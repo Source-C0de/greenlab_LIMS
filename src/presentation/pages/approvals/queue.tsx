@@ -25,6 +25,7 @@ import { ApprovalsEmptyState } from "@/presentation/components/features/approval
 import { useAnalysts } from "@/presentation/hooks/useAnalysts";
 import type { TestQueueItem } from "@/infrastructure/mock/data/testQueue";
 import { formatMachineDateTime } from "@/shared/lib/date-format";
+import { collapseDoubledName } from "@/shared/lib/doubled-name";
 
 export default function ApprovalsQueue() {
   const { language } = useAppContext();
@@ -114,7 +115,13 @@ export default function ApprovalsQueue() {
     {
       key: "name",
       header: labels.testLabel,
-      render: (item: TestQueueItem) => <span className="font-medium">{item.test.name}</span>,
+      // Normalised: a few catalogue rows were seeded with the name stored
+      // twice in one cell.
+      render: (item: TestQueueItem) => (
+        <span className="font-medium">
+          {collapseDoubledName(item.test.name)}
+        </span>
+      ),
     },
     {
       key: "sample",

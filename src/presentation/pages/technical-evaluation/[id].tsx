@@ -55,6 +55,7 @@ import { TestRowEditor } from "@/presentation/components/features/work-orders/Te
 import type { WorkOrderRowDraft } from "@/presentation/hooks/work-orders/types";
 import { cn } from "@/shared/lib/utils";
 import { formatDateTime } from "@/shared/lib/date-format";
+import { collapseDoubledName } from "@/shared/lib/doubled-name";
 
 const APPROVER_ROLES = new Set(["admin", "lab_manager"]);
 
@@ -117,12 +118,15 @@ function mockToCatalogRow(m: TestMaster): CatalogRow {
  * catalogue one row is one parameter, so the parameter is the test's name.
  */
 function apiToCatalogRow(it: TestListItem): CatalogRow {
+  // Normalised: a few catalogue rows were seeded with the name stored twice
+  // in one cell.
+  const name = collapseDoubledName(it.parameter);
   return {
     id: it.id,
-    title: it.parameter,
+    title: name,
     code: it.code,
     spec: it.spec ?? undefined,
-    parameter: it.parameter,
+    parameter: name,
     reference: it.reference ?? undefined,
     instrument: undefined,
     write: apiToTestMaster(it),
@@ -150,11 +154,14 @@ function apiToCatalogRow(it: TestListItem): CatalogRow {
  *                        does not replace `""`.
  */
 function apiToTestMaster(it: TestListItem): TestMaster {
+  // Normalised: a few catalogue rows were seeded with the name stored twice
+  // in one cell.
+  const name = collapseDoubledName(it.parameter);
   return {
     id: it.id,
     testCode: it.code,
-    testName: it.parameter,
-    testParameter: it.parameter,
+    testName: name,
+    testParameter: name,
     methodType: it.reference ?? "",
     methodReference: it.reference ?? "",
     sampleType: it.spec ?? "",

@@ -16,6 +16,7 @@ import { Beaker, Calendar, User, Save, CheckCircle, Send } from "lucide-react";
 import { useSubmitTest } from "@/presentation/hooks/test-approvals/useSubmitTest";
 import { approvalLabels } from "@/presentation/hooks/test-approvals/labels";
 import { useTestAnalysts } from "@/presentation/hooks/useTestAnalysts";
+import { collapseDoubledName } from "@/shared/lib/doubled-name";
 import type { Test } from "@/domain/sample/model";
 
 interface TestDrawerProps {
@@ -67,7 +68,11 @@ export function TestDrawer({ test, isOpen, onClose }: TestDrawerProps) {
             <Badge variant="outline" className="font-mono text-xs">{test.id}</Badge>
             <StatusBadge status={reviewStatus ?? "pending"} />
           </div>
-          <SheetTitle className="text-2xl">{test.name}</SheetTitle>
+          {/* The name is normalised: a few catalogue rows were seeded with
+              the name stored twice in one cell. */}
+          <SheetTitle className="text-2xl break-words">
+            {collapseDoubledName(test.name)}
+          </SheetTitle>
           <SheetDescription>
             {isRtl ? "تفاصيل الاختبار ومعلمات النتائج" : "Detailed test specifications and result parameters."}
           </SheetDescription>

@@ -41,6 +41,7 @@ import type {
   TestParameterRow,
 } from "@/infrastructure/mock/data/specifications";
 import type { TestListItem } from "@/infrastructure/api/clients/testListApi";
+import { collapseDoubledName } from "@/shared/lib/doubled-name";
 
 /**
  * A catalogue entry, normalised to the shape the lookup needs.
@@ -306,7 +307,11 @@ function parametersFor(entry: CatalogueEntry): ParameterValue[] {
   return [
     {
       id: newParamId(),
-      name: row.parameter || row.name,
+      // Normalised: a few catalogue rows were seeded with the name stored
+      // twice in one cell, and a new test row must not carry that
+      // corruption — it would be written back to the server on the next
+      // edit. See `@/shared/lib/doubled-name`.
+      name: collapseDoubledName(row.parameter || row.name),
       value: "",
       unit: "",
       min,

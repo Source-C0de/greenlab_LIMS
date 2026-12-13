@@ -23,6 +23,7 @@
 
 import type { TestMaster } from "@/infrastructure/mock/data/specifications";
 import type { TestListItem } from "@/infrastructure/api/clients/testListApi";
+import { collapseDoubledName } from "@/shared/lib/doubled-name";
 
 /** A read-only, source-agnostic view of one Test List record. */
 export interface TestPickerRow {
@@ -96,13 +97,19 @@ export function mockToPickerRow(m: TestMaster): TestPickerRow {
  * and is the closest analogue to the mock's `testParameter`, so it is mapped
  * to BOTH `name` and `parameter` and the row reads sensibly in either
  * position.
+ *
+ * The name is NORMALISED on the way in: a few catalogue rows were seeded
+ * with the name stored twice in one cell (see `@/shared/lib/doubled-name`),
+ * and a picker row that echoes that corruption would carry it into every
+ * quotation line built from it.
  */
 export function apiToPickerRow(it: TestListItem): TestPickerRow {
+  const name = collapseDoubledName(it.parameter);
   return {
     id: it.id,
     code: it.code,
-    name: it.parameter,
-    parameter: it.parameter,
+    name,
+    parameter: name,
     reference: it.reference ?? "",
     specTag: it.spec ?? "",
     limitRange: it.limit_value ?? "",

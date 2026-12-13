@@ -2,18 +2,32 @@ import * as React from "react"
 
 import { cn } from "@/shared/lib/utils"
 
-const Table = React.forwardRef<
-  HTMLTableElement,
-  React.HTMLAttributes<HTMLTableElement>
->(({ className, ...props }, ref) => (
-  <div className="relative w-full overflow-auto">
-    <table
-      ref={ref}
-      className={cn("w-full caption-bottom text-sm", className)}
-      {...props}
-    />
-  </div>
-))
+/**
+ * The scroll container the table sits in.
+ *
+ * `containerClassName` lets a caller take OVER the scrolling — a table that
+ * must live inside a taller scroll region (with its own sticky header)
+ * passes `overflow-visible` here so the primitive's own `overflow-auto`
+ * div does not become a second, competing scroller.
+ *
+ * The default is unchanged, so every existing caller is unaffected.
+ */
+interface TableProps extends React.HTMLAttributes<HTMLTableElement> {
+  /** Classes for the wrapper `<div>` around the table. */
+  containerClassName?: string
+}
+
+const Table = React.forwardRef<HTMLTableElement, TableProps>(
+  ({ className, containerClassName, ...props }, ref) => (
+    <div className={cn("relative w-full overflow-auto", containerClassName)}>
+      <table
+        ref={ref}
+        className={cn("w-full caption-bottom text-sm", className)}
+        {...props}
+      />
+    </div>
+  )
+)
 Table.displayName = "Table"
 
 const TableHeader = React.forwardRef<

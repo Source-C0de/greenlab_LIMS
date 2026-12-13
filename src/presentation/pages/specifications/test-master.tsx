@@ -38,6 +38,7 @@ import { Input } from "@/shared/ui/input";
 import { Label } from "@/shared/ui/label";
 import { toast } from "sonner";
 import { ScrollArea } from "@/shared/ui/scroll-area";
+import { collapseDoubledName } from "@/shared/lib/doubled-name";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/shared/ui/select";
 
 /** Flat, single-record form state.
@@ -406,39 +407,44 @@ export default function TestMasterPage() {
   const rows = useMemo<TestRow[]>(() => {
     if (apiMode) {
       if (!apiItems) return [];
-      return apiItems.map((it) => ({
-        id: it.code,
-        specifications: it.spec ?? "—",
-        testName: it.parameter,
-        mu: it.mu ?? "—",
-        reference: it.reference ?? "—",
-        limit: it.limit_value ?? "—",
-        // Hydrate a minimal `TestMaster` shim so the View / Edit / Delete
-        // handlers don't have to branch. The fields below aren't emitted by
-        // the backend's flat row.
-        source: {
-          id: it.id,
-          testCode: it.code,
-          testName: it.parameter,
-          testParameter: it.parameter,
-          methodType: "",
-          methodReference: it.reference ?? "",
-          sampleType: "",
-          referenceNo: "",
-          sopCode: "",
-          warehouseItems: "",
-          specificationId: it.spec ?? undefined,
-          parameterDetails: JSON.stringify([
-            {
-              name: it.parameter,
-              methodReference: it.reference ?? "",
-              limitRange: it.limit_value ?? "",
-              limitType: "Range",
-              mu: it.mu ?? "",
-            },
-          ]),
-        },
-      }));
+      return apiItems.map((it) => {
+        // Normalised: a few catalogue rows were seeded with the name stored
+        // twice in one cell.
+        const name = collapseDoubledName(it.parameter);
+        return {
+          id: it.code,
+          specifications: it.spec ?? "—",
+          testName: name,
+          mu: it.mu ?? "—",
+          reference: it.reference ?? "—",
+          limit: it.limit_value ?? "—",
+          // Hydrate a minimal `TestMaster` shim so the View / Edit / Delete
+          // handlers don't have to branch. The fields below aren't emitted by
+          // the backend's flat row.
+          source: {
+            id: it.id,
+            testCode: it.code,
+            testName: name,
+            testParameter: name,
+            methodType: "",
+            methodReference: it.reference ?? "",
+            sampleType: "",
+            referenceNo: "",
+            sopCode: "",
+            warehouseItems: "",
+            specificationId: it.spec ?? undefined,
+            parameterDetails: JSON.stringify([
+              {
+                name,
+                methodReference: it.reference ?? "",
+                limitRange: it.limit_value ?? "",
+                limitType: "Range",
+                mu: it.mu ?? "",
+              },
+            ]),
+          },
+        };
+      });
     }
 
     return tests.map((t) => {

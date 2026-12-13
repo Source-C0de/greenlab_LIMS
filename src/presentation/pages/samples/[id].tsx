@@ -12,6 +12,7 @@ import { SampleTabs } from "@/presentation/components/features/samples/SampleTab
 import { TestDrawer } from "@/presentation/components/features/tests/TestDrawer";
 import { TestReviewDrawer } from "@/presentation/components/features/approvals/TestReviewDrawer";
 import { AssignAnalystDialog } from "@/presentation/components/features/samples/AssignAnalystDialog";
+import { EditTestParameterDialog } from "@/presentation/components/features/samples/EditTestParameterDialog";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import type { Analyst } from "@/presentation/hooks/useAnalysts";
 import {
@@ -199,6 +200,18 @@ export default function SampleDetail() {
   const [selectedTestId, setSelectedTestId] = useState<string | null>(null);
   const [isAssignOpen, setIsAssignOpen] = useState(false);
 
+  /**
+   * The parameter row being edited.
+   *
+   * Both ids are needed: the test's id addresses the write (the port's
+   * `update()` takes a test id), and the parameter's id says WHICH row of
+   * that test's parameter list is being changed.
+   */
+  const [editTarget, setEditTarget] = useState<{
+    testId: string;
+    parameterId: string;
+  } | null>(null);
+
   // Review drawer state — opened from the SampleHeader "Review" button.
   // After a decision the drawer advances to the next test awaiting the
   // user's stage on this sample (same UX as the /approvals page).
@@ -222,6 +235,20 @@ export default function SampleDetail() {
 
   const selectedTest: Test | undefined = sampleTests.find(
     (t) => t.id === selectedTestId,
+  );
+
+  /**
+   * The test and parameter the editor is pointed at.
+   *
+   * They are looked up in the CURRENT test list rather than captured in
+   * state, so the editor always shows the row as it stands now — including
+   * a value another user changed while the dialog was open.
+   */
+  const editTest: Test | undefined = editTarget
+    ? sampleTests.find((t) => t.id === editTarget.testId)
+    : undefined;
+  const editParameter = editTest?.parameters.find(
+    (p) => p.id === editTarget?.parameterId,
   );
 
   // Tests on THIS sample that are awaiting the current user's stage.
@@ -395,19 +422,15 @@ export default function SampleDetail() {
     await reloadTests();
   };
 
-  const handleEditTest = (testId: string) => {
-    // For now we open the existing TestDrawer for the selected test so the
-    // editor lands in the same place the View action leads. Once the
-    // dedicated EditTestDialog is wired up this becomes a `setEditTestId`.
-    setSelectedTestId(testId);
-    toast.info(
-      isRtl ? "تحرير الاختبار" : "Edit test",
-      {
-        description: isRtl
-          ? `افتح ${testId} في المحرر`
-          : `Open ${testId} in the editor`,
-      },
-    );
+  /**
+   * Open the parameter editor for ONE row of a test's parameter list.
+   *
+   * The target is the pair (test id, parameter id) — the row the operator
+   * clicked. It used to open the read-only TestDrawer and fire an info
+   * toast, so the Edit action did nothing editable at all.
+   */
+  const handleEditTest = (testId: string, parameterId: string) => {
+    setEditTarget({ testId, parameterId });
   };
 
   /**
@@ -562,6 +585,17 @@ export default function SampleDetail() {
         onClose={() => setIsAssignOpen(false)}
         onAssign={handleAssignAnalyst}
         currentAnalyst={merged.assignedAnalyst}
+      />
+
+      {/* The parameter editor. It re-reads the list on save, so the row the
+          operator sees is the row the server holds. */}
+      <EditTestParameterDialog
+        isOpen={editTarget !== null}
+        onClose={() => setEditTarget(null)}
+        test={editTest ?? null}
+        parameter={editParameter ?? null}
+        onSaved={() => void reloadTests()}
+        isRtl={isRtl}
       />
     </div>
   );

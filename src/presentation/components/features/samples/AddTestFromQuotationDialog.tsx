@@ -49,6 +49,7 @@ import { usePermissions } from "@/presentation/hooks/usePermissions";
 import { toast } from "sonner";
 import { Search, ClipboardList, ArrowLeft, Check, AlertTriangle } from "lucide-react";
 import { cn } from "@/shared/lib/utils";
+import { collapseDoubledName } from "@/shared/lib/doubled-name";
 import {
   apiToCatalogueEntry,
   mockToCatalogueEntry,
@@ -459,7 +460,11 @@ export function AddTestFromQuotationDialog({
                       >
                         <div className="flex items-center gap-2">
                           <BeakerSmall />
-                          <span className="text-sm font-medium">{test.name}</span>
+                          {/* Normalised: a few catalogue rows were seeded with
+                              the name stored twice in one cell. */}
+                          <span className="text-sm font-medium break-words">
+                            {collapseDoubledName(test.name)}
+                          </span>
                           {unresolved && (
                             <span
                               className="ms-auto inline-flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-500"

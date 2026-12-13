@@ -27,6 +27,7 @@ import { approvalLabels } from "@/presentation/hooks/test-approvals/labels";
 import { RejectTestDialog } from "./RejectTestDialog";
 import { CheckCircle2, XCircle, History, FlaskConical, ShieldAlert } from "lucide-react";
 import { formatMachineDateTime } from "@/shared/lib/date-format";
+import { collapseDoubledName } from "@/shared/lib/doubled-name";
 
 interface TestReviewDrawerProps {
   testId: string | null;
@@ -123,7 +124,11 @@ export function TestReviewDrawer({
               <div className="grid grid-cols-2 gap-3 text-sm">
                 <div>
                   <p className="text-muted-foreground">{labels.testLabel}</p>
-                  <p className="font-medium">{test.name}</p>
+                  {/* Normalised: a few catalogue rows were seeded with the
+                      name stored twice in one cell. */}
+                  <p className="font-medium break-words">
+                    {collapseDoubledName(test.name)}
+                  </p>
                 </div>
                 <div>
                   <p className="text-muted-foreground">{labels.priorityLabel}</p>

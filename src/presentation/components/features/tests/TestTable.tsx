@@ -21,11 +21,42 @@ import { usePermissions } from "@/presentation/hooks/usePermissions";
 
 export type { TestTableTest };
 
+/**
+ * The summary row's columns, as PERCENTAGES of the table width.
+ *
+ * `table-fixed` + a `<colgroup>` is what keeps the table inside the
+ * viewport: the columns are then sized by these percentages rather than by
+ * their content, so a long test name WRAPS instead of stretching the table
+ * and forcing a horizontal scroll.
+ *
+ * The percentages must sum to 100.
+ *
+ * `MU` and `Unit` are deliberately NOT here — they are low-value at a
+ * glance and they were the two columns that pushed the table past the
+ * viewport. Both remain visible in the expanded parameter panel, where
+ * there is room for them.
+ */
+export const TEST_TABLE_COLUMNS = [
+  { key: "select", width: "4%" },
+  { key: "name", width: "32%" },
+  { key: "limit", width: "13%" },
+  { key: "result", width: "12%" },
+  { key: "reference", width: "16%" },
+  { key: "status", width: "10%" },
+  { key: "actions", width: "13%" },
+] as const;
+
 interface TestTableProps {
   tests: TestTableTest[];
   onViewTest: (id: string) => void;
   onUpdateTest?: (testId: string, patch: Partial<TestTableTest>) => void;
-  onEditTest?: (testId: string) => void;
+  /**
+   * Edit ONE PARAMETER ROW — the test's id and the parameter's id.
+   *
+   * The parameter's id travels alongside the test's because the edit
+   * targets a single row of the test's parameter list.
+   */
+  onEditTest?: (testId: string, parameterId: string) => void;
   onDeleteTest?: (testId: string) => void;
 }
 
@@ -77,21 +108,37 @@ export function TestTable({
       </div>
 
       <div className="rounded-xl border shadow-sm overflow-hidden bg-card">
-        <div className="max-h-[640px] overflow-auto">
-          <Table>
+        {/* THE SINGLE SCROLL CONTAINER.
+            The `Table` primitive wraps the table in its own `overflow-auto`
+            div; it is neutralised with `containerClassName` below so that
+            this div is the only scroller. Two scrollers meant the sticky
+            header stuck to the inner div — which never scrolls — so it never
+            actually stayed pinned.
+
+            `overflow-x-hidden` is what guarantees the "no horizontal scroll"
+            rule: the columns are percentage-sized, so they fit by
+            construction. */}
+        <div className="max-h-[640px] overflow-y-auto overflow-x-hidden">
+          <Table className="table-fixed" containerClassName="overflow-visible">
+            <colgroup>
+              {TEST_TABLE_COLUMNS.map((col) => (
+                <col key={col.key} style={{ width: col.width }} />
+              ))}
+            </colgroup>
             <TableHeader className="sticky top-0 z-10 bg-muted/50">
               <TableRow className="bg-muted/50 hover:bg-muted/50">
-                <TableHead className="w-10">
+                <TableHead>
                   <Checkbox />
                 </TableHead>
-                <TableHead className="w-[260px]">{isRtl ? "الاختبار / المعامل" : "Test / Parameter"}</TableHead>
-                <TableHead className="w-[140px]">{isRtl ? "الحد" : "Limit"}</TableHead>
-                <TableHead className="w-[120px]">{isRtl ? "النتيجة" : "Result"}</TableHead>
-                <TableHead className="w-[90px]">{isRtl ? "الوحدة" : "Unit"}</TableHead>
-                <TableHead className="w-[90px]">{isRtl ? "MU" : "MU"}</TableHead>
-                <TableHead className="w-[140px]">{isRtl ? "المرجع" : "Reference"}</TableHead>
-                <TableHead className="w-[120px]">{isRtl ? "الحالة" : "Status"}</TableHead>
-                <TableHead className="text-right w-16"></TableHead>
+                {/* `text-start` overrides the primitive's physical
+                    `text-left`, so the header follows the reading
+                    direction. */}
+                <TableHead className="text-start">{isRtl ? "الاختبار / المعامل" : "Test / Parameter"}</TableHead>
+                <TableHead className="text-end">{isRtl ? "الحد" : "Limit"}</TableHead>
+                <TableHead className="text-end">{isRtl ? "النتيجة" : "Result"}</TableHead>
+                <TableHead className="text-start">{isRtl ? "المرجع" : "Reference"}</TableHead>
+                <TableHead className="text-start">{isRtl ? "الحالة" : "Status"}</TableHead>
+                <TableHead className="text-end"></TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -116,7 +163,11 @@ export function TestTable({
                       test={test}
                       parameter={placeholder as any}
                       onView={onViewTest}
-                      onEdit={canModifyTest ? onEditTest : undefined}
+                      // The placeholder is NOT a real parameter — it is the
+                      // "this test has no parameters yet" row. Editing it
+                      // would open a dialog for a parameter that does not
+                      // exist, so no Edit action is offered on it.
+                      onEdit={undefined}
                       onDelete={canModifyTest ? onDeleteTest : undefined}
                       canModifyTest={canModifyTest}
                     />,

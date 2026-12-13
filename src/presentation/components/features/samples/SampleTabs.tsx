@@ -40,7 +40,8 @@ interface SampleTabsProps {
     sourceQuotationNumber?: string,
   ) => void | Promise<void>;
   onUpdateTest: (testId: string, patch: Partial<TestTableTest>) => void;
-  onEditTest?: (testId: string) => void;
+  /** Edit ONE PARAMETER ROW — the test's id and the parameter's id. */
+  onEditTest?: (testId: string, parameterId: string) => void;
   onDeleteTest?: (testId: string) => void;
 }
 
