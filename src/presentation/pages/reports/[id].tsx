@@ -6,6 +6,7 @@ import { Button } from "@/shared/ui/button";
 import { QrCode } from "@/presentation/components/shared/QrCode";
 import { Printer, Download, CheckCircle2, Loader2 } from "lucide-react";
 import { APP_VERSION, DOC_CODE_NO, DOC_LAST_MODIFIED } from "@/shared/lib/app-meta";
+import { PrintMasthead } from "@/presentation/components/features/shared/PrintMasthead";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/shared/ui/table";
 import { toast } from "sonner";
 import { buildAndDownloadPdf, type PdfSection } from "@/shared/lib/pdf-report";
@@ -55,23 +56,16 @@ export default function ReportDetail() {
   // block (contact person, phone, email, address).
   const client = clients.find(c => c.nameEn === report.clientName);
 
-  // Controlled radio state for "Status of Report". Default is derived from the
-  // source report's status: Final → "New Report", Draft → "Re-issued Report".
-  type ReportStatusOption = "New Report" | "Re-issued Report" | "Supplement Report";
-  const [reportStatus, setReportStatus] = useState<ReportStatusOption>(() =>
-    report.status === "Draft" ? "Re-issued Report" : "New Report"
-  );
+  // The report's status, as it prints on the sheet. A `Final` report is a
+  // first issue; a `Draft` is a re-issue.
+  const reportStatus =
+    report.status === "Draft" ? "Re-issued Report" : "New Report";
 
   // Build the GL/AR/D/YYYY/NNNN report number from the source id and issue date.
   // For mock reports whose id is already RPT-YYYY-NNN we re-format to the new
   // template. If issueDate is missing we fall back to today's date.
   const issueDate = report.issueDate || new Date().toISOString().slice(0, 10);
   const formattedReportNo = `GL/AR/D/${issueDate.slice(0, 4)}/${report.id.replace(/[^0-9]/g, "").slice(-4).padStart(4, "0")}`;
-
-  // QR target — same origin so a LAN device on the same Wi-Fi as the dev server
-  // can scan and view the report. Falls back to localhost if window isn't
-  // available (e.g. during SSR, though this app is CSR-only).
-  const qrUrl = `${typeof window !== "undefined" ? window.location.origin : ""}/reports/${report.id}`;
 
   const handleDownloadPDF = async () => {
     setIsDownloading(true);
@@ -142,69 +136,27 @@ export default function ReportDetail() {
       <div className="bg-white">
         {/* Page 1 — Header + Report Info + Customer + Sample Details */}
         <div ref={pageOneRef} style={{ backgroundColor: "#ffffff", color: "#000000" }} className="p-8 sm:p-12 mb-6 print:mb-0 print-break-after-page">
-          {/* Header */}
-            <div className="grid grid-cols-3 items-center gap-6 border-b-2 border-gray-300 pb-4 mb-8">
-              <div className="text-sm leading-snug text-gray-800">
-                <p>Version No: <span className="font-bold">{APP_VERSION}</span></p>
-                <p>Code No: <span className="font-bold">{DOC_CODE_NO}</span></p>
-                <p>Last Modified: <span className="font-bold">{DOC_LAST_MODIFIED}</span></p>
-              </div>
-              <div className="text-center">
-                <h3 className="text-2xl font-bold text-blue-700 tracking-tight">Analysis Report</h3>
-              </div>
-              <div className="flex justify-end">
-                <img
-                  src="/images/greenlab_logo_original.png"
-                  alt="Green Lab"
-                  crossOrigin="anonymous"
-                  className="h-20 w-auto shrink-0 object-contain"
-                />
-              </div>
-            </div>
+          {/* Header — the shared lab masthead: the business-card lockup
+              (logo left, company text right) above the document-control
+              strip, whose six fields read as one continuous run.
 
-            {/* Report Information */}
-            <div className="flex items-start justify-between gap-6 mb-6">
-              <div className="text-sm leading-relaxed">
-                <p className="mb-1">
-                  <span className="font-bold">Report No</span>
-                  <span className="mx-2">:</span>
-                  <span className="font-mono">{formattedReportNo}</span>
-                </p>
-                <p className="mb-1">
-                  <span className="font-bold">Issue Date</span>
-                  <span className="mx-2">:</span>
-                  <span>{issueDate}</span>
-                </p>
-              </div>
-              <div className="flex items-center justify-center gap-8 grow">
-                <div>
-                  <p className="font-bold text-sm mb-1">Status of Report:</p>
-                  <div className="flex gap-6">
-                    {(["New Report", "Re-issued Report", "Supplement Report"] as const).map(
-                      (option) => (
-                        <label
-                          key={option}
-                          className="inline-flex items-center gap-2 cursor-pointer text-sm"
-                        >
-                          <input
-                            type="radio"
-                            name="report-status"
-                            value={option}
-                            checked={reportStatus === option}
-                            onChange={() => setReportStatus(option)}
-                            className="h-3.5 w-3.5 accent-blue-700"
-                          />
-                          <span>{option}</span>
-                        </label>
-                      ),
-                    )}
-                  </div>
-                </div>
-                <div className="flex flex-col items-center gap-1 shrink-0">
-                  <QrCode value={qrUrl} size={110} level="H" />
-                  <p className="text-[10px] text-gray-500">Scan to verify</p>
-                </div>
-              </div>
+              It is the SAME component the quotation uses, so the two
+              printed lab documents cannot drift apart. */}
+            <PrintMasthead
+              version={APP_VERSION}
+              codeNo={DOC_CODE_NO}
+              lastModified={DOC_LAST_MODIFIED}
+              referenceLabel="Report No"
+              reference={formattedReportNo}
+              issueDate={issueDate}
+              status={reportStatus}
+            />
+
+            {/* The document's own title, under the masthead. */}
+            <div className="mb-8 mt-6 text-center">
+              <h3 className="text-2xl font-bold text-blue-700 tracking-tight">
+                Analysis Report
+              </h3>
             </div>
 
           <div className="space-y-3 mb-6">
