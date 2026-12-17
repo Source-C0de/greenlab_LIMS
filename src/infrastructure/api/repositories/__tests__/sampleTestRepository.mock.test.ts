@@ -114,4 +114,24 @@ describe("the mock SampleTestRepository", () => {
     if (result.ok) return;
     expect(result.error.code).toBe("not_found");
   });
+
+  it("removes a test from the store", async () => {
+    await mockSampleTestRepository.create(KNOWN.id, aTest(KNOWN.id, "T-REMOVE-1"));
+    const before = findSample(KNOWN.id)!.tests.length;
+
+    const result = await mockSampleTestRepository.remove("T-REMOVE-1");
+
+    expect(result.ok).toBe(true);
+    expect(findSample(KNOWN.id)!.tests.length).toBe(before - 1);
+    expect(
+      findSample(KNOWN.id)!.tests.some((t) => t.id === "T-REMOVE-1"),
+    ).toBe(false);
+  });
+
+  it("reports removing an unknown test as NOT FOUND", async () => {
+    const result = await mockSampleTestRepository.remove("T-NOPE");
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe("not_found");
+  });
 });

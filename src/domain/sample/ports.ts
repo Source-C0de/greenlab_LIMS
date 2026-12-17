@@ -128,6 +128,13 @@ export interface SampleTestRepository {
   /** Patch a test's content (result value, method, parameters…). */
   update(testId: string, patch: Partial<Test>): Promise<Result<Test>>;
   /**
+   * Delete ONE test and its attachments.
+   *
+   * The unit is the TEST, not one parameter row — the table renders a row
+   * per parameter, but deleting removes the whole test.
+   */
+  remove(testId: string): Promise<Result<void>>;
+  /**
    * Patch ONE row of a test's parameter list.
    *
    * Why this exists alongside `update(testId, { parameters })`: that one

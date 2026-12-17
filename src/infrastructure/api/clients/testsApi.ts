@@ -175,6 +175,14 @@ export function updateSampleTest(
   });
 }
 
+/** DELETE /tests/{id} — delete one test and its attachments. */
+export function deleteSampleTest(testId: string): Promise<{ message: string }> {
+  return fetchEnvelope<{ message: string }>(
+    `/tests/${encodeURIComponent(testId)}`,
+    { method: "DELETE" },
+  );
+}
+
 /**
  * PATCH /tests/{id}/parameters/{parameter_id} — patch ONE parameter row.
  *

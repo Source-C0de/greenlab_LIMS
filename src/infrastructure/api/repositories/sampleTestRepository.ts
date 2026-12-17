@@ -40,6 +40,7 @@ import type { Result } from "@/domain/shared/result";
 
 import {
   createSampleTest,
+  deleteSampleTest,
   listSampleTests,
   patchTestParameter,
   updateSampleTest,
@@ -244,6 +245,15 @@ export const httpSampleTestRepository: SampleTestRepository = {
       return Err(toRepositoryError(err));
     }
   },
+
+  async remove(testId: string): Promise<Result<void>> {
+    try {
+      await deleteSampleTest(testId);
+      return Ok(undefined);
+    } catch (err) {
+      return Err(toRepositoryError(err));
+    }
+  },
 };
 
 // ---------------------------------------------------------------------------
@@ -325,5 +335,16 @@ export const mockSampleTestRepository: SampleTestRepository = {
     );
     notifyStoreChanged();
     return Ok(updated);
+  },
+
+  async remove(testId: string): Promise<Result<void>> {
+    const found = findTestById(testId);
+    if (!found) {
+      return Err(notFound(`Test ${testId} not found`));
+    }
+    const { sample } = found;
+    sample.tests = sample.tests.filter((t) => t.id !== testId);
+    notifyStoreChanged();
+    return Ok(undefined);
   },
 };

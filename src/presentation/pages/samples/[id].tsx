@@ -434,35 +434,19 @@ export default function SampleDetail() {
   };
 
   /**
-   * Delete a test.
+   * Delete a test through the TEST-LIST port.
    *
-   * The backend has NO delete route for the test list, so a delete can only
-   * be honoured by the mock store. The page says so plainly rather than
-   * pretending the row is gone.
+   * The toast follows the write: success only after the server confirms, and
+   * the list is re-read from the port so the row cannot reappear on reload.
    */
-  const handleDeleteTest = (testId: string) => {
-    if (!sample) {
-      toast.error(
-        isRtl
-          ? "لا يمكن حذف الاختبار من هذه العينة"
-          : "This test cannot be deleted from this sample",
-      );
+  const handleDeleteTest = async (testId: string) => {
+    const result = await container.sampleTests.remove(testId);
+    if (!result.ok) {
+      reportWriteFailure();
       return;
     }
-    const before = sample.tests.length;
-    const remaining = sample.tests.filter((t) => t.id !== testId);
-    if (remaining.length === before) return;
-    void container.samples
-      .update(id ?? "", { tests: remaining })
-      .then((result) => {
-        if (!result.ok) {
-          reportWriteFailure();
-          return;
-        }
-        toast.success(isRtl ? "تم حذف الاختبار" : "Test deleted", {
-          description: testId,
-        });
-      });
+    await reloadTests();
+    toast.success(isRtl ? "تم حذف الاختبار" : "Test deleted");
   };
 
   if (settled && !merged) {

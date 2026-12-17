@@ -258,4 +258,29 @@ describe("the HTTP SampleTestRepository", () => {
     if (result.ok) return;
     expect(result.error.code).toBe("forbidden");
   });
+
+  it("deletes a test at DELETE /tests/{id}", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse(envelope({ message: "Test deleted" })),
+    );
+
+    const result = await repo.remove(WIRE.id);
+
+    expect(result.ok).toBe(true);
+    const { url, init } = lastCall();
+    expect(url).toContain(`/tests/${WIRE.id}`);
+    expect(init.method).toBe("DELETE");
+  });
+
+  it("maps a delete 404 to NOT FOUND", async () => {
+    vi.mocked(fetch).mockResolvedValue(
+      jsonResponse({ error: { message: "Test not found" } }, 404),
+    );
+
+    const result = await repo.remove(WIRE.id);
+
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.error.code).toBe("not_found");
+  });
 });

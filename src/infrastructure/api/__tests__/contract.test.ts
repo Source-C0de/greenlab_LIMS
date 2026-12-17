@@ -67,7 +67,7 @@ import {
   updateSample,
   listSampleTypes,
 } from "@/infrastructure/api/clients/samplesApi";
-import { patchTestParameter } from "@/infrastructure/api/clients/testsApi";
+import { patchTestParameter, deleteSampleTest } from "@/infrastructure/api/clients/testsApi";
 
 /**
  * Contract test — asserts that **every endpoint path the frontend calls
@@ -267,6 +267,7 @@ const SAMPLE_ROUTES = [
  */
 const TEST_RESULT_ROUTES = [
   "PATCH /api/v1/tests/{test_id}/parameters/{parameter_id}",
+  "DELETE /api/v1/tests/{test_id}",
 ] as const;
 
 /**
@@ -1119,5 +1120,11 @@ describe("the sample-tests client targets real backend routes", () => {
       patchTestParameter("T-1", "P/1", { unit: "mg/kg" }),
     );
     expect(url).toBe("/api/v1/tests/T-1/parameters/P%2F1");
+  });
+
+  it("deleteSampleTest hits DELETE /api/v1/tests/{id}", async () => {
+    const url = await requestedUrl(() => deleteSampleTest("T-1"));
+    expect(url).toBe("/api/v1/tests/T-1");
+    expect(BACKEND_ROUTES).toContain("DELETE /api/v1/tests/{test_id}");
   });
 });
