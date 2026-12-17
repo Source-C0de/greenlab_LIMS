@@ -1,11 +1,16 @@
 // =========================================================================
 // TestRowExpandable — single parameter row inside the sample test table.
-// The parent TestTable now flattens every test's parameters into one row
-// each, so this component renders the analytical columns
-// (Test/Parameter / Limit / Result / Unit / MU / Reference) plus Status and
-// a View action. Expanding the row reveals the parameter detail and recent
-// review decision history. Read-only — approval / rejection actions live in
-// the single TestReviewDrawer opened from the sample header's "Review" button.
+// The parent TestTable flattens every test's parameters into one row each,
+// so this component renders the summary columns (Test/Parameter / Status)
+// plus the View / Edit / Delete actions.
+//
+// STATUS IS THE ONLY VALUE ON TOP. Expanding the row reveals the five
+// analytical values — Limit, Result, Unit, MU, Reference — and the recent
+// review decision history. Nothing is printed in both places: the earlier
+// layout showed every parameter twice, once per row and once per panel.
+//
+// Read-only — approval / rejection actions live in the single
+// TestReviewDrawer opened from the sample header's "Review" button.
 // =========================================================================
 
 import { useState } from "react";
@@ -220,27 +225,11 @@ export function TestRowExpandable({
             </div>
           </div>
         </TableCell>
-        {/* The limit WRAPS rather than carrying `whitespace-nowrap`: a
-            fixed-layout cell can never be wider than its column's share, so
-            a nowrap value that is too long spills into the neighbouring
-            column instead of wrapping. */}
-        <TableCell className="text-xs font-mono break-words text-end">
-          {formatLimit(parameter)}
-        </TableCell>
-        <TableCell
-          className={cn(
-            "text-sm font-mono break-words text-end",
-            parameter.status === "fail" && "text-red-600",
-          )}
-        >
-          {formatResult(parameter)}
-        </TableCell>
-        <TableCell
-          className="text-xs font-mono text-muted-foreground break-words text-start"
-          title={parameter.reference}
-        >
-          {parameter.reference || "—"}
-        </TableCell>
+        {/* STATUS IS THE ONLY ANALYTICAL VALUE IN THE SUMMARY ROW.
+            Limit, Result, Unit, MU and Reference all live in the expanded
+            panel below — showing them here too printed every parameter
+            twice. The verdict stays on top because it is what the eye
+            scans the list for. */}
         <TableCell>
           <StatusBadge status={parameter.status} />
         </TableCell>
@@ -303,13 +292,20 @@ export function TestRowExpandable({
       {/* Expanded panel */}
       {expanded && (
         <TableRow className="bg-muted/10 hover:bg-muted/10">
-          <TableCell colSpan={7} className="p-0">
+          {/* The panel spans every column of the summary row above it —
+              four of them: select / name / status / actions. */}
+          <TableCell colSpan={4} className="p-0">
             <div className="px-6 py-4 space-y-4">
               {/* Parameter detail */}
               <div>
                 <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">
                   {rowLabels.parameter ?? rowLabels.test} — {labels.parametersTitle}
                 </h4>
+                {/* ALL FIVE ANALYTICAL VALUES LIVE HERE, and nowhere else.
+                    The summary row above carries only the Status badge, so
+                    this table is the single place a parameter's limit,
+                    result, unit, MU and reference are shown. Status is
+                    deliberately absent — it is already on top. */}
                 <div className="rounded-md border overflow-hidden bg-background">
                   <table className="w-full text-sm">
                     <thead className="bg-muted/30">
@@ -319,9 +315,6 @@ export function TestRowExpandable({
                         <th className="px-3 py-2 text-start font-medium">Unit</th>
                         <th className="px-3 py-2 text-start font-medium">MU</th>
                         <th className="px-3 py-2 text-start font-medium">Reference</th>
-                        <th className="px-3 py-2 text-start font-medium">
-                          {labels.statusLabel}
-                        </th>
                       </tr>
                     </thead>
                     <tbody>
@@ -329,7 +322,15 @@ export function TestRowExpandable({
                         <td className="px-3 py-2 font-mono text-xs">
                           {formatLimit(parameter)}
                         </td>
-                        <td className="px-3 py-2 font-mono">
+                        {/* The fail tint TRAVELS with the result: a failing
+                            reading must still read as failing once it has
+                            moved down here. */}
+                        <td
+                          className={cn(
+                            "px-3 py-2 font-mono",
+                            parameter.status === "fail" && "text-red-600",
+                          )}
+                        >
                           {formatResult(parameter)}
                         </td>
                         <td className="px-3 py-2 text-xs text-muted-foreground">
@@ -340,9 +341,6 @@ export function TestRowExpandable({
                         </td>
                         <td className="px-3 py-2 text-xs font-mono text-muted-foreground">
                           {parameter.reference || "—"}
-                        </td>
-                        <td className="px-3 py-2">
-                          <StatusBadge status={parameter.status} />
                         </td>
                       </tr>
                     </tbody>

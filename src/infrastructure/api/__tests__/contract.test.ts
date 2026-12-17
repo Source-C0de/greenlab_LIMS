@@ -67,6 +67,7 @@ import {
   updateSample,
   listSampleTypes,
 } from "@/infrastructure/api/clients/samplesApi";
+import { patchTestParameter } from "@/infrastructure/api/clients/testsApi";
 
 /**
  * Contract test — asserts that **every endpoint path the frontend calls
@@ -254,6 +255,21 @@ const SAMPLE_ROUTES = [
 ] as const;
 
 /**
+ * `app/domains/tests/router.py` — a sample's TEST LIST.
+ *
+ * `parameter_id` is a plain string, NOT a uuid: the stored parameter rows
+ * carry the TEST LIST catalogue's own ids (`"P-1"`).
+ *
+ * Only the per-row route is listed. The list / create / whole-test patch
+ * routes predate this table and are deliberately NOT back-filled — adding
+ * them here would change what the bidirectional check covers, which is a
+ * separate decision from adding the route the SPA now calls.
+ */
+const TEST_RESULT_ROUTES = [
+  "PATCH /api/v1/tests/{test_id}/parameters/{parameter_id}",
+] as const;
+
+/**
  * Every route the backend actually exposes.
  *
  * The two API surfaces are **siblings**: the tenant API is mounted at
@@ -271,6 +287,7 @@ const BACKEND_ROUTES: readonly string[] = [
   ...CLIENT_ROUTES,
   ...QUOTATION_ROUTES,
   ...SAMPLE_ROUTES,
+  ...TEST_RESULT_ROUTES,
 ];
 
 /**
@@ -1049,5 +1066,58 @@ describe("the samples client targets real backend routes", () => {
     // tenant-scoped resource.
     const url = await requestedUrl(() => listSamples());
     expect(url).not.toContain("/api/superadmin");
+  });
+});
+
+describe("the sample-tests client targets real backend routes", () => {
+  /**
+   * The per-PARAMETER patch — the route that lets the laboratory hierarchy
+   * correct a parameter's limit, unit, MU, reference and result on a test
+   * the sample already carries.
+   *
+   * `parameterId` is the stored row's own id (`"P-1"`), not a uuid, so the
+   * assertion pins the SHAPE of the path rather than a concrete id.
+   */
+  async function requestedUrl(fn: () => Promise<unknown>): Promise<string> {
+    const calls: string[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => {
+        calls.push(String(url));
+        return {
+          ok: true,
+          status: 200,
+          headers: { get: () => "application/json" },
+          json: async () => ({ data: {}, meta: {} }),
+          text: async () => "",
+        } as unknown as Response;
+      }),
+    );
+    try {
+      await fn().catch(() => undefined);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+    expect(calls.length).toBeGreaterThan(0);
+    return calls[0].split("?")[0];
+  }
+
+  it("patchTestParameter hits PATCH /api/v1/tests/{id}/parameters/{parameter_id}", async () => {
+    const url = await requestedUrl(() =>
+      patchTestParameter("T-1", "P-1", { unit: "mg/kg" }),
+    );
+    expect(url).toBe("/api/v1/tests/T-1/parameters/P-1");
+    expect(BACKEND_ROUTES).toContain(
+      "PATCH /api/v1/tests/{test_id}/parameters/{parameter_id}",
+    );
+  });
+
+  it("URL-encodes a parameter id that is not path-safe", async () => {
+    // The stored ids come from the catalogue and are free-form strings, so
+    // one containing a `/` must not split the path into a different route.
+    const url = await requestedUrl(() =>
+      patchTestParameter("T-1", "P/1", { unit: "mg/kg" }),
+    );
+    expect(url).toBe("/api/v1/tests/T-1/parameters/P%2F1");
   });
 });

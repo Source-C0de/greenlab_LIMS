@@ -31,19 +31,19 @@ export type { TestTableTest };
  *
  * The percentages must sum to 100.
  *
- * `MU` and `Unit` are deliberately NOT here — they are low-value at a
- * glance and they were the two columns that pushed the table past the
- * viewport. Both remain visible in the expanded parameter panel, where
- * there is room for them.
+ * `Limit`, `Result`, `Unit`, `MU` and `Reference` are deliberately NOT here.
+ * All five live in the row's expanded panel, which is the single place a
+ * parameter's analytical values are shown. `Status` is the one value that
+ * stays on top — it is the verdict the eye scans the list for, and the
+ * panel does not repeat it.
+ *
+ * `name` is wide because it now carries the whole row's text.
  */
 export const TEST_TABLE_COLUMNS = [
   { key: "select", width: "4%" },
-  { key: "name", width: "32%" },
-  { key: "limit", width: "13%" },
-  { key: "result", width: "12%" },
-  { key: "reference", width: "16%" },
-  { key: "status", width: "10%" },
-  { key: "actions", width: "13%" },
+  { key: "name", width: "62%" },
+  { key: "status", width: "16%" },
+  { key: "actions", width: "18%" },
 ] as const;
 
 interface TestTableProps {
@@ -73,8 +73,18 @@ export function TestTable({
   // The server-resolved permission set (ADR 0011). Writing test results is
   // `tests.write` — a capability, not a role. Gating on the permission means
   // a custom tenant role granted `tests.write` gets Edit / Delete too.
+  //
+  // `tests.specification.write` is the laboratory HIERARCHY's capability —
+  // it lets the holder correct a parameter's limit, unit, MU and reference
+  // as well as its result. A holder of it must be offered the Edit action
+  // at all, or the permission would grant a dialog they can never open.
   const permissions = usePermissions();
-  const canModifyTest = permissions.has("tests.write");
+  const canModifyTest =
+    permissions.has("tests.write") ||
+    permissions.has("tests.specification.write");
+  // DELETING a test is NOT part of the specification capability — it removes
+  // the row rather than correcting it — so it stays on `tests.write` alone.
+  const canDeleteTest = permissions.has("tests.write");
 
   return (
     <div className="space-y-4">
@@ -134,9 +144,9 @@ export function TestTable({
                     `text-left`, so the header follows the reading
                     direction. */}
                 <TableHead className="text-start">{isRtl ? "الاختبار / المعامل" : "Test / Parameter"}</TableHead>
-                <TableHead className="text-end">{isRtl ? "الحد" : "Limit"}</TableHead>
-                <TableHead className="text-end">{isRtl ? "النتيجة" : "Result"}</TableHead>
-                <TableHead className="text-start">{isRtl ? "المرجع" : "Reference"}</TableHead>
+                {/* Status is the ONLY analytical column here. Limit,
+                    Result, Unit, MU and Reference are in the row's
+                    expanded panel. */}
                 <TableHead className="text-start">{isRtl ? "الحالة" : "Status"}</TableHead>
                 <TableHead className="text-end"></TableHead>
               </TableRow>
@@ -168,7 +178,7 @@ export function TestTable({
                       // would open a dialog for a parameter that does not
                       // exist, so no Edit action is offered on it.
                       onEdit={undefined}
-                      onDelete={canModifyTest ? onDeleteTest : undefined}
+                      onDelete={canDeleteTest ? onDeleteTest : undefined}
                       canModifyTest={canModifyTest}
                     />,
                   ];
@@ -180,7 +190,7 @@ export function TestTable({
                     parameter={param}
                     onView={onViewTest}
                     onEdit={canModifyTest ? onEditTest : undefined}
-                    onDelete={canModifyTest ? onDeleteTest : undefined}
+                    onDelete={canDeleteTest ? onDeleteTest : undefined}
                     canModifyTest={canModifyTest}
                   />
                 ));

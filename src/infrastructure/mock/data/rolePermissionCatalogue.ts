@@ -7,7 +7,7 @@
  * signed-in user in that mode, and the server's answer is not available.
  *
  * So this is the mock mirror of the backend's
- * `app/domains/roles/permissions_catalogue.py` — the same 28 permission
+ * `app/domains/roles/permissions_catalogue.py` — the same 29 permission
  * keys and the same per-role default sets.
  *
  * ── The contract between the two ───────────────────────────────────────────
@@ -44,6 +44,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, readonly string[]> = {
     "tests.write",
     "test_list.manage",
     "test_parameter.manage",
+    "tests.specification.write",
     "quotations.write",
     "client_requests.write",
     "client_requests.te_decide",
@@ -87,6 +88,12 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<string, readonly string[]> = {
     // backend's refusal is surfaced honestly rather than hidden.
     "tests.write",
     "test_parameter.manage",
+    // The lab manager may also correct a parameter's SPECIFICATION — its
+    // limit, unit, MU and reference — through the per-row
+    // `PATCH /tests/{id}/parameters/{parameter_id}`. That endpoint is
+    // guarded by THIS key alone, so the grant is what actually lets the
+    // role through.
+    "tests.specification.write",
     "quotations.write",
     "client_requests.write",
     "client_requests.te_decide",
@@ -250,6 +257,7 @@ export const MOCK_PERMISSION_CATALOGUE: readonly MockPermissionCatalogueEntry[] 
     { key: "tests.write", labelEn: "Manage test results", labelAr: "إدارة نتائج الاختبار", descriptionEn: "Create tests, record results, and submit them for review.", descriptionAr: "إنشاء الاختبارات وتسجيل النتائج وتقديمها للمراجعة.", group: "tests", isActive: true },
     { key: "test_list.manage", labelEn: "Manage the test list", labelAr: "إدارة سجل الاختبارات", descriptionEn: "Create and update the test catalogue.", descriptionAr: "إنشاء وتحديث كتالوج الاختبارات.", group: "tests", isActive: true },
     { key: "test_parameter.manage", labelEn: "Manage test parameters", labelAr: "إدارة معاملات الاختبار", descriptionEn: "Create and update the test-parameter catalogue.", descriptionAr: "إنشاء وتحديث كتالوج معاملات الاختبار.", group: "tests", isActive: true },
+    { key: "tests.specification.write", labelEn: "Edit test parameter fields", labelAr: "تعديل حقول معامل الاختبار", descriptionEn: "Modify a test parameter's limit, unit, MU, reference and result on an existing test.", descriptionAr: "تعديل الحد والوحدة وعدم اليقين والمرجع والنتيجة لمعامل اختبار قائم.", group: "tests", isActive: true },
     // --- commercial ---
     { key: "quotations.write", labelEn: "Manage quotations", labelAr: "إدارة عروض الأسعار", descriptionEn: "Create, issue, approve and sign off quotations.", descriptionAr: "إنشاء عروض الأسعار وإصدارها واعتمادها.", group: "quotations", isActive: true },
     { key: "client_requests.write", labelEn: "Manage client requests", labelAr: "إدارة طلبات العملاء", descriptionEn: "Create client requests and update their technical evaluation.", descriptionAr: "إنشاء طلبات العملاء وتحديث تقييمها الفني.", group: "client_requests", isActive: true },

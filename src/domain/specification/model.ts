@@ -47,8 +47,13 @@ export type SpecificationStatus = (typeof SPECIFICATION_STATUSES)[number];
  *
  * The BACKEND's wire values are snake_case (`"max_only"`); these are the
  * title-cased literals the SPA renders. The HTTP adapter maps between them.
+ *
+ * Exported as a VALUE (not just a type) because a test's stored parameter
+ * rows carry the same title-cased vocabulary, and the parameter editor's
+ * limit-type select must offer exactly these — transcribed rather than
+ * re-typed, so the two cannot drift.
  */
-const SPEC_PARAMETER_LIMIT_TYPES = [
+export const SPEC_PARAMETER_LIMIT_TYPES = [
   "Range",
   "Max Only",
   "Min Only",

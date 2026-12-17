@@ -1,10 +1,11 @@
 // =========================================================================
-// EditTestParameterDialog — record a PARAMETER's result on a sample's test.
+// EditTestParameterDialog — edit ONE row of a test's parameter list.
 //
 // WHAT THIS EDITS
 // ---------------
-// ONE row of a test's parameter list: the measured VALUE and the pass/fail
-// STATUS of that one parameter. It is not the whole test.
+// ONE parameter row: its measured VALUE and pass/fail STATUS, and — for a
+// holder of `tests.specification.write` — its SPECIFICATION too: the limit
+// (min / max / target / limit type), the unit, the MU and the reference.
 //
 // WHY ONE ROW AND NOT THE WHOLE TEST
 // -----------------------------------
@@ -13,41 +14,44 @@
 // that row. Editing the whole test would mean editing a value that is not
 // on screen — the operator would have to hunt for it in a different form.
 //
-// ── WHAT THE BACKEND CAN AND CANNOT STORE ─────────────────────────────────
-// The backend's `tests` table has NO parameters column
-// (`app/domains/tests/models.py:11-44`) and its `TestUpdate` schema accepts
-// only the six scalar fields (name, method, result_value, result_unit,
-// specification, passed) — `app/domains/tests/schemas.py:17-23`. So in API
-// mode the value is ACCEPTED by the request and DROPPED by the server.
+// ── WHO MAY SAVE WHAT ─────────────────────────────────────────────────────
+// Two permissions, two capabilities (ADR 0011 — capabilities, not roles):
 //
-// That is why the success message differs by mode. A plain "Saved" toast on
-// a write the server discarded is exactly the kind of lie this repo's
-// comments keep warning about, so in API mode the message says plainly that
-// the server does not yet store per-parameter results. In mock mode the
-// mock store holds the full domain `Test` including its `parameters[]`, so
-// the value genuinely persists — and the message says "Saved".
+//   `tests.specification.write` — the laboratory HIERARCHY (admin, lab
+//       manager, and any custom role an admin grants it to). May change the
+//       limit, the unit, the MU, the reference AND the result.
+//   `tests.write` — the ANALYST. May change the result and its pass/fail
+//       status, and nothing else.
 //
-// The EDITABLE CONTEXT (limit, unit, MU, reference) is shown READ-ONLY: it
-// is the test's SPECIFICATION, not the analyst's result, and the backend
-// has no column for it either.
+// A holder of the first implicitly gets the second: the hierarchy corrects
+// a wrong reading too, and making them hold two keys to fix one value would
+// be a trap.
 //
-// ── WHO MAY SAVE ─────────────────────────────────────────────────────────
-// The button is gated on `tests.write` (a capability, not a role — ADR
-// 0011), and the handler re-checks it before the write: defence in depth,
-// matching `AddTestFromQuotationDialog`.
+// The SERVER enforces the same split: `PATCH /tests/{id}/parameters/{id}`
+// is guarded by `tests.specification.write` ALONE — deliberately not
+// ANY-of with `tests.write`, which would let an analyst through to change
+// the limit. The analyst path stays on `PATCH /tests/{id}`.
 //
-// NOTE: the backend enforces test writes by ROLE, not by this permission —
-// `PATCH /tests/{id}` requires `admin` or `analyst`
-// (`app/domains/tests/service_result.py:46`). A `lab_manager` therefore
-// sees the Edit button and the save comes back 403. The refusal is surfaced
-// with the backend's own message rather than hidden.
+// ── WHY THE HIERARCHY PATH WRITES PER-ROW ─────────────────────────────────
+// The analyst path ships the WHOLE parameter array (`update()`), so two
+// operators editing different rows of the same test can overwrite each
+// other. The per-row endpoint sends ONLY the fields the operator changed,
+// so an untouched field is absent and stays untouched. The hierarchy path
+// uses it for exactly that reason; the analyst path is left as it was
+// because narrowing it would need analysts to hold the new key, which would
+// dissolve the boundary this permission exists to draw.
+//
+// ── ABSENT ≠ NULL ─────────────────────────────────────────────────────────
+// The per-row patch distinguishes a field that was NOT SENT (left alone)
+// from one sent as null (cleared). The dialog therefore builds the patch by
+// COMPARING against the row it opened with, never by dumping the whole form:
+// dumping it would clear every field the operator did not touch.
 // =========================================================================
 
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Pencil } from "lucide-react";
 import { container } from "@/infrastructure/di/container";
-import { isApiEnabled } from "@/infrastructure/api/api";
 import { describeRepositoryError } from "@/infrastructure/api/errors";
 import { collapseDoubledName } from "@/shared/lib/doubled-name";
 import { usePermissions } from "@/presentation/hooks/usePermissions";
@@ -69,7 +73,12 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/shared/ui/dialog";
-import type { ParameterStatus, ParameterValue, Test } from "@/domain/sample/model";
+import { SPEC_PARAMETER_LIMIT_TYPES } from "@/domain/specification/model";
+import type {
+  ParameterStatus,
+  ParameterValue,
+  Test,
+} from "@/domain/sample/model";
 
 interface EditTestParameterDialogProps {
   /** Whether the dialog is open. */
@@ -85,14 +94,49 @@ interface EditTestParameterDialogProps {
   isRtl: boolean;
 }
 
-/** The editable fields — the measured value and its pass/fail status. */
+/**
+ * The form's fields.
+ *
+ * Everything is a STRING: an `<input>` holds text, and a numeric field the
+ * operator is mid-way through typing ("7." ) must not be coerced on every
+ * keystroke. The conversion happens once, at save.
+ */
 interface EditForm {
   value: string;
   status: ParameterStatus;
+  min: string;
+  max: string;
+  target: string;
+  limitType: string;
+  unit: string;
+  mu: string;
+  reference: string;
 }
 
 /** The three statuses a parameter can carry. */
 const STATUSES: readonly ParameterStatus[] = ["pending", "pass", "fail"];
+
+/** `null`/`undefined` → `""`, so a controlled input never flips to
+ *  uncontrolled on a row whose field was never set. */
+const text = (v: string | number | null | undefined): string =>
+  v == null ? "" : String(v);
+
+/**
+ * A numeric input's text → the number it represents, or `null`.
+ *
+ * An EMPTY field is `null` — the limit genuinely has no bound — and so is
+ * text that is not a number. The caller compares the RESULT against the
+ * stored value, so an untouched field never reaches the patch either way.
+ */
+function parseNumber(raw: string): number | null {
+  const trimmed = raw.trim();
+  if (trimmed === "") return null;
+  const n = Number(trimmed);
+  return Number.isFinite(n) ? n : null;
+}
+
+/** The stored target, as text — it may legitimately be `"Absent"`. */
+const targetText = (p: ParameterValue): string => text(p.target);
 
 export function EditTestParameterDialog({
   isOpen,
@@ -109,14 +153,24 @@ export function EditTestParameterDialog({
   const permissions = usePermissions();
 
   /**
-   * Whether the server has ACTUALLY denied the permission.
+   * The hierarchy capability — the SPECIFICATION fields.
+   */
+  const canWriteSpec = permissions.has("tests.specification.write");
+
+  /**
+   * The result capability. A spec holder gets it implicitly (see the header).
+   */
+  const canWriteResult = canWriteSpec || permissions.has("tests.write");
+
+  /**
+   * Whether the server has ACTUALLY denied BOTH capabilities.
    *
    * `isResolved` is false while the permission read is pending (and in mock
    * mode, where the local seed decides instead). A pending read is not a
    * denial, so the notice appears only once the answer is settled.
    */
   const permissionDenied =
-    permissions.isResolved && !permissions.has("tests.write");
+    permissions.isResolved && !canWriteSpec && !canWriteResult;
 
   /**
    * Re-seed the form whenever a DIFFERENT parameter is opened.
@@ -126,7 +180,17 @@ export function EditTestParameterDialog({
    */
   useEffect(() => {
     if (parameter) {
-      setForm({ value: parameter.value ?? "", status: parameter.status });
+      setForm({
+        value: text(parameter.value),
+        status: parameter.status,
+        min: text(parameter.min),
+        max: text(parameter.max),
+        target: targetText(parameter),
+        limitType: parameter.limitType ?? "",
+        unit: text(parameter.unit),
+        mu: text(parameter.mu),
+        reference: text(parameter.reference),
+      });
       setError(null);
     }
   }, [parameter]);
@@ -140,7 +204,7 @@ export function EditTestParameterDialog({
 
     // Defence in depth: the button is already disabled for a denied role,
     // but the action is refused here too if it is somehow invoked.
-    if (!permissions.has("tests.write")) {
+    if (!canWriteResult) {
       const message = isRtl
         ? "ليس لديك إذن لتعديل نتائج الاختبار"
         : "You do not have permission to edit test results";
@@ -154,18 +218,9 @@ export function EditTestParameterDialog({
     setError(null);
 
     try {
-      // The write carries the WHOLE parameter array with the edited row
-      // replaced — the port's `update()` patches the test, so the array it
-      // receives is the array that lands.
-      const nextParameters = test.parameters.map((p) =>
-        p.id === parameter.id
-          ? { ...p, value: form.value.trim(), status: form.status }
-          : p,
-      );
-
-      const result = await container.sampleTests.update(test.id, {
-        parameters: nextParameters,
-      });
+      const result = canWriteSpec
+        ? await saveSpecRow(test, parameter, form)
+        : await saveResultRow(test, parameter, form);
 
       if (!result.ok) {
         // The failure branch carries the BACKEND's own message: the usual
@@ -177,23 +232,12 @@ export function EditTestParameterDialog({
         return;
       }
 
-      if (isApiEnabled()) {
-        // HONEST SUCCESS: the server accepted the request but does not
-        // store per-parameter results, so the value will NOT come back on
-        // the next read. Saying "Saved" here would be a lie.
-        toast.success(
-          isRtl ? "تم تسجيل القيمة لهذه الجلسة" : "Value recorded for this session",
-          {
-            description: isRtl
-              ? "الخادم لا يحفظ نتائج المعاملات بعد، لذا يجب إدخال القيمة مرة أخرى عند إعادة التحميل."
-              : "The server does not store per-parameter results yet, so the value must be re-entered after a reload.",
-          },
-        );
-      } else {
-        toast.success(isRtl ? "تم حفظ النتيجة" : "Result saved", {
-          description: collapseDoubledName(parameter.name),
-        });
-      }
+      // ONE success toast, and only AFTER the write was confirmed. It lives
+      // here — in the component that owns the write — rather than in the
+      // page, which cannot tell a saved row from an unsaved one.
+      toast.success(isRtl ? "تم حفظ النتيجة" : "Result saved", {
+        description: collapseDoubledName(parameter.name),
+      });
 
       onSaved();
       onClose();
@@ -202,20 +246,67 @@ export function EditTestParameterDialog({
     }
   };
 
-  /** The limit, rendered for the read-only context block. */
-  const limitText = (() => {
-    if (!parameter) return "—";
-    if (parameter.min != null && parameter.max != null) {
-      return `${parameter.min} – ${parameter.max}${parameter.unit ? ` ${parameter.unit}` : ""}`;
+  /**
+   * The HIERARCHY path — one row, only the fields that actually changed.
+   *
+   * A field whose parsed value equals what the row already holds is
+   * OMITTED, because the server treats an absent field as "leave it alone"
+   * and a null as "clear it". Dumping the whole form would therefore clear
+   * every field the operator did not touch — and would also re-introduce
+   * the lost-update hazard the per-row endpoint exists to remove.
+   */
+  async function saveSpecRow(test: Test, parameter: ParameterValue, form: EditForm) {
+    const patch: Partial<ParameterValue> = {};
+
+    const nextValue = form.value.trim();
+    if (nextValue !== text(parameter.value)) patch.value = nextValue;
+    if (form.status !== parameter.status) patch.status = form.status;
+
+    const nextMin = parseNumber(form.min);
+    if (nextMin !== (parameter.min ?? null)) patch.min = nextMin;
+    const nextMax = parseNumber(form.max);
+    if (nextMax !== (parameter.max ?? null)) patch.max = nextMax;
+
+    // `target` is numeric for Range / Max Only / Min Only and TEXTUAL for
+    // Pass / Fail, Text and Not Detected ("Absent"). A numeric reading keeps
+    // its number; anything else stays a string.
+    const nextTarget = form.target.trim();
+    if (nextTarget !== targetText(parameter)) {
+      const asNumber = parseNumber(nextTarget);
+      patch.target = asNumber === null ? nextTarget || null : asNumber;
     }
-    if (parameter.min != null) {
-      return `≥ ${parameter.min}${parameter.unit ? ` ${parameter.unit}` : ""}`;
+
+    if (form.limitType !== (parameter.limitType ?? "")) {
+      patch.limitType = form.limitType || undefined;
     }
-    if (parameter.max != null) {
-      return `≤ ${parameter.max}${parameter.unit ? ` ${parameter.unit}` : ""}`;
+
+    const nextUnit = form.unit.trim();
+    if (nextUnit !== text(parameter.unit)) patch.unit = nextUnit;
+    const nextMu = form.mu.trim();
+    if (nextMu !== text(parameter.mu)) patch.mu = nextMu || undefined;
+    const nextReference = form.reference.trim();
+    if (nextReference !== text(parameter.reference)) {
+      patch.reference = nextReference || undefined;
     }
-    return "—";
-  })();
+
+    return container.sampleTests.updateParameter(test.id, parameter.id, patch);
+  }
+
+  /**
+   * The ANALYST path — unchanged, and still the whole array.
+   *
+   * Narrowing this to a per-row write would need analysts to hold
+   * `tests.specification.write`, which is precisely the boundary being
+   * drawn. It is left as it was on purpose.
+   */
+  async function saveResultRow(test: Test, parameter: ParameterValue, form: EditForm) {
+    const nextParameters = test.parameters.map((p) =>
+      p.id === parameter.id
+        ? { ...p, value: form.value.trim(), status: form.status }
+        : p,
+    );
+    return container.sampleTests.update(test.id, { parameters: nextParameters });
+  }
 
   return (
     <Dialog
@@ -228,12 +319,12 @@ export function EditTestParameterDialog({
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
             <Pencil className="h-4 w-4 text-primary" />
-            {isRtl ? "تعديل نتيجة المعامل" : "Edit parameter result"}
+            {isRtl ? "تعديل المعامل" : "Edit parameter"}
           </DialogTitle>
           <DialogDescription>
             {isRtl
-              ? `تسجيل القيمة والحالة للمعامل «${parameter?.name ?? ""}»`
-              : `Record the value and status for “${parameter?.name ?? ""}”.`}
+              ? `تعديل القيمة والحالة للمعامل «${parameter?.name ?? ""}»`
+              : `Edit the value and status for “${parameter?.name ?? ""}”.`}
           </DialogDescription>
         </DialogHeader>
 
@@ -242,44 +333,149 @@ export function EditTestParameterDialog({
           // input inherits `<html dir="rtl">` and typing English inserts
           // right-to-left.
           <div className="space-y-4" dir={isRtl ? "rtl" : "ltr"}>
-            {/* The specification, read-only. It is context for the
-                operator, not something the analyst changes here. */}
-            <div className="rounded-md border bg-muted/30 p-3 text-sm">
+            {/* --- the SPECIFICATION: editable for the hierarchy, read-only
+                context for an analyst --- */}
+            <div className="rounded-md border bg-muted/30 p-3 text-sm space-y-3">
               <div className="text-xs uppercase tracking-wide text-muted-foreground">
                 {isRtl ? "حدود المعامل" : "Parameter specification"}
               </div>
-              <div className="mt-1 flex flex-wrap items-baseline gap-x-4 gap-y-1">
-                <span>
-                  <span className="text-muted-foreground">
-                    {isRtl ? "الحد:" : "Limit:"}
-                  </span>{" "}
-                  <span className="font-mono">{limitText}</span>
-                </span>
-                {parameter.unit && (
+
+              {canWriteSpec ? (
+                <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="edit-parameter-limit-type">
+                        {isRtl ? "نوع الحد" : "Limit type"}
+                      </Label>
+                      <Select
+                        value={form.limitType}
+                        onValueChange={(v) => set("limitType", v)}
+                      >
+                        <SelectTrigger id="edit-parameter-limit-type">
+                          <SelectValue
+                            placeholder={isRtl ? "نوع الحد" : "Limit type"}
+                          />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {SPEC_PARAMETER_LIMIT_TYPES.map((t) => (
+                            <SelectItem key={t} value={t}>
+                              {t}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <Label htmlFor="edit-parameter-target">
+                        {isRtl ? "القيمة المستهدفة" : "Target"}
+                      </Label>
+                      <Input
+                        id="edit-parameter-target"
+                        value={form.target}
+                        onChange={(e) => set("target", e.target.value)}
+                        placeholder={isRtl ? "مثال: غائب" : "e.g. Absent"}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="edit-parameter-min">
+                        {isRtl ? "الحد الأدنى" : "Min"}
+                      </Label>
+                      <Input
+                        id="edit-parameter-min"
+                        inputMode="decimal"
+                        value={form.min}
+                        onChange={(e) => set("min", e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="edit-parameter-max">
+                        {isRtl ? "الحد الأقصى" : "Max"}
+                      </Label>
+                      <Input
+                        id="edit-parameter-max"
+                        inputMode="decimal"
+                        value={form.max}
+                        onChange={(e) => set("max", e.target.value)}
+                      />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="edit-parameter-unit">
+                        {isRtl ? "الوحدة" : "Unit"}
+                      </Label>
+                      <Input
+                        id="edit-parameter-unit"
+                        value={form.unit}
+                        onChange={(e) => set("unit", e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="edit-parameter-mu">
+                        {isRtl ? "عدم اليقين (MU)" : "MU"}
+                      </Label>
+                      <Input
+                        id="edit-parameter-mu"
+                        value={form.mu}
+                        onChange={(e) => set("mu", e.target.value)}
+                        placeholder="±0.05"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    <Label htmlFor="edit-parameter-reference">
+                      {isRtl ? "المرجع" : "Reference"}
+                    </Label>
+                    <Input
+                      id="edit-parameter-reference"
+                      value={form.reference}
+                      onChange={(e) => set("reference", e.target.value)}
+                    />
+                  </div>
+                </>
+              ) : (
+                // The analyst sees the specification as CONTEXT, exactly as
+                // before. It is not theirs to change, and rendering disabled
+                // inputs would suggest it is.
+                <div className="mt-1 flex flex-wrap items-baseline gap-x-4 gap-y-1">
                   <span>
                     <span className="text-muted-foreground">
-                      {isRtl ? "الوحدة:" : "Unit:"}
+                      {isRtl ? "الحد:" : "Limit:"}
                     </span>{" "}
-                    <span className="font-mono">{parameter.unit}</span>
+                    <span className="font-mono">{limitText(parameter)}</span>
                   </span>
-                )}
-                {parameter.mu && (
-                  <span>
-                    <span className="text-muted-foreground">
-                      {isRtl ? "MU:" : "MU:"}
-                    </span>{" "}
-                    <span className="font-mono">{parameter.mu}</span>
-                  </span>
-                )}
-                {parameter.reference && (
-                  <span>
-                    <span className="text-muted-foreground">
-                      {isRtl ? "المرجع:" : "Reference:"}
-                    </span>{" "}
-                    <span className="font-mono">{parameter.reference}</span>
-                  </span>
-                )}
-              </div>
+                  {parameter.unit && (
+                    <span>
+                      <span className="text-muted-foreground">
+                        {isRtl ? "الوحدة:" : "Unit:"}
+                      </span>{" "}
+                      <span className="font-mono">{parameter.unit}</span>
+                    </span>
+                  )}
+                  {parameter.mu && (
+                    <span>
+                      <span className="text-muted-foreground">
+                        {isRtl ? "MU:" : "MU:"}
+                      </span>{" "}
+                      <span className="font-mono">{parameter.mu}</span>
+                    </span>
+                  )}
+                  {parameter.reference && (
+                    <span>
+                      <span className="text-muted-foreground">
+                        {isRtl ? "المرجع:" : "Reference:"}
+                      </span>{" "}
+                      <span className="font-mono">{parameter.reference}</span>
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
 
             {/* --- the editable value --- */}
@@ -368,4 +564,20 @@ export function EditTestParameterDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** The limit, rendered for the read-only context block. */
+function limitText(parameter: ParameterValue): string {
+  if (parameter.min != null && parameter.max != null) {
+    return `${parameter.min} – ${parameter.max}${
+      parameter.unit ? ` ${parameter.unit}` : ""
+    }`;
+  }
+  if (parameter.min != null) {
+    return `≥ ${parameter.min}${parameter.unit ? ` ${parameter.unit}` : ""}`;
+  }
+  if (parameter.max != null) {
+    return `≤ ${parameter.max}${parameter.unit ? ` ${parameter.unit}` : ""}`;
+  }
+  return "—";
 }

@@ -107,6 +107,37 @@ export interface TestUpdateWire {
   parameters?: ParameterWire[] | null;
 }
 
+/**
+ * The per-PARAMETER PATCH payload — `PATCH /tests/{id}/parameters/{param_id}`.
+ *
+ * Why this exists alongside `TestUpdateWire.parameters`: that one replaces
+ * the WHOLE array, so two operators editing different rows of one test
+ * overwrote each other. This one touches a single row and leaves its
+ * siblings alone.
+ *
+ * ABSENT ≠ NULL. A field that is not present is left alone by the server;
+ * an explicit `null` CLEARS it. So the caller sends only what the operator
+ * actually changed — that is the whole point.
+ *
+ * The server's `TestParameterPatch` is `extra="forbid"`, so a misspelled
+ * field is a 422 rather than a silently ignored write.
+ *
+ * `limit_type` is sent snake_case (the wire policy); the server maps it
+ * onto the stored row's `limitType` key. The other field names are
+ * identical on both sides.
+ */
+export interface TestParameterPatchWire {
+  min?: number | null;
+  max?: number | null;
+  target?: number | string | null;
+  limit_type?: string | null;
+  unit?: string | null;
+  mu?: string | null;
+  reference?: string | null;
+  value?: string | null;
+  status?: string | null;
+}
+
 // ---------------------------------------------------------------------------
 // Endpoints
 // ---------------------------------------------------------------------------
@@ -142,4 +173,27 @@ export function updateSampleTest(
     method: "PATCH",
     body,
   });
+}
+
+/**
+ * PATCH /tests/{id}/parameters/{parameter_id} — patch ONE parameter row.
+ *
+ * `parameterId` is the stored row's own id (`"P-1"`), NOT a UUID — the
+ * `parameters` column holds the TEST LIST catalogue's ids. It is
+ * URL-encoded for the same reason every other path segment here is.
+ *
+ * The response is the whole `TestWire`, so the caller can replace its
+ * cached test in one step.
+ */
+export function patchTestParameter(
+  testId: string,
+  parameterId: string,
+  body: TestParameterPatchWire,
+): Promise<TestWire> {
+  return fetchEnvelope<TestWire>(
+    `/tests/${encodeURIComponent(testId)}/parameters/${encodeURIComponent(
+      parameterId,
+    )}`,
+    { method: "PATCH", body },
+  );
 }

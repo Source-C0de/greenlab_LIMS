@@ -20,6 +20,11 @@
  *   4. A test that has entered the approval chain is read-only — its Edit
  *      button is disabled, with the reason stated.
  *
+ * A second group pins the HIERARCHY capability — `tests.specification.write`,
+ * which widens the dialog from "the result" to "the result AND its
+ * specification" (limit / unit / MU / reference) and routes the write through
+ * the per-parameter port instead of the whole-array one.
+ *
  * ── Why the permission is stubbed at the HOOK boundary ─────────────────────
  *
  * `usePermissions` reads the permission set through `useMyPermissions()` — a
@@ -35,6 +40,12 @@
  *
  * NOTE ON `localStorage`: these tests do NOT touch it — it is broken under
  * this Node/jsdom combination.
+ *
+ * NOTE ON toasts: `Toaster` renders into a PORTAL, outside the tree RTL's
+ * `cleanup()` unmounts, so a toast raised by one test is still mounted when
+ * the next one starts. Every `afterEach` therefore calls `toast.dismiss()` —
+ * otherwise a test asserting "no success message" would see the PREVIOUS
+ * test's.
  */
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -45,6 +56,7 @@ import {
   screen,
   waitFor,
 } from "@testing-library/react";
+import { toast } from "sonner";
 import { Route, Router } from "wouter";
 import { memoryLocation } from "wouter/memory-location";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -65,7 +77,7 @@ import type {
 } from "@/domain/sample/ports";
 import type { AuthSession, Session } from "@/domain/identity/ports";
 import type { AuthUser } from "@/domain/identity/model";
-import type { Test, TestReviewStatus } from "@/domain/sample/model";
+import type { Test, TestReviewStatus, ParameterValue } from "@/domain/sample/model";
 import { Err, Ok, notFound } from "@/domain/shared/result";
 
 /**
@@ -206,6 +218,25 @@ describe("the sample detail page — editing a parameter result", () => {
   const narrowGet = vi.fn();
   const testList = vi.fn();
   const testUpdate = vi.fn();
+  const testUpdateParameter = vi.fn();
+
+  /**
+   * What `usePermissions()` resolves to, for an exact set of keys.
+   *
+   * The hook is stubbed at its own boundary (see the module header), so the
+   * permission SET is steered directly rather than through the ambient role —
+   * `localStorage` is unusable under this Node/jsdom combination.
+   */
+  function grant(keys: string[]) {
+    const held = new Set(keys);
+    mockUsePermissions.mockReturnValue({
+      permissions: held,
+      has: (key: string) => held.has(key),
+      hasAny: (...asked: string[]) => asked.some((k) => held.has(k)),
+      isResolved: true,
+      isSuperadmin: false,
+    });
+  }
 
   beforeEach(() => {
     vi.stubEnv("VITE_USE_API", "false");
@@ -225,12 +256,14 @@ describe("the sample detail page — editing a parameter result", () => {
     (container as { sampleTests: SampleTestRepository }).sampleTests = {
       list: testList,
       update: testUpdate,
+      updateParameter: testUpdateParameter,
     } as unknown as SampleTestRepository;
 
     wideGet.mockReset();
     narrowGet.mockReset();
     testList.mockReset();
     testUpdate.mockReset();
+    testUpdateParameter.mockReset();
 
     wideGet.mockResolvedValue(Err(notFound("no such sample")));
     narrowGet.mockResolvedValue(Ok(RECEPTION));
@@ -238,15 +271,13 @@ describe("the sample detail page — editing a parameter result", () => {
     testUpdate.mockImplementation(async (testId: string, patch: Partial<Test>) =>
       Ok({ ...makeTest(), ...patch, id: testId }),
     );
+    testUpdateParameter.mockImplementation(
+      async (testId: string, _parameterId: string, patch: Partial<ParameterValue>) =>
+        Ok({ ...makeTest(), id: testId }),
+    );
 
     mockUsePermissions.mockReset();
-    mockUsePermissions.mockReturnValue({
-      permissions: new Set(["tests.read", "tests.write"]),
-      has: (key: string) => key === "tests.read" || key === "tests.write",
-      hasAny: (...keys: string[]) => keys.some((k) => k.startsWith("tests.")),
-      isResolved: true,
-      isSuperadmin: false,
-    });
+    grant(["tests.read", "tests.write"]);
 
     if (!globalThis.ResizeObserver) {
       globalThis.ResizeObserver = class {
@@ -282,6 +313,7 @@ describe("the sample detail page — editing a parameter result", () => {
       originalReceiving;
     (container as { sampleTests: SampleTestRepository }).sampleTests =
       originalSampleTests;
+    toast.dismiss();
     cleanup();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
@@ -341,13 +373,7 @@ describe("the sample detail page — editing a parameter result", () => {
   });
 
   it("hides the Edit action from a user WITHOUT tests.write", async () => {
-    mockUsePermissions.mockReturnValue({
-      permissions: new Set(["tests.read"]),
-      has: (key: string) => key === "tests.read",
-      hasAny: (...keys: string[]) => keys.includes("tests.read"),
-      isResolved: true,
-      isSuperadmin: false,
-    });
+    grant(["tests.read"]);
 
     await renderAndWait();
 
@@ -385,6 +411,24 @@ describe("the sample detail page — editing a parameter result", () => {
       name: "Total count",
       value: "12",
     });
+
+    // The analyst path never touches the per-parameter port — that one is
+    // guarded by `tests.specification.write` ALONE on the server.
+    expect(testUpdateParameter).not.toHaveBeenCalled();
+  });
+
+  it("offers an ANALYST only the result and its status", async () => {
+    // `tests.write` is the result capability; the specification belongs to
+    // the hierarchy. The fields must not even be rendered as inputs — a
+    // disabled input would suggest they are the analyst's to change.
+    await renderAndWait();
+
+    fireEvent.click(firstEditButton());
+
+    expect(await screen.findByLabelText("Measured value")).toBeTruthy();
+    for (const label of ["Min", "Max", "Target", "Unit", "MU", "Reference"]) {
+      expect(screen.queryByLabelText(label)).toBeNull();
+    }
   });
 
   it("reports a FAILED write honestly — an error, and no success message", async () => {
@@ -439,5 +483,258 @@ describe("the sample detail page — editing a parameter result", () => {
     for (const button of buttons) {
       expect((button as HTMLButtonElement).disabled).toBe(false);
     }
+  });
+});
+
+describe("the sample detail page — the hierarchy edits a parameter's SPECIFICATION", () => {
+  let originalAuth: AuthSession;
+  let originalSamples: SampleRepository;
+  let originalReceiving: SampleReceivingRepository;
+  let originalSampleTests: SampleTestRepository;
+
+  const wideGet = vi.fn();
+  const narrowGet = vi.fn();
+  const testList = vi.fn();
+  const testUpdate = vi.fn();
+  const testUpdateParameter = vi.fn();
+
+  function grant(keys: string[]) {
+    const held = new Set(keys);
+    mockUsePermissions.mockReturnValue({
+      permissions: held,
+      has: (key: string) => held.has(key),
+      hasAny: (...asked: string[]) => asked.some((k) => held.has(k)),
+      isResolved: true,
+      isSuperadmin: false,
+    });
+  }
+
+  beforeEach(() => {
+    vi.stubEnv("VITE_USE_API", "false");
+    originalAuth = container.auth;
+    originalSamples = container.samples;
+    originalReceiving = container.sampleReceiving;
+    originalSampleTests = container.sampleTests;
+
+    (container as { auth: AuthSession }).auth = session();
+    (container as { samples: SampleRepository }).samples = {
+      get: wideGet,
+    } as unknown as SampleRepository;
+    (container as { sampleReceiving: SampleReceivingRepository }).sampleReceiving =
+      {
+        get: narrowGet,
+      } as unknown as SampleReceivingRepository;
+    (container as { sampleTests: SampleTestRepository }).sampleTests = {
+      list: testList,
+      update: testUpdate,
+      updateParameter: testUpdateParameter,
+    } as unknown as SampleTestRepository;
+
+    wideGet.mockReset();
+    narrowGet.mockReset();
+    testList.mockReset();
+    testUpdate.mockReset();
+    testUpdateParameter.mockReset();
+
+    wideGet.mockResolvedValue(Err(notFound("no such sample")));
+    narrowGet.mockResolvedValue(Ok(RECEPTION));
+    testList.mockResolvedValue(Ok([makeTest()]));
+    testUpdate.mockImplementation(async (testId: string, patch: Partial<Test>) =>
+      Ok({ ...makeTest(), ...patch, id: testId }),
+    );
+    testUpdateParameter.mockImplementation(
+      async (testId: string, _parameterId: string, patch: Partial<ParameterValue>) =>
+        Ok({ ...makeTest(), id: testId }),
+    );
+
+    // The hierarchy capability ALONE. Deliberately NOT `tests.write` as
+    // well: the dialog derives the result capability from the spec one, and
+    // pinning the bare key proves that derivation rather than assuming it.
+    mockUsePermissions.mockReset();
+    grant(["tests.read", "tests.specification.write"]);
+
+    if (!globalThis.ResizeObserver) {
+      globalThis.ResizeObserver = class {
+        observe() {}
+        unobserve() {}
+        disconnect() {}
+      } as unknown as typeof globalThis.ResizeObserver;
+    }
+    if (!Element.prototype.scrollIntoView) {
+      Element.prototype.scrollIntoView = function scrollIntoView() {};
+    }
+    if (!window.matchMedia) {
+      Object.defineProperty(window, "matchMedia", {
+        writable: true,
+        value: (query: string) => ({
+          matches: false,
+          media: query,
+          onchange: null,
+          addListener: () => {},
+          removeListener: () => {},
+          addEventListener: () => {},
+          removeEventListener: () => {},
+          dispatchEvent: () => false,
+        }),
+      });
+    }
+  });
+
+  afterEach(() => {
+    (container as { auth: AuthSession }).auth = originalAuth;
+    (container as { samples: SampleRepository }).samples = originalSamples;
+    (container as { sampleReceiving: SampleReceivingRepository }).sampleReceiving =
+      originalReceiving;
+    (container as { sampleTests: SampleTestRepository }).sampleTests =
+      originalSampleTests;
+    toast.dismiss();
+    cleanup();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  function renderPage() {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const loc = memoryLocation({ path: "/samples/FD-2026-0001" });
+    return render(
+      <QueryClientProvider client={queryClient}>
+        <ThemeProvider defaultTheme="light" attribute="class">
+          <AppProvider>
+            <NotificationProvider>
+              <TooltipProvider>
+                <AuthProvider>
+                  <Router hook={loc.hook}>
+                    <Route path="/samples/*">
+                      <SampleDetail />
+                    </Route>
+                  </Router>
+                </AuthProvider>
+              </TooltipProvider>
+            </NotificationProvider>
+          </AppProvider>
+          <Toaster />
+        </ThemeProvider>
+      </QueryClientProvider>,
+    );
+  }
+
+  /** Render the page and open the Edit dialog on the FIRST row (E.coli). */
+  async function openFirstRow() {
+    renderPage();
+    await waitFor(() => {
+      expect(screen.getByText("FD-2026-0001")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(screen.getAllByText("E.coli").length).toBeGreaterThan(0);
+    });
+
+    const buttons = screen.getAllByTitle("Edit");
+    expect(buttons.length).toBeGreaterThan(0);
+    fireEvent.click(buttons[0]);
+
+    await screen.findByLabelText("Measured value");
+  }
+
+  it("offers the Edit action to a holder of tests.specification.write", async () => {
+    // `TestTable` gates the row's Edit button on `tests.write` OR
+    // `tests.specification.write`. A holder of the spec key alone must still
+    // be offered it — otherwise the permission would grant a dialog they
+    // can never open.
+    renderPage();
+    await waitFor(() => {
+      expect(screen.getAllByText("E.coli").length).toBeGreaterThan(0);
+    });
+
+    expect(screen.getAllByTitle("Edit").length).toBeGreaterThan(0);
+  });
+
+  it("renders the SPECIFICATION fields as editable inputs", async () => {
+    await openFirstRow();
+
+    // All five requested fields — Limit (min/max/target/type), Reference,
+    // MU, UNIT and Result.
+    expect(screen.getByLabelText("Min")).toBeTruthy();
+    expect(screen.getByLabelText("Max")).toBeTruthy();
+    expect(screen.getByLabelText("Target")).toBeTruthy();
+    expect(screen.getByLabelText("Unit")).toBeTruthy();
+    expect(screen.getByLabelText("MU")).toBeTruthy();
+    expect(screen.getByLabelText("Reference")).toBeTruthy();
+    expect(screen.getByLabelText("Measured value")).toBeTruthy();
+  });
+
+  it("writes ONLY the fields that changed, through the per-parameter port", async () => {
+    await openFirstRow();
+
+    // E.coli opens with value "", unit "CFU/g", max 0, MU "±0.05",
+    // reference "Standard Methods 9222B", min null and no limit type.
+    fireEvent.change(screen.getByLabelText("Measured value"), {
+      target: { value: "0" },
+    });
+    fireEvent.change(screen.getByLabelText("Max"), { target: { value: "5" } });
+    fireEvent.change(screen.getByLabelText("Unit"), { target: { value: "MPN/g" } });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+
+    await waitFor(() => {
+      expect(testUpdateParameter).toHaveBeenCalledTimes(1);
+    });
+
+    const [testId, parameterId, patch] = testUpdateParameter.mock.calls[0] as [
+      string,
+      string,
+      Partial<ParameterValue>,
+    ];
+    expect(testId).toBe("T-1");
+    expect(parameterId).toBe("P-1");
+
+    // Exactly the three fields the operator touched. The server treats an
+    // ABSENT field as "leave it alone" and a null as "clear it", so sending
+    // the whole form would silently wipe min / MU / reference.
+    expect(patch).toEqual({ value: "0", max: 5, unit: "MPN/g" });
+
+    // The whole-array port is NOT used by the hierarchy path.
+    expect(testUpdate).not.toHaveBeenCalled();
+  });
+
+  it("sends NOTHING for a field the operator left untouched", async () => {
+    await openFirstRow();
+
+    // Only the reference changes; min stays null and max stays 0.
+    fireEvent.change(screen.getByLabelText("Reference"), {
+      target: { value: "ISO 16649-2" },
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+
+    await waitFor(() => {
+      expect(testUpdateParameter).toHaveBeenCalledTimes(1);
+    });
+
+    const patch = testUpdateParameter.mock.calls[0][2] as Partial<ParameterValue>;
+    expect(patch).toEqual({ reference: "ISO 16649-2" });
+    expect("min" in patch).toBe(false);
+    expect("max" in patch).toBe(false);
+  });
+
+  it("reports a FAILED specification write honestly", async () => {
+    testUpdateParameter.mockResolvedValue(
+      Err({
+        code: "forbidden" as const,
+        message: "Not allowed to edit this parameter's specification.",
+      }),
+    );
+
+    await openFirstRow();
+
+    fireEvent.change(screen.getByLabelText("Unit"), { target: { value: "MPN/g" } });
+    fireEvent.click(screen.getByRole("button", { name: /^Save$/ }));
+
+    await waitFor(() => {
+      expect(
+        screen.getByText("Not allowed to edit this parameter's specification."),
+      ).toBeTruthy();
+    });
   });
 });

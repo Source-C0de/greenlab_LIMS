@@ -10,7 +10,7 @@
  */
 import type { PageRequest, Page } from "@/domain/shared/pagination";
 import type { Result } from "@/domain/shared/result";
-import type { Sample, SamplePriority, Test } from "./model";
+import type { Sample, SamplePriority, Test, ParameterValue } from "./model";
 
 export interface SampleQuery extends PageRequest {
   readonly search?: string;
@@ -127,4 +127,24 @@ export interface SampleTestRepository {
   create(sampleId: string, test: Test): Promise<Result<Test>>;
   /** Patch a test's content (result value, method, parameters…). */
   update(testId: string, patch: Partial<Test>): Promise<Result<Test>>;
+  /**
+   * Patch ONE row of a test's parameter list.
+   *
+   * Why this exists alongside `update(testId, { parameters })`: that one
+   * replaces the WHOLE array, so two operators editing different rows of
+   * the same test overwrote each other. This one touches a single row and
+   * leaves its siblings alone.
+   *
+   * ABSENT ≠ NULL. A field absent from `patch` is left alone; an explicit
+   * `null` (or `""` for the string fields the row always carries) clears it.
+   * Send only what the operator actually changed.
+   *
+   * `parameterId` is the stored row's own id (`"P-1"`), not a UUID. An id
+   * that matches no row is an error — the adapter NEVER appends a new row.
+   */
+  updateParameter(
+    testId: string,
+    parameterId: string,
+    patch: Partial<ParameterValue>,
+  ): Promise<Result<Test>>;
 }

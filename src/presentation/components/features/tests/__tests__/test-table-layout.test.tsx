@@ -103,11 +103,12 @@ const ACTION_CELL_PADDING_PX = 16; // `p-2` on the `TableCell`
 const MIN_VIEWPORT_PX = 1280;
 
 describe("the test list table — column geometry", () => {
-  it("declares exactly 7 columns", () => {
-    // select, name, limit, result, reference, status, actions.
-    // `MU` and `Unit` left the summary row — they remain in the expanded
-    // parameter panel.
-    expect(TEST_TABLE_COLUMNS).toHaveLength(7);
+  it("declares exactly 4 columns", () => {
+    // select, name, status, actions.
+    //
+    // Limit, Result, Unit, MU and Reference are NOT here — all five live in
+    // the row's expanded panel, so the summary row carries only the verdict.
+    expect(TEST_TABLE_COLUMNS).toHaveLength(4);
   });
 
   it("sums to exactly 100%", () => {
@@ -129,7 +130,7 @@ describe("the test list table — column geometry", () => {
   it("fits the three action buttons into the action column", () => {
     // The rule that bit the first attempt: the buttons were the shared
     // `size="icon"` 36px, so three of them plus gaps needed 132px — wider
-    // than 13% of a 1280px table allows, and the overflow pushed the table
+    // than the action column allowed, and the overflow pushed the table
     // into a horizontal scroll.
     const available =
       (MIN_VIEWPORT_PX * widthOf("actions")) / 100 - ACTION_CELL_PADDING_PX;
@@ -139,18 +140,6 @@ describe("the test list table — column geometry", () => {
       ACTION_PADDING_PX;
 
     expect(available).toBeGreaterThanOrEqual(needed);
-  });
-
-  it("keeps the limit column wide enough for a typical range", () => {
-    // A limit renders as "1.00 – 100.00 CFU/g" — the longest value in the
-    // row. The cell WRAPS rather than carrying `whitespace-nowrap` (a
-    // fixed-layout cell can never exceed its column's share, so a nowrap
-    // value that is too long spills into the neighbour), but the typical
-    // range should still fit on ONE line — a limit broken across two lines
-    // is hard to read.
-    const available = (MIN_VIEWPORT_PX * widthOf("limit")) / 100 - 16;
-    // 19 characters at ~7.2px in a 12px monospace font.
-    expect(available).toBeGreaterThanOrEqual(19 * 7.2);
   });
 
   it("gives the name column the largest share", () => {
@@ -255,7 +244,7 @@ describe("the test list table — rendering", () => {
     expect(table?.className).toContain("table-fixed");
 
     const cols = container.querySelectorAll("colgroup col");
-    expect(cols).toHaveLength(7);
+    expect(cols).toHaveLength(4);
   });
 
   it("renders one header cell per declared column", () => {
@@ -265,15 +254,18 @@ describe("the test list table — rendering", () => {
     expect(heads).toHaveLength(TEST_TABLE_COLUMNS.length);
   });
 
-  it("does not put MU or Unit in the summary row", () => {
+  it("does not put any analytical value in the summary row", () => {
+    // All five live in the expanded panel. Only Status stays on top.
     const { container } = renderTable();
 
     const headerText = Array.from(
       container.querySelectorAll("thead th"),
     ).map((th) => th.textContent?.trim());
 
-    expect(headerText).not.toContain("MU");
-    expect(headerText).not.toContain("Unit");
+    for (const absent of ["Limit", "Result", "Unit", "MU", "Reference"]) {
+      expect(headerText).not.toContain(absent);
+    }
+    expect(headerText).toContain("Status");
   });
 
   it("does not let a cell carry whitespace-nowrap", () => {
@@ -306,17 +298,16 @@ describe("the test list table — rendering", () => {
     }
   });
 
-  it("aligns the numeric columns to the reading direction's end", () => {
+  it("aligns the header to the reading direction's start", () => {
+    // The physical `text-left` the primitive bakes in must be gone —
+    // tailwind-merge removes it, so exactly one text-align survives.
     const { container } = renderTable();
 
     const headCells = Array.from(container.querySelectorAll("thead th"));
-    // select(0), name(1), limit(2), result(3), reference(4), status(5),
-    // actions(6).
-    expect(headCells[2]?.className).toContain("text-end");
-    expect(headCells[3]?.className).toContain("text-end");
-    // The physical `text-left` the primitive bakes in must be gone —
-    // tailwind-merge removes it, so exactly one text-align survives.
-    expect(headCells[2]?.className).not.toContain("text-left");
+    // select(0), name(1), status(2), actions(3).
+    expect(headCells[1]?.className).toContain("text-start");
+    expect(headCells[1]?.className).not.toContain("text-left");
+    expect(headCells[2]?.className).toContain("text-start");
   });
 
   it("spans the expanded panel across every column once expanded", () => {
@@ -327,10 +318,105 @@ describe("the test list table — rendering", () => {
     expect(row).toBeTruthy();
     fireEvent.click(row as HTMLElement);
 
-    // The expanded panel's cell must span the whole table — with 7 columns
-    // a `colSpan={9}` would be wrong.
+    // The expanded panel's cell must span the whole table — with 4 columns
+    // a `colSpan={7}` would be wrong.
     const expanded = container.querySelector("tbody tr.bg-muted\\/10 td");
-    expect(expanded?.getAttribute("colspan")).toBe("7");
+    expect(expanded?.getAttribute("colspan")).toBe("4");
+  });
+
+  /**
+   * Expand the first parameter row and return its panel.
+   *
+   * Every query below is SCOPED to the returned container rather than taken
+   * from `screen`. This file has no `globals: true`, so React Testing
+   * Library's automatic `cleanup()` is never registered — every earlier
+   * `renderTable()` in the file is still mounted, and a `screen.getAllByText`
+   * would count each of them.
+   */
+  function expandFirstRow(container: HTMLElement): HTMLElement {
+    const row = container.querySelector("tbody tr");
+    expect(row).toBeTruthy();
+    fireEvent.click(row as HTMLElement);
+
+    const panel = container.querySelector("tbody tr.bg-muted\\/10");
+    expect(panel).toBeTruthy();
+    return panel as HTMLElement;
+  }
+
+  /**
+   * How many LEAF elements carry exactly this text.
+   *
+   * `children.length === 0` matters: `StatusBadge` renders `<div>pass</div>`
+   * inside a `<td>`, so both the cell and the badge have the same
+   * `textContent` and a naive count would see two copies of one status.
+   */
+  function countText(root: HTMLElement, text: string): number {
+    return Array.from(root.querySelectorAll("td, th, div, span")).filter(
+      (el) => el.children.length === 0 && el.textContent?.trim() === text,
+    ).length;
+  }
+
+  it("shows ALL FIVE values in the expanded panel", () => {
+    // The split the user asked for: every analytical value below, Status
+    // above. This is the assertion that fails if a value drifts back up into
+    // the summary row, or if the panel loses one.
+    const { container } = renderTable();
+    const panel = expandFirstRow(container);
+
+    const panelHeaders = Array.from(panel.querySelectorAll("th")).map((th) =>
+      th.textContent?.trim(),
+    );
+    expect(panelHeaders).toEqual([
+      "Limit",
+      "Result",
+      "Unit",
+      "MU",
+      "Reference",
+    ]);
+  });
+
+  it("shows the parameter's status ONCE, in the summary row", () => {
+    // Status is the one value that stays on top. The fixture's parameter
+    // carries `status: "pass"`, and `StatusBadge` renders the label
+    // verbatim because `pass` has no entry in `STATUS_LABELS`.
+    const { container } = renderTable();
+    const panel = expandFirstRow(container);
+
+    // Once in the summary row, never in the panel.
+    expect(countText(container, "pass")).toBe(1);
+    expect(countText(panel, "pass")).toBe(0);
+
+    // …and the panel has no Status column at all.
+    const panelHeaders = Array.from(panel.querySelectorAll("th")).map((th) =>
+      th.textContent?.trim(),
+    );
+    expect(panelHeaders).not.toContain("Status");
+  });
+
+  it("shows each analytical value ONCE, and only in the panel", () => {
+    // The duplication this whole change exists to remove: each value must
+    // appear exactly once on screen, and that once must be inside the
+    // expanded panel — never in the summary row above it.
+    const { container } = renderTable();
+    const panel = expandFirstRow(container);
+
+    // `max: 0`, `min: null` → the half-open "≤ 0 CFU/g". The limit renders
+    // through `formatLimit`, so this is the exact string it produces.
+    expect(countText(container, "≤ 0 CFU/g")).toBe(1);
+    expect(countText(container, "Standard Methods 9222B")).toBe(1);
+    expect(countText(container, "±0.05")).toBe(1);
+
+    // All three are inside the panel…
+    expect(countText(panel, "≤ 0 CFU/g")).toBe(1);
+    expect(countText(panel, "Standard Methods 9222B")).toBe(1);
+    expect(countText(panel, "±0.05")).toBe(1);
+
+    // …and the summary row's own cells hold none of them. `summaryRow` is
+    // the FIRST row; the panel is the second.
+    const summaryRow = container.querySelector("tbody tr") as HTMLElement;
+    expect(countText(summaryRow, "≤ 0 CFU/g")).toBe(0);
+    expect(countText(summaryRow, "Standard Methods 9222B")).toBe(0);
+    expect(countText(summaryRow, "±0.05")).toBe(0);
   });
 });
 

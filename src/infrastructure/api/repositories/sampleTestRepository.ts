@@ -41,9 +41,11 @@ import type { Result } from "@/domain/shared/result";
 import {
   createSampleTest,
   listSampleTests,
+  patchTestParameter,
   updateSampleTest,
   type ParameterWire,
   type TestCreateWire,
+  type TestParameterPatchWire,
   type TestWire,
 } from "@/infrastructure/api/clients/testsApi";
 // The HTTP failure → domain error mapping is NOT re-implemented here: it
@@ -155,6 +157,34 @@ function toCreateWire(test: Test): TestCreateWire {
   };
 }
 
+/**
+ * A domain parameter patch → the per-row wire payload.
+ *
+ * Only the keys ACTUALLY PRESENT on `patch` are emitted, because the
+ * server distinguishes absent from null: absent leaves the stored row
+ * alone, null clears it. Spreading a key in unconditionally would clear
+ * every field the operator did not touch — which is the lost-update
+ * hazard this endpoint exists to remove.
+ *
+ * `limitType` is renamed to `limit_type` on the way out (the wire is
+ * snake_case); the server maps it back onto the stored row's `limitType`.
+ */
+function toParameterPatchWire(
+  patch: Partial<ParameterValue>,
+): TestParameterPatchWire {
+  const wire: TestParameterPatchWire = {};
+  if ("min" in patch) wire.min = patch.min ?? null;
+  if ("max" in patch) wire.max = patch.max ?? null;
+  if ("target" in patch) wire.target = patch.target ?? null;
+  if ("limitType" in patch) wire.limit_type = patch.limitType ?? null;
+  if ("unit" in patch) wire.unit = patch.unit ?? null;
+  if ("mu" in patch) wire.mu = patch.mu ?? null;
+  if ("reference" in patch) wire.reference = patch.reference ?? null;
+  if ("value" in patch) wire.value = patch.value ?? null;
+  if ("status" in patch) wire.status = patch.status ?? null;
+  return wire;
+}
+
 // ---------------------------------------------------------------------------
 // The HTTP adapter
 // ---------------------------------------------------------------------------
@@ -192,6 +222,23 @@ export const httpSampleTestRepository: SampleTestRepository = {
             }
           : {}),
       });
+      return Ok(mapTest(wire));
+    } catch (err) {
+      return Err(toRepositoryError(err));
+    }
+  },
+
+  async updateParameter(
+    testId: string,
+    parameterId: string,
+    patch: Partial<ParameterValue>,
+  ): Promise<Result<Test>> {
+    try {
+      const wire = await patchTestParameter(
+        testId,
+        parameterId,
+        toParameterPatchWire(patch),
+      );
       return Ok(mapTest(wire));
     } catch (err) {
       return Err(toRepositoryError(err));
@@ -242,6 +289,37 @@ export const mockSampleTestRepository: SampleTestRepository = {
     }
     const { sample, testIndex } = found;
     const updated = { ...sample.tests[testIndex], ...patch };
+    sample.tests = sample.tests.map((t, i) =>
+      i === testIndex ? updated : t,
+    );
+    notifyStoreChanged();
+    return Ok(updated);
+  },
+
+  async updateParameter(
+    testId: string,
+    parameterId: string,
+    patch: Partial<ParameterValue>,
+  ): Promise<Result<Test>> {
+    const found = findTestById(testId);
+    if (!found) {
+      return Err(notFound(`Test ${testId} not found`));
+    }
+    const { sample, testIndex } = found;
+    const test = sample.tests[testIndex];
+    const rowIndex = test.parameters.findIndex((p) => p.id === parameterId);
+    if (rowIndex === -1) {
+      // NEVER append — an unknown id is an error, exactly as it is on the
+      // server. Quietly creating the row would turn a caller bug into data.
+      return Err(notFound(`Parameter ${parameterId} not found`));
+    }
+
+    const updated: Test = {
+      ...test,
+      parameters: test.parameters.map((p, i) =>
+        i === rowIndex ? { ...p, ...patch } : p,
+      ),
+    };
     sample.tests = sample.tests.map((t, i) =>
       i === testIndex ? updated : t,
     );
