@@ -94,6 +94,14 @@ export interface TestCreateWire {
   specification?: string | null;
   passed?: boolean | null;
   parameters?: ParameterWire[] | null;
+  /**
+   * The analyst the test is assigned to.
+   *
+   * OMITTED leaves the backend to attribute the test to the caller, which is
+   * what every pre-existing client relies on. The server validates a supplied
+   * id against its own assignable-staff rules, so this is not a free-form FK.
+   */
+  analyst_user_id?: string | null;
 }
 
 /** The PATCH payload — every field is optional. */

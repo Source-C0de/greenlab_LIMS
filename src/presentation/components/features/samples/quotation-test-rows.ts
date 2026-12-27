@@ -273,7 +273,7 @@ const newTestId = (sampleId: string) =>
     .padStart(2, "0")}`;
 
 /** Builds the parameter rows for a catalogue entry. */
-function parametersFor(entry: CatalogueEntry): ParameterValue[] {
+export function parametersFor(entry: CatalogueEntry): ParameterValue[] {
   // The MOCK shape — the entry already carries its per-parameter rows.
   if (entry.parameters.length > 0) {
     return entry.parameters.map((p) => {

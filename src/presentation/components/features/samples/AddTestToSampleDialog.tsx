@@ -13,24 +13,13 @@ import { Label } from "@/shared/ui/label";
 import { Badge } from "@/shared/ui/badge";
 import { Checkbox } from "@/shared/ui/checkbox";
 import { ScrollArea } from "@/shared/ui/scroll-area";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/shared/ui/select";
-import {
-  testMasterData,
-  type TestParameterRow,
-  type TestMaster,
-} from "@/infrastructure/mock/data/specifications";
+import { testMasterData } from "@/infrastructure/mock/data/specifications";
+import { isApiEnabled } from "@/infrastructure/api/api";
+import { useTestListCatalogue } from "@/infrastructure/api/tanstack-queries";
 import { useAppContext } from "@/presentation/providers/AppContext";
 import { useAnalysts, type Analyst } from "@/presentation/hooks/useAnalysts";
-import { useSpecifications } from "@/presentation/hooks/specifications/useSpecifications";
 import {
   Beaker,
-  BookOpen,
   Check,
   ChevronDown,
   ChevronRight,
@@ -39,11 +28,17 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn } from "@/shared/lib/utils";
-import type { Test, ParameterValue } from "@/infrastructure/mock/data/samples";
-// `parseLimit` lives in `quotation-test-rows.ts`, next to the other limit
-// handling — it is shared with the quotation-derived rows, so it must have ONE
-// implementation.
-import { parseLimit } from "@/presentation/components/features/samples/quotation-test-rows";
+import type { Test } from "@/infrastructure/mock/data/samples";
+// The catalogue normalisation and the parameter builder are shared with the
+// quotation-derived rows, so both dialogs build identical test rows from
+// identical catalogue data.
+import {
+  apiToCatalogueEntry,
+  mockToCatalogueEntry,
+  parametersFor,
+  type CatalogueEntry,
+} from "@/presentation/components/features/samples/quotation-test-rows";
+import { pickerRowMatches } from "@/presentation/components/features/quotations/test-picker-rows";
 
 // Shape of a test once added to a sample. Mirrors the canonical `Test`
 // type from `mock-data/samples` so the row fits straight into TestTable
@@ -60,47 +55,27 @@ interface AddTestToSampleDialogProps {
   sampleId: string;
 }
 
-const newParamId = () =>
-  `P-${Date.now().toString(36)}-${Math.floor(Math.random() * 1000)
+const newTestId = (sampleId: string, entryId: string) =>
+  `${sampleId}-T-${entryId}-${Math.floor(Math.random() * 1000)
     .toString(36)
     .padStart(2, "0")}`;
 
-// Parse a TestMaster's parameterDetails JSON into the canonical
-// ParameterValue shape used by TestTable / ParameterTable.
-function loadParametersFromMaster(test: TestMaster): ParameterValue[] {
-  if (!test.parameterDetails) return [];
-  try {
-    const rows: TestParameterRow[] = JSON.parse(test.parameterDetails);
-    if (!Array.isArray(rows)) return [];
-    return rows.map((r) => ({
-      id: newParamId(),
-      name: r.name,
-      value: "",
-      unit: r.unit ?? "",
-      min: r.limitType === "Range" || r.limitType === "Min Only"
-        ? parseLimit(r.limitRange, "min")
-        : null,
-      max: r.limitType === "Range" || r.limitType === "Max Only"
-        ? parseLimit(r.limitRange, "max")
-        : null,
-      target:
-        r.limitType === "Exact Value" ||
-        r.limitType === "Pass / Fail" ||
-        r.limitType === "Not Detected" ||
-        r.limitType === "Text"
-          ? r.limitRange
-          : null,
-      limitType: r.limitType,
-      // Method + reference are stored in ParameterValue's optional slots so
-      // the new test rows already show meaningful Limit / MU / Reference
-      // values straight after they're added to the sample.
-      method: r.method,
-      reference: r.methodReference,
-      status: "pending",
-    }));
-  } catch {
-    return [];
-  }
+/**
+ * The `Test.category` the drawer renders.
+ *
+ * The mock classifies on its own `methodType`, which is preserved here. An
+ * API row has no method-type column at all, so the classification falls back
+ * to the catalogue's spec tag (`WATER`, `FOOD`, `MICRO`, …) — the only
+ * grouping the real catalogue carries. Without a fallback the field would
+ * render empty for every real row.
+ */
+function categoryFor(entry: CatalogueEntry): string {
+  const m = entry.methodType;
+  if (m.includes("Micro")) return "Microbiology";
+  if (m.includes("Electro") || m.includes("Titration") || m.includes("Gravimetric"))
+    return "Chemical";
+  if (m) return "Physical";
+  return entry.row.specTag || "General";
 }
 
 export function AddTestToSampleDialog({
@@ -111,19 +86,27 @@ export function AddTestToSampleDialog({
 }: AddTestToSampleDialogProps) {
   const { language } = useAppContext();
   const isRtl = language === "ar";
+  const api = isApiEnabled();
 
-  // The specifications a test can be linked to. Read through the
-  // `SpecificationRepository` port, so the picker works in mock mode and
-  // against the backend alike.
-  const { specs: specifications } = useSpecifications();
+  // The REAL test catalogue in API mode — `GET /api/v1/test-list`. Mock mode
+  // keeps the seeded `testMasterData`, which is the only catalogue the
+  // mock corpus has.
+  //
+  // This used to read `testMasterData` unconditionally, so in API mode the
+  // picker offered 13 hardcoded tests that do not exist on the tenant and
+  // never the real catalogue — the reported "shows mock data" defect.
+  const catalogueQuery = useTestListCatalogue();
 
-  // Step 1: spec
-  const [specificationId, setSpecificationId] = useState<string>("");
-  // Step 2: analysts — a test may need more than one (a microbiologist
+  const catalogue = useMemo<readonly CatalogueEntry[]>(() => {
+    if (!api) return testMasterData.map(mockToCatalogueEntry);
+    return (catalogueQuery.data ?? []).map(apiToCatalogueEntry);
+  }, [api, catalogueQuery.data]);
+
+  // Step 1: analysts — a test may need more than one (a microbiologist
   // plus a chemist). The list order is the PICK order, so the first entry
   // is the PRIMARY analyst.
   const [selectedAnalysts, setSelectedAnalysts] = useState<Analyst[]>([]);
-  // Step 3: tests
+  // Step 2: tests
   const [search, setSearch] = useState("");
   const [selectedTestIds, setSelectedTestIds] = useState<string[]>([]);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
@@ -136,7 +119,6 @@ export function AddTestToSampleDialog({
   // Reset state every time the dialog re-opens.
   useEffect(() => {
     if (isOpen) {
-      setSpecificationId("");
       setSelectedAnalysts([]);
       setSearch("");
       setSelectedTestIds([]);
@@ -169,28 +151,10 @@ export function AddTestToSampleDialog({
     );
   };
 
-  // Filtered test list based on the chosen spec.
-  // - If a spec is chosen, show all tests but with their spec badge so the
-  //   user can verify they match.
-  // - The `match` flag tells us if this test belongs to the chosen spec;
-  //   the user can still pick any test, but a warning is shown.
-  const filteredTests = useMemo(() => {
-    const q = search.toLowerCase().trim();
-    return testMasterData
-      .filter((t) => {
-        if (!q) return true;
-        return (
-          t.testName.toLowerCase().includes(q) ||
-          t.testCode.toLowerCase().includes(q) ||
-          t.testParameter.toLowerCase().includes(q) ||
-          t.methodType.toLowerCase().includes(q)
-        );
-      })
-      .map((t) => ({
-        ...t,
-        matchesSpec: !specificationId || t.specificationId === specificationId,
-      }));
-  }, [search, specificationId]);
+  const filteredTests = useMemo(
+    () => catalogue.filter((entry) => pickerRowMatches(entry.row, search)),
+    [catalogue, search]
+  );
 
   const toggleTest = (id: string) => {
     setSelectedTestIds((prev) =>
@@ -199,12 +163,6 @@ export function AddTestToSampleDialog({
   };
 
   const handleConfirm = () => {
-    if (!specificationId) {
-      toast.error(
-        isRtl ? "يرجى اختيار المواصفة أولاً" : "Please choose a specification first"
-      );
-      return;
-    }
     if (selectedTestIds.length === 0) {
       toast.error(isRtl ? "يرجى اختيار اختبار واحد على الأقل" : "Please select at least one test");
       return;
@@ -230,23 +188,24 @@ export function AddTestToSampleDialog({
     }));
 
     const now = new Date().toISOString();
-    const newTests: NewSampleTest[] = selectedTestIds.map((id) => {
-      const master = testMasterData.find((t) => t.id === id)!;
-      return {
+    const newTests: NewSampleTest[] = selectedTestIds
+      .map((id) => catalogue.find((entry) => entry.row.id === id))
+      .filter((entry): entry is CatalogueEntry => entry !== undefined)
+      .map((entry) => ({
         // Sample-test IDs are unique per sample, prefix with the sample id.
-        id: `${sampleId}-T-${id}-${Math.floor(Math.random() * 1000)
-          .toString(36)
-          .padStart(2, "0")}`,
+        id: newTestId(sampleId, entry.row.id),
         sampleId,
-        name: master.testName,
-        category: master.methodType?.includes("Micro")
-          ? "Microbiology"
-          : master.methodType?.includes("Electro") ||
-            master.methodType?.includes("Titration") ||
-            master.methodType?.includes("Gravimetric")
-          ? "Chemical"
-          : "Physical",
-        method: master.methodReference || master.methodType,
+        name: entry.row.name,
+        // The category the drawer shows. The mock classifies on its own
+        // `methodType`; an API row has no such column, so its spec tag
+        // (`WATER`, `FOOD`, `MICRO`, …) is the only classification it
+        // carries. Falling back to the tag keeps the field populated in
+        // both modes instead of rendering blank.
+        category: categoryFor(entry),
+        // The API catalogue carries no method column — its `reference` is the
+        // standard the test follows, which is the closest thing it has. The
+        // mock keeps its own method type.
+        method: entry.methodType || entry.row.reference,
         assignedTo: primary.id,
         assignedAnalysts,
         // A freshly-added test sits at the "changes_requested" terminal so
@@ -254,7 +213,7 @@ export function AddTestToSampleDialog({
         // results. The approval chain becomes active once the analyst
         // submits the test for review from TestDrawer.
         reviewStatus: "pending",
-        parameters: loadParametersFromMaster(master),
+        parameters: parametersFor(entry),
         reviewHistory: [],
         approvals: {
           lab_supervisor: null,
@@ -263,8 +222,19 @@ export function AddTestToSampleDialog({
         },
         createdAt: now,
         updatedAt: now,
-      };
-    });
+      }));
+
+    // A row that vanished from the catalogue between render and confirm would
+    // silently shrink the batch, so an empty result is reported rather than
+    // reported as a success.
+    if (newTests.length === 0) {
+      toast.error(
+        isRtl
+          ? "لم يعد الاختبار المحدد متاحًا"
+          : "The selected test is no longer available"
+      );
+      return;
+    }
 
     onAdd(newTests);
     toast.success(
@@ -286,47 +256,13 @@ export function AddTestToSampleDialog({
             </DialogTitle>
             <DialogDescription>
               {isRtl
-                ? "اختر المواصفة والمحللين، ثم اختر الاختبارات التي تريد إضافتها إلى هذه العينة."
-                : "Choose a specification and the analysts, then pick the tests to add to this sample."}
+                ? "اختر المحللين، ثم اختر الاختبارات التي تريد إضافتها إلى هذه العينة."
+                : "Choose the analysts, then pick the tests to add to this sample."}
             </DialogDescription>
           </DialogHeader>
 
           <div className="grid gap-4 py-2 flex-shrink-0">
-            {/* Step 1: Specification */}
-            <div className="grid gap-2">
-              <Label className="flex items-center gap-2">
-                <BookOpen className="h-4 w-4 text-muted-foreground" />
-                {isRtl ? "المواصفة" : "Specification"}
-                <span className="text-destructive">*</span>
-              </Label>
-              <Select value={specificationId} onValueChange={setSpecificationId}>
-                <SelectTrigger>
-                  <SelectValue
-                    placeholder={
-                      isRtl ? "اختر المواصفة..." : "Select a specification..."
-                    }
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  {specifications.map((spec) => (
-                    <SelectItem key={spec.id} value={spec.id}>
-                      <div className="flex items-center gap-2">
-                        <span className="font-mono text-xs">{spec.code}</span>
-                        <span className="text-muted-foreground">·</span>
-                        <span>{spec.name}</span>
-                        {spec.category && (
-                          <span className="text-[10px] text-muted-foreground">
-                            ({spec.category})
-                          </span>
-                        )}
-                      </div>
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* Step 2: Analysts */}
+            {/* Step 1: Analysts */}
             <div className="grid gap-2">
               <Label className="flex items-center gap-2">
                 <UserCircle className="h-4 w-4 text-muted-foreground" />
@@ -371,7 +307,7 @@ export function AddTestToSampleDialog({
             </div>
           </div>
 
-          {/* Step 3: Test list */}
+          {/* Step 2: Test list */}
           <div className="grid gap-2 flex-1 min-h-0">
             <div className="flex items-center justify-between">
               <Label>
@@ -401,47 +337,44 @@ export function AddTestToSampleDialog({
 
             <ScrollArea className="h-[260px] border rounded-md">
               <div className="divide-y">
-                {filteredTests.length === 0 ? (
+                {api && catalogueQuery.isLoading ? (
+                  <div className="px-3 py-8 text-center text-sm text-muted-foreground">
+                    {isRtl ? "جارٍ تحميل الاختبارات..." : "Loading tests..."}
+                  </div>
+                ) : filteredTests.length === 0 ? (
                   <div className="px-3 py-8 text-center text-sm text-muted-foreground">
                     {isRtl ? "لا توجد اختبارات" : "No tests found"}
                   </div>
                 ) : (
-                  filteredTests.map((t) => {
-                    const checked = selectedTestIds.includes(t.id);
-                    const isOpen = expanded[t.id];
-                    const spec = t.specificationId
-                      ? specifications.find((s) => s.id === t.specificationId)
-                      : undefined;
-                    const params = isOpen ? loadParametersFromMaster(t) : [];
+                  filteredTests.map((entry) => {
+                    const { row } = entry;
+                    const checked = selectedTestIds.includes(row.id);
+                    const isOpen = expanded[row.id];
+                    const params = isOpen ? parametersFor(entry) : [];
                     return (
                       <div
-                        key={t.id}
-                        className={cn(
-                          "px-3 py-2",
-                          checked && "bg-primary/5",
-                          !t.matchesSpec && "opacity-60"
-                        )}
+                        key={row.id}
+                        className={cn("px-3 py-2", checked && "bg-primary/5")}
                       >
                         <div className="flex items-center gap-3">
                           <Checkbox
                             checked={checked}
-                            onCheckedChange={() => toggleTest(t.id)}
+                            onCheckedChange={() => toggleTest(row.id)}
                           />
                           <div className="flex-1 min-w-0">
                             <div className="flex items-center gap-2">
                               <span className="text-sm font-medium truncate">
-                                {t.testName}
+                                {row.name}
                               </span>
                               <span className="text-[10px] font-mono text-muted-foreground">
-                                {t.testCode}
+                                {row.code}
                               </span>
-                              {spec ? (
+                              {row.specTag ? (
                                 <Badge
                                   variant="outline"
-                                  className="text-[9px] font-mono gap-1"
+                                  className="text-[9px] font-mono"
                                 >
-                                  <BookOpen className="h-2.5 w-2.5" />
-                                  {spec.code}
+                                  {row.specTag}
                                 </Badge>
                               ) : (
                                 <Badge
@@ -451,17 +384,11 @@ export function AddTestToSampleDialog({
                                   {isRtl ? "بدون مواصفة" : "No spec"}
                                 </Badge>
                               )}
-                              {!t.matchesSpec && specificationId && (
-                                <Badge
-                                  variant="outline"
-                                  className="text-[9px] text-amber-600 border-amber-200 bg-amber-50"
-                                >
-                                  {isRtl ? "مواصفة مختلفة" : "Different spec"}
-                                </Badge>
-                              )}
                             </div>
                             <div className="text-[10px] text-muted-foreground mt-0.5">
-                              {t.testParameter} · {t.methodType} · {t.sampleType}
+                              {row.parameter}
+                              {row.reference && ` · ${row.reference}`}
+                              {row.limitRange && ` · ${row.limitRange}`}
                             </div>
                           </div>
                           <Button
@@ -470,7 +397,10 @@ export function AddTestToSampleDialog({
                             size="sm"
                             className="h-7 px-2"
                             onClick={() =>
-                              setExpanded((prev) => ({ ...prev, [t.id]: !prev[t.id] }))
+                              setExpanded((prev) => ({
+                                ...prev,
+                                [row.id]: !prev[row.id],
+                              }))
                             }
                           >
                             {isOpen ? (
@@ -551,9 +481,7 @@ export function AddTestToSampleDialog({
             <Button
               onClick={handleConfirm}
               disabled={
-                !specificationId ||
-                selectedAnalysts.length === 0 ||
-                selectedTestIds.length === 0
+                selectedAnalysts.length === 0 || selectedTestIds.length === 0
               }
             >
               <Check className="mr-2 h-4 w-4" />

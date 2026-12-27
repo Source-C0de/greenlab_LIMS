@@ -1,7 +1,8 @@
 /**
  * @vitest-environment jsdom
  *
- * The "Add Test to Sample" dialog — multi-analyst assignment.
+ * The "Add Test to Sample" dialog — multi-analyst assignment, and the
+ * catalogue it picks from.
  *
  * WHAT THIS PINS
  * --------------
@@ -24,6 +25,18 @@
  *    UI renders from, since the backend's `tests.analyst_user_id` is a
  *    single nullable FK and can hold only the primary.
  *
+ * 5. **IN API MODE THE PICKER LISTS THE REAL CATALOGUE, NOT MOCK DATA.**
+ *    The dialog used to read `testMasterData` — a hardcoded 13-entry fixture
+ *    — unconditionally, so on a tenant with a real `/test-list` the picker
+ *    offered tests that do not exist there and never the ones that do. That
+ *    was the reported defect; `read the API catalogue` is the regression
+ *    guard.
+ *
+ * 6. **THERE IS NO SPECIFICATION STEP.** It used to gate the confirm button
+ *    and `toCreateWire` discarded the choice anyway (`specification: null`),
+ *    while the backend seeded no specifications at all — so in API mode the
+ *    step could not be satisfied and no test could be added.
+ *
  * NOTE ON `localStorage`: these tests do NOT touch it.
  */
 
@@ -44,24 +57,43 @@ import { AuthProvider } from "@/presentation/providers/AuthContext";
 import { NotificationProvider } from "@/presentation/providers/NotificationContext";
 import { TooltipProvider } from "@/shared/ui/tooltip";
 import { container } from "@/infrastructure/di/container";
-import { mockSpecificationRepository } from "@/infrastructure/mock/repositories/specificationRepository";
-import type { SpecificationRepository } from "@/domain/specification/ports";
 import type { AuthSession, Session } from "@/domain/identity/ports";
 import type { AuthUser } from "@/domain/identity/model";
 import type { Test } from "@/domain/sample/model";
+import type { TestListItem } from "@/infrastructure/api/clients/testListApi";
 
 // The analyst directory is stubbed at the hook boundary: these tests are
 // about the dialog's MULTI-SELECT behaviour, and the hook's own data
 // sourcing is covered by `useAnalysts.test.tsx`.
-const { mockUseAnalysts } = vi.hoisted(() => ({
-  mockUseAnalysts: vi.fn(),
-}));
+const { mockUseAnalysts, mockUseTestListCatalogue, mockIsApiEnabled } =
+  vi.hoisted(() => ({
+    mockUseAnalysts: vi.fn(),
+    mockUseTestListCatalogue: vi.fn(),
+    mockIsApiEnabled: vi.fn(),
+  }));
 
 vi.mock("@/presentation/hooks/useAnalysts", async () => {
   const actual = await vi.importActual<
     typeof import("@/presentation/hooks/useAnalysts")
   >("@/presentation/hooks/useAnalysts");
   return { ...actual, useAnalysts: mockUseAnalysts };
+});
+
+// The catalogue query would hit the real backend from a test, and
+// `isApiEnabled()` reads `.env.local` (`VITE_USE_API=true`) at call time.
+// Both are stubbed so a test can choose the mode it is exercising.
+vi.mock("@/infrastructure/api/tanstack-queries", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/infrastructure/api/tanstack-queries")
+  >("@/infrastructure/api/tanstack-queries");
+  return { ...actual, useTestListCatalogue: mockUseTestListCatalogue };
+});
+
+vi.mock("@/infrastructure/api/api", async () => {
+  const actual = await vi.importActual<
+    typeof import("@/infrastructure/api/api")
+  >("@/infrastructure/api/api");
+  return { ...actual, isApiEnabled: mockIsApiEnabled };
 });
 
 const ADMIN: AuthUser = {
@@ -105,6 +137,40 @@ const STAFF = [
     positionTitle: "Cosmetics & Perfume",
   },
 ];
+
+/**
+ * The API catalogue the picker must list — rows that exist on the tenant and
+ * do NOT appear anywhere in the mock `testMasterData`.
+ */
+const API_CATALOGUE: TestListItem[] = [
+  {
+    id: "api-row-1",
+    code: "GL-TM-2967",
+    spec: "FOOD",
+    parameter: "Analysis of Ascorbic acid",
+    mu: null,
+    reference: "IH/FDA",
+    limit_value: "Absent",
+    is_active: true,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+  {
+    id: "api-row-2",
+    code: "GL-TM-0411",
+    spec: "MICRO",
+    parameter: "Salmonella spp",
+    mu: null,
+    reference: "ISO 6579-1",
+    limit_value: "Absent",
+    is_active: true,
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:00:00Z",
+  },
+];
+
+/** A row that exists ONLY in the mock fixture — never in API mode. */
+const MOCK_ONLY_NAME = "Chloride Analysis";
 
 function session(): AuthSession {  const s: Session = {
     user: ADMIN,
@@ -160,41 +226,6 @@ function renderDialog(onAdd: (tests: Test[]) => void) {
 }
 
 /**
- * Open the specification Select and pick an option.
- *
- * Radix renders the options into a portal only once the select is open, and
- * it does not expose the item's value as an attribute — so the visible text
- * is what the assertions work against.
- *
- * The specification list loads asynchronously through the port, so the
- * trigger is clicked only AFTER the list arrives — otherwise the popup
- * opens empty.
- */
-async function selectOption(optionName: string) {
-  await waitFor(() => {
-    expect(screen.getByText(/Select a specification/i)).toBeTruthy();
-  });
-  await act(async () => {
-    await Promise.resolve();
-    await Promise.resolve();
-  });
-
-  const trigger = screen.getByText(/Select a specification/i);
-  await act(async () => {
-    fireEvent.click(trigger);
-  });
-  await waitFor(() => {
-    expect(document.querySelector('[role="option"]')).toBeTruthy();
-  });
-  const option = await screen.findByRole("option", {
-    name: new RegExp(optionName),
-  });
-  await act(async () => {
-    fireEvent.click(option);
-  });
-}
-
-/**
  * Open the analyst picker (if it is not already open) and click the row for
  * the given analyst id.
  *
@@ -220,23 +251,30 @@ async function pickAnalyst(analystId: string) {
   });
 }
 
+/** Tick the test-list row whose text contains `name`. */
+function tickTest(name: string) {
+  const testCheckbox = screen
+    .getAllByRole("checkbox")
+    .find((c) => c.closest("div")?.textContent?.includes(name));
+  expect(testCheckbox).toBeTruthy();
+  fireEvent.click(testCheckbox!);
+}
+
 describe("AddTestToSampleDialog — multi-analyst assignment", () => {
   let originalAuth: AuthSession;
-  let originalSpecifications: SpecificationRepository;
 
   beforeEach(() => {
-    vi.stubEnv("VITE_USE_API", "false");
     originalAuth = container.auth;
-    originalSpecifications = container.specifications;
     (container as { auth: AuthSession }).auth = session();
 
-    // The DI container picks its adapters at MODULE LOAD, so `vi.stubEnv`
-    // cannot swap them after the fact — `.env.local` sets
-    // `VITE_USE_API=true`, so the container boots the HTTP specification
-    // adapter and the list would come back empty. The port is replaced
-    // directly instead.
-    (container as { specifications: SpecificationRepository }).specifications =
-      mockSpecificationRepository;
+    // Mock mode by default: these cases exercise the seeded catalogue, whose
+    // entries the existing assertions name.
+    mockIsApiEnabled.mockReturnValue(false);
+    mockUseTestListCatalogue.mockReturnValue({
+      data: undefined,
+      isLoading: false,
+      isError: false,
+    });
 
     mockUseAnalysts.mockReset();
     mockUseAnalysts.mockReturnValue({
@@ -262,10 +300,7 @@ describe("AddTestToSampleDialog — multi-analyst assignment", () => {
 
   afterEach(() => {
     (container as { auth: AuthSession }).auth = originalAuth;
-    (container as { specifications: SpecificationRepository }).specifications =
-      originalSpecifications;
     cleanup();
-    vi.unstubAllEnvs();
     vi.restoreAllMocks();
   });
 
@@ -273,10 +308,6 @@ describe("AddTestToSampleDialog — multi-analyst assignment", () => {
     const onAdd = vi.fn();
     renderDialog(onAdd);
 
-    // Pick two analysts, in this order. The analyst picker is opened FIRST:
-    // Radix's Select puts the rest of the dialog behind an `aria-hidden`
-    // modal while it is open, so the specification Select has to be closed
-    // before the trigger button can be reached again.
     await pickAnalyst("A001");
     await pickAnalyst("A003");
     // Close the picker. The main dialog has its own "Close" (the ✕ in the
@@ -298,15 +329,8 @@ describe("AddTestToSampleDialog — multi-analyst assignment", () => {
     expect(screen.getByText("Khaled")).toBeTruthy();
     expect(screen.getByText("Primary")).toBeTruthy();
 
-    // A specification is required.
-    await selectOption("Drinking Water Standard");
-
-    // Pick a test from the list.
-    const testCheckbox = screen
-      .getAllByRole("checkbox")
-      .find((c) => c.closest("div")?.textContent?.includes("Chloride"));
-    expect(testCheckbox).toBeTruthy();
-    fireEvent.click(testCheckbox!);
+    // Pick a test from the list — no specification step to satisfy first.
+    tickTest("Chloride");
 
     // Confirm.
     const addButton = screen.getByRole("button", { name: /Add 1 Test/i });
@@ -338,18 +362,31 @@ describe("AddTestToSampleDialog — multi-analyst assignment", () => {
     const onAdd = vi.fn();
     renderDialog(onAdd);
 
-    await selectOption("Drinking Water Standard");
-
-    const testCheckbox = screen
-      .getAllByRole("checkbox")
-      .find((c) => c.closest("div")?.textContent?.includes("Chloride"));
-    fireEvent.click(testCheckbox!);
+    tickTest("Chloride");
 
     // The confirm button is disabled without an analyst.
     const addButton = screen.getByRole("button", { name: /Add 1 Test/i });
     expect((addButton as HTMLButtonElement).disabled).toBe(true);
 
     fireEvent.click(addButton);
+    expect(onAdd).not.toHaveBeenCalled();
+  });
+
+  it("blocks the confirm when NO test is selected", async () => {
+    const onAdd = vi.fn();
+    renderDialog(onAdd);
+
+    await pickAnalyst("A001");
+    await act(async () => {
+      const picker = document.querySelectorAll('[role="dialog"]')[1];
+      const close = Array.from(
+        picker?.querySelectorAll("button") ?? []
+      ).find((b) => b.textContent?.trim() === "Close");
+      fireEvent.click(close!);
+    });
+
+    const addButton = screen.getByRole("button", { name: /Add\s*Tests?/i });
+    expect((addButton as HTMLButtonElement).disabled).toBe(true);
     expect(onAdd).not.toHaveBeenCalled();
   });
 
@@ -397,5 +434,102 @@ describe("AddTestToSampleDialog — multi-analyst assignment", () => {
       expect(screen.queryByTestId("analyst-option-A001")).toBeNull();
     });
     expect(screen.getByTestId("analyst-option-A003")).toBeTruthy();
+  });
+});
+
+describe("AddTestToSampleDialog — catalogue source", () => {
+  let originalAuth: AuthSession;
+
+  beforeEach(() => {
+    originalAuth = container.auth;
+    (container as { auth: AuthSession }).auth = session();
+
+    mockUseAnalysts.mockReset();
+    mockUseAnalysts.mockReturnValue({
+      analysts: STAFF,
+      isLoading: false,
+      error: null,
+      refresh: () => {},
+    });
+  });
+
+  afterEach(() => {
+    (container as { auth: AuthSession }).auth = originalAuth;
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it("lists the REAL API catalogue in API mode, not the mock fixture", async () => {
+    mockIsApiEnabled.mockReturnValue(true);
+    mockUseTestListCatalogue.mockReturnValue({
+      data: API_CATALOGUE,
+      isLoading: false,
+      isError: false,
+    });
+
+    const onAdd = vi.fn();
+    renderDialog(onAdd);
+
+    // The tenant's own rows are offered.
+    expect(await screen.findByText("Analysis of Ascorbic acid")).toBeTruthy();
+    expect(screen.getByText("GL-TM-2967")).toBeTruthy();
+    expect(screen.getByText("Salmonella spp")).toBeTruthy();
+
+    // And the hardcoded fixture is NOT — this is the reported defect.
+    expect(screen.queryByText(MOCK_ONLY_NAME)).toBeNull();
+
+    // The picked row becomes a test carrying the catalogue's own data.
+    await pickAnalyst("A001");
+    await act(async () => {
+      const picker = document.querySelectorAll('[role="dialog"]')[1];
+      const close = Array.from(
+        picker?.querySelectorAll("button") ?? []
+      ).find((b) => b.textContent?.trim() === "Close");
+      fireEvent.click(close!);
+    });
+
+    tickTest("Analysis of Ascorbic acid");
+    fireEvent.click(screen.getByRole("button", { name: /Add 1 Test/i }));
+
+    await waitFor(() => {
+      expect(onAdd).toHaveBeenCalledTimes(1);
+    });
+    const tests = onAdd.mock.calls[0][0] as Test[];
+    expect(tests[0].name).toBe("Analysis of Ascorbic acid");
+    // The catalogue's limit rides onto the new row's parameter.
+    expect(tests[0].parameters[0]?.target).toBe("Absent");
+    // An API row has no method-type column, so the drawer-visible category
+    // falls back to the catalogue's spec tag rather than rendering blank.
+    expect(tests[0].category).toBe("FOOD");
+  });
+
+  it("shows a loading state while the API catalogue is in flight", async () => {
+    mockIsApiEnabled.mockReturnValue(true);
+    mockUseTestListCatalogue.mockReturnValue({
+      data: undefined,
+      isLoading: true,
+      isError: false,
+    });
+
+    renderDialog(vi.fn());
+
+    expect(await screen.findByText(/Loading tests/i)).toBeTruthy();
+  });
+
+  it("falls back to the mock catalogue in mock mode", async () => {
+    mockIsApiEnabled.mockReturnValue(false);
+    mockUseTestListCatalogue.mockReturnValue({
+      data: API_CATALOGUE,
+      isLoading: false,
+      isError: false,
+    });
+
+    renderDialog(vi.fn());
+
+    // The seeded fixture is what mock mode has always offered…
+    expect(await screen.findByText(MOCK_ONLY_NAME)).toBeTruthy();
+    // …and the API rows are absent, even though the stubbed query returned
+    // them: in mock mode the query is never consulted.
+    expect(screen.queryByText("Analysis of Ascorbic acid")).toBeNull();
   });
 });

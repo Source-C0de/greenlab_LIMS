@@ -144,8 +144,15 @@ function mapTest(wire: TestWire): Test {
  * Only the fields the backend actually stores are sent. The workflow
  * fields (status, history, approvals, the analyst list) have no home
  * there — they stay in the SPA.
+ *
+ * The backend holds ONE analyst, so the domain's multi-analyst list is
+ * reduced to its PRIMARY (the first picked, per the picker's own ordering).
+ * The key is OMITTED when there is no analyst to name, rather than sent as
+ * null: an absent key means "attribute this to me", which is the backend's
+ * documented default, while an explicit null would ask it to store nothing.
  */
 function toCreateWire(test: Test): TestCreateWire {
+  const primaryAnalyst = test.assignedAnalysts?.[0]?.id ?? test.assignedTo;
   return {
     name: test.name,
     method: test.method || null,
@@ -155,6 +162,7 @@ function toCreateWire(test: Test): TestCreateWire {
     passed: null,
     parameters:
       test.parameters.length > 0 ? test.parameters.map(toWireParameter) : null,
+    ...(primaryAnalyst ? { analyst_user_id: primaryAnalyst } : {}),
   };
 }
 
